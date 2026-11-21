@@ -2,15 +2,20 @@ package gopatcher
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"path/filepath"
-	"sort"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 )
 
 type parsedVariantFile struct {
@@ -19,9 +24,9 @@ type parsedVariantFile struct {
 	origBytes []byte
 	codeBytes []byte
 	tmpl      tmplInfo
-	fset      *token.FileSet
 	tfile     *token.File
 	astFile   *ast.File
+	regs      []regEntry
 }
 
 func (pf *parsedVariantFile) offset(pos token.Pos) int {
@@ -47,7 +52,6 @@ type funcSym struct {
 
 type varSym struct {
 	pf   *parsedVariantFile
-	name string
 	expr ast.Expr
 }
 
@@ -57,9 +61,8 @@ type methodKey struct {
 }
 
 type boundExpr struct {
-	pf     *parsedVariantFile
-	expr   ast.Expr
-	helper string
+	pf   *parsedVariantFile
+	expr ast.Expr
 }
 
 type serviceVariantPkg struct {
@@ -73,6 +76,43 @@ type serviceVariantPkg struct {
 	zeroArgResConstructors map[string]string
 }
 
+type rawServiceFile struct {
+	filePath   string
+	isTmpl     bool
+	origBytes  []byte
+	tmpl       tmplInfo
+	sameMask   bool
+	betaParsed *parsedVariantFile
+	gaParsed   *parsedVariantFile
+}
+
+func runParallel(n int, fn func(i int)) {
+	if n <= 0 {
+		return
+	}
+	if n == 1 {
+		fn(0)
+		return
+	}
+	workers := min(runtime.GOMAXPROCS(0), 20, n)
+	var nextIdx atomic.Int64
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				i := int(nextIdx.Add(1) - 1)
+				if i >= n {
+					return
+				}
+				fn(i)
+			}
+		}()
+	}
+	wg.Wait()
+}
+
 // IndexServicesRoot indexes all service directories under servicesRoot and returns a deterministic
 // map keyed by canonical ResourceName (including "google_<base>_iam" for handwritten IAM schemas).
 func IndexServicesRoot(servicesRoot string) (map[string]*ResourceTarget, error) {
@@ -80,20 +120,51 @@ func IndexServicesRoot(servicesRoot string) (map[string]*ResourceTarget, error) 
 	if err != nil {
 		return nil, fmt.Errorf("reading services root %s: %w", servicesRoot, err)
 	}
-	sort.Slice(entries, func(i, j int) bool {
-		return entries[i].Name() < entries[j].Name()
+	var svcNames []string
+	for _, entry := range entries {
+		if entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") {
+			svcNames = append(svcNames, entry.Name())
+		}
+	}
+	slices.Sort(svcNames)
+
+	loadedFiles := make([][]*rawServiceFile, len(svcNames))
+	loadErrs := make([]error, len(svcNames))
+	runParallel(len(svcNames), func(i int) {
+		loadedFiles[i], loadErrs[i] = loadServiceRawFiles(filepath.Join(servicesRoot, svcNames[i]))
+	})
+
+	type activeSvc struct {
+		name  string
+		files []*rawServiceFile
+	}
+	var active []activeSvc
+	var allFiles []*rawServiceFile
+	for i, name := range svcNames {
+		if loadErrs[i] != nil {
+			return nil, loadErrs[i]
+		}
+		if len(loadedFiles[i]) > 0 {
+			active = append(active, activeSvc{name: name, files: loadedFiles[i]})
+			allFiles = append(allFiles, loadedFiles[i]...)
+		}
+	}
+
+	// Parse files largest-first (LPT) across the worker pool to eliminate large-service stragglers.
+	slices.SortFunc(allFiles, func(a, b *rawServiceFile) int {
+		return cmp.Or(cmp.Compare(len(b.origBytes), len(a.origBytes)), cmp.Compare(a.filePath, b.filePath))
+	})
+	if err := parseFilesParallel(allFiles); err != nil {
+		return nil, err
+	}
+
+	svcTargets := make([][]*ResourceTarget, len(active))
+	runParallel(len(active), func(i int) {
+		svcTargets[i] = indexParsedService(active[i].name, active[i].files)
 	})
 
 	out := make(map[string]*ResourceTarget)
-	for _, entry := range entries {
-		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
-			continue
-		}
-		svcDir := filepath.Join(servicesRoot, entry.Name())
-		targets, err := IndexServiceDir(svcDir)
-		if err != nil {
-			return nil, err
-		}
+	for _, targets := range svcTargets {
 		for _, rt := range targets {
 			if existing, ok := out[rt.ResourceName]; ok {
 				mergeResourceTargets(existing, rt)
@@ -108,139 +179,182 @@ func IndexServicesRoot(servicesRoot string) (map[string]*ResourceTarget, error) 
 // IndexServiceDir indexes all handwritten SDKv2, Plugin Framework, and IAM resources in serviceDir.
 func IndexServiceDir(serviceDir string) ([]*ResourceTarget, error) {
 	cleanDir := filepath.Clean(serviceDir)
-	serviceName := filepath.Base(cleanDir)
+	rawFiles, err := loadServiceRawFiles(cleanDir)
+	if err != nil || len(rawFiles) == 0 {
+		return nil, err
+	}
+	if err := parseFilesParallel(rawFiles); err != nil {
+		return nil, err
+	}
+	return indexParsedService(filepath.Base(cleanDir), rawFiles), nil
+}
 
-	entries, err := os.ReadDir(cleanDir)
+func parseFilesParallel(files []*rawServiceFile) error {
+	errs := make([]error, len(files))
+	runParallel(len(files), func(i int) { errs[i] = parseRawServiceFile(files[i]) })
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func loadServiceRawFiles(cleanDir string) ([]*rawServiceFile, error) {
+	entries, err := os.ReadDir(cleanDir) // os.ReadDir returns entries sorted by filename
 	if err != nil {
 		return nil, fmt.Errorf("reading service dir %s: %w", cleanDir, err)
 	}
-	sort.Slice(entries, func(i, j int) bool {
-		return entries[i].Name() < entries[j].Name()
-	})
 
-	type rawServiceFile struct {
-		filePath  string
-		isTmpl    bool
-		origBytes []byte
-		tmpl      tmplInfo
-		goParsed  *parsedVariantFile
-	}
-
-	var rawFiles []rawServiceFile
-	hasTmpl := false
+	var candidates []*rawServiceFile
+	anyReg := false
 	for _, entry := range entries {
-		if entry.IsDir() {
+		if entry.IsDir() || shouldSkipServiceFile(entry.Name()) {
 			continue
 		}
-		name := entry.Name()
-		if shouldSkipServiceFile(name) {
-			continue
-		}
-		fullPath := filepath.Join(cleanDir, name)
+		fullPath := filepath.Join(cleanDir, entry.Name())
 		origBytes, err := os.ReadFile(fullPath)
 		if err != nil {
 			return nil, fmt.Errorf("reading %s: %w", fullPath, err)
 		}
-		isTmpl := strings.HasSuffix(name, ".go.tmpl")
-		rf := rawServiceFile{
-			filePath:  fullPath,
-			isTmpl:    isTmpl,
-			origBytes: origBytes,
+		if hasResourceRegistrationBytes(origBytes) {
+			anyReg = true
 		}
-		if isTmpl {
-			hasTmpl = true
-			rf.tmpl = parseTemplateStructure(origBytes)
-		} else {
-			fset := token.NewFileSet()
-			af, err := parser.ParseFile(fset, fullPath, origBytes, parser.ParseComments)
-			if err != nil {
-				return nil, fmt.Errorf("parsing %s: %w", fullPath, err)
-			}
-			tf := fset.File(af.Pos())
-			rf.goParsed = &parsedVariantFile{
+		if hasSchemaOrRegistryImport(origBytes) || hasResourceRegistrationBytes(origBytes) {
+			candidates = append(candidates, &rawServiceFile{
 				filePath:  fullPath,
-				isTmpl:    false,
+				isTmpl:    strings.HasSuffix(entry.Name(), ".go.tmpl"),
 				origBytes: origBytes,
-				codeBytes: origBytes,
-				fset:      fset,
-				tfile:     tf,
-				astFile:   af,
-			}
+			})
 		}
-		rawFiles = append(rawFiles, rf)
 	}
-
-	if len(rawFiles) == 0 {
+	if !anyReg {
 		return nil, nil
 	}
+	return candidates, nil
+}
 
-	versions := []string{"beta"}
-	if hasTmpl {
-		versions = []string{"beta", "ga"}
+func parseRawServiceFile(rf *rawServiceFile) error {
+	if !rf.isTmpl {
+		pf, err := parseVariantBuffer(rf.filePath, false, rf.origBytes, rf.origBytes, tmplInfo{})
+		if err != nil {
+			return fmt.Errorf("parsing %s: %w", rf.filePath, err)
+		}
+		rf.sameMask = true
+		rf.betaParsed = pf
+		rf.gaParsed = pf
+		return nil
+	}
+
+	rf.tmpl = parseTemplateStructure(rf.origBytes)
+	maskedBeta := renderMaskedGoTemplate(rf.origBytes, rf.tmpl, "beta")
+	maskedGA := renderMaskedGoTemplate(rf.origBytes, rf.tmpl, "ga")
+	rf.sameMask = bytes.Equal(maskedBeta, maskedGA)
+
+	if len(bytes.TrimSpace(maskedBeta)) > 0 {
+		pf, err := parseVariantBuffer(rf.filePath, true, rf.origBytes, maskedBeta, rf.tmpl)
+		if err != nil {
+			return fmt.Errorf("parsing template %s (version=beta): %w", rf.filePath, err)
+		}
+		rf.betaParsed = pf
+	}
+	if rf.sameMask {
+		rf.gaParsed = rf.betaParsed
+		return nil
+	}
+	if len(bytes.TrimSpace(maskedGA)) > 0 {
+		pf, err := parseVariantBuffer(rf.filePath, true, rf.origBytes, maskedGA, rf.tmpl)
+		if err != nil {
+			return fmt.Errorf("parsing template %s (version=ga): %w", rf.filePath, err)
+		}
+		rf.gaParsed = pf
+	}
+	return nil
+}
+
+func parseVariantBuffer(filePath string, isTmpl bool, origBytes, codeBytes []byte, tmpl tmplInfo) (*parsedVariantFile, error) {
+	fset := token.NewFileSet()
+	af, err := parser.ParseFile(fset, filePath, codeBytes, parser.SkipObjectResolution)
+	if err != nil {
+		return nil, err
+	}
+	pf := &parsedVariantFile{
+		filePath:  filePath,
+		isTmpl:    isTmpl,
+		origBytes: origBytes,
+		codeBytes: codeBytes,
+		tmpl:      tmpl,
+		tfile:     fset.File(af.Pos()),
+		astFile:   af,
+	}
+	pf.regs = extractInitRegistrations(pf)
+	return pf, nil
+}
+
+func indexParsedService(serviceName string, rawFiles []*rawServiceFile) []*ResourceTarget {
+	betaFiles := make([]*parsedVariantFile, 0, len(rawFiles))
+	hasDiffGA := false
+	for _, rf := range rawFiles {
+		if rf.betaParsed != nil {
+			betaFiles = append(betaFiles, rf.betaParsed)
+		}
+		if !rf.sameMask {
+			hasDiffGA = true
+		}
 	}
 
 	byName := make(map[string]*ResourceTarget)
-	for _, ver := range versions {
-		var variantFiles []*parsedVariantFile
+	if len(betaFiles) > 0 {
+		buildServiceVariantPkg(serviceName, betaFiles).indexVariantResources(byName)
+	}
+	if hasDiffGA {
+		gaFiles := make([]*parsedVariantFile, 0, len(rawFiles))
 		for _, rf := range rawFiles {
-			if !rf.isTmpl {
-				variantFiles = append(variantFiles, rf.goParsed)
-				continue
+			if rf.gaParsed != nil {
+				gaFiles = append(gaFiles, rf.gaParsed)
 			}
-			masked := renderMaskedGoTemplate(rf.origBytes, rf.tmpl, ver)
-			if strings.TrimSpace(string(masked)) == "" {
-				// Entire file is conditionally excluded in this target version (e.g. beta-only file in GA).
-				continue
-			}
-			fset := token.NewFileSet()
-			af, err := parser.ParseFile(fset, rf.filePath, masked, parser.ParseComments)
-			if err != nil {
-				return nil, fmt.Errorf("parsing template %s (version=%s): %w", rf.filePath, ver, err)
-			}
-			tf := fset.File(af.Pos())
-			variantFiles = append(variantFiles, &parsedVariantFile{
-				filePath:  rf.filePath,
-				isTmpl:    true,
-				origBytes: rf.origBytes,
-				codeBytes: masked,
-				tmpl:      rf.tmpl,
-				fset:      fset,
-				tfile:     tf,
-				astFile:   af,
-			})
 		}
-
-		pkg := buildServiceVariantPkg(serviceName, variantFiles)
-		targets := pkg.indexVariantResources()
-		for _, rt := range targets {
-			if existing, ok := byName[rt.ResourceName]; ok {
-				mergeResourceTargets(existing, rt)
-			} else {
-				byName[rt.ResourceName] = rt
-			}
+		if len(gaFiles) > 0 {
+			buildServiceVariantPkg(serviceName, gaFiles).indexVariantResources(byName)
 		}
 	}
 
-	names := make([]string, 0, len(byName))
-	for name := range byName {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-
+	names := slices.Sorted(maps.Keys(byName))
 	result := make([]*ResourceTarget, 0, len(names))
 	for _, name := range names {
 		rt := byName[name]
-		sortResourceTargetFields(rt)
+		for _, list := range rt.Fields {
+			slices.SortFunc(list, func(a, b *FieldTarget) int { return cmp.Compare(a.TargetID, b.TargetID) })
+		}
 		result = append(result, rt)
 	}
-	return result, nil
+	return result
 }
 
 func shouldSkipServiceFile(name string) bool {
 	if strings.Contains(name, "_test.go") || strings.Contains(name, "_sweeper.go") {
 		return true
 	}
+	for _, pfx := range []string{"data_source_", "ephemeral_", "action_", "list_"} {
+		if strings.HasPrefix(name, pfx) {
+			return true
+		}
+	}
 	return !(strings.HasSuffix(name, ".go") || strings.HasSuffix(name, ".go.tmpl"))
+}
+
+func hasResourceRegistrationBytes(b []byte) bool {
+	return bytes.Contains(b, []byte(".Register(")) &&
+		(bytes.Contains(b, []byte("SchemaTypeResource")) ||
+			bytes.Contains(b, []byte("SchemaTypeIAMResource")) ||
+			bytes.Contains(b, []byte("FrameworkResource")))
+}
+
+func hasSchemaOrRegistryImport(b []byte) bool {
+	return bytes.Contains(b, []byte("helper/schema")) ||
+		bytes.Contains(b, []byte("terraform-plugin-framework")) ||
+		bytes.Contains(b, []byte(`/registry"`)) ||
+		bytes.Contains(b, []byte("tpgiamresource"))
 }
 
 func mergeResourceTargets(dst, src *ResourceTarget) {
@@ -270,15 +384,6 @@ func appendUniqueFieldTarget(rt *ResourceTarget, path string, ft *FieldTarget) {
 		}
 	}
 	rt.Fields[path] = append(rt.Fields[path], ft)
-}
-
-func sortResourceTargetFields(rt *ResourceTarget) {
-	for path := range rt.Fields {
-		list := rt.Fields[path]
-		sort.Slice(list, func(i, j int) bool {
-			return list[i].TargetID < list[j].TargetID
-		})
-	}
 }
 
 func buildServiceVariantPkg(serviceName string, files []*parsedVariantFile) *serviceVariantPkg {
@@ -314,11 +419,7 @@ func buildServiceVariantPkg(serviceName string, files []*parsedVariantFile) *ser
 						}
 						for idx, ident := range vs.Names {
 							if idx < len(vs.Values) {
-								pkg.vars[ident.Name] = varSym{
-									pf:   pf,
-									name: ident.Name,
-									expr: vs.Values[idx],
-								}
+								pkg.vars[ident.Name] = varSym{pf: pf, expr: vs.Values[idx]}
 							}
 						}
 					}
@@ -331,7 +432,7 @@ func buildServiceVariantPkg(serviceName string, files []*parsedVariantFile) *ser
 	// compute_instance_from_template calling ResourceComputeInstance().Schema) do not
 	// claim another resource's schema fields.
 	for _, pf := range files {
-		for _, reg := range findRegistryRegistrations(pf) {
+		for _, reg := range pf.regs {
 			if reg.regStruct == "registry.Schema" && reg.schemaType == "registry.SchemaTypeResource" && reg.schemaExpr != nil {
 				if call, ok := reg.schemaExpr.(*ast.CallExpr); ok && len(call.Args) == 0 {
 					if id, ok := call.Fun.(*ast.Ident); ok {
@@ -358,7 +459,6 @@ func extractReceiverTypeName(expr ast.Expr) string {
 }
 
 type regEntry struct {
-	pf         *parsedVariantFile
 	regStruct  string // "registry.Schema" or "registry.FrameworkResource"
 	name       string
 	schemaType string
@@ -366,62 +466,64 @@ type regEntry struct {
 	funcExpr   ast.Expr
 }
 
-func findRegistryRegistrations(pf *parsedVariantFile) []regEntry {
+func extractInitRegistrations(pf *parsedVariantFile) []regEntry {
+	if !hasResourceRegistrationBytes(pf.origBytes) {
+		return nil
+	}
 	var out []regEntry
-	ast.Inspect(pf.astFile, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
+	for _, decl := range pf.astFile.Decls {
+		fd, ok := decl.(*ast.FuncDecl)
+		if !ok || fd.Recv != nil || fd.Name.Name != "init" || fd.Body == nil {
+			continue
 		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok || sel.Sel.Name != "Register" {
-			return true
-		}
-		comp, ok := sel.X.(*ast.CompositeLit)
-		if !ok || comp.Type == nil {
-			return true
-		}
-		regStruct := pf.exprCode(comp.Type)
-		if regStruct != "registry.Schema" && regStruct != "registry.FrameworkResource" {
-			return true
-		}
-		entry := regEntry{
-			pf:        pf,
-			regStruct: regStruct,
-		}
-		for _, elt := range comp.Elts {
-			kv, ok := elt.(*ast.KeyValueExpr)
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
 			if !ok {
-				continue
+				return true
 			}
-			key := pf.exprCode(kv.Key)
-			switch key {
-			case "Name":
-				if bl, ok := kv.Value.(*ast.BasicLit); ok && bl.Kind == token.STRING {
-					if u, err := strconv.Unquote(bl.Value); err == nil {
-						entry.name = u
-					}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "Register" {
+				return true
+			}
+			comp, ok := sel.X.(*ast.CompositeLit)
+			if !ok || comp.Type == nil {
+				return true
+			}
+			regStruct := pf.exprCode(comp.Type)
+			if regStruct != "registry.Schema" && regStruct != "registry.FrameworkResource" {
+				return true
+			}
+			entry := regEntry{regStruct: regStruct}
+			for _, elt := range comp.Elts {
+				kv, ok := elt.(*ast.KeyValueExpr)
+				if !ok {
+					continue
 				}
-			case "Type":
-				entry.schemaType = pf.exprCode(kv.Value)
-			case "Schema":
-				entry.schemaExpr = kv.Value
-			case "Func":
-				entry.funcExpr = kv.Value
+				switch pf.exprCode(kv.Key) {
+				case "Name":
+					if bl, ok := kv.Value.(*ast.BasicLit); ok && bl.Kind == token.STRING {
+						if u, err := strconv.Unquote(bl.Value); err == nil {
+							entry.name = u
+						}
+					}
+				case "Type":
+					entry.schemaType = pf.exprCode(kv.Value)
+				case "Schema":
+					entry.schemaExpr = kv.Value
+				case "Func":
+					entry.funcExpr = kv.Value
+				}
 			}
-		}
-		if entry.name != "" {
-			out = append(out, entry)
-		}
-		return true
-	})
+			if entry.name != "" {
+				out = append(out, entry)
+			}
+			return true
+		})
+	}
 	return out
 }
 
-func (pkg *serviceVariantPkg) indexVariantResources() []*ResourceTarget {
-	byName := make(map[string]*ResourceTarget)
-	var order []string
-
+func (pkg *serviceVariantPkg) indexVariantResources(byName map[string]*ResourceTarget) {
 	getOrCreate := func(resName string, kind SDKKind, primaryFile string) *ResourceTarget {
 		if existing, ok := byName[resName]; ok {
 			return existing
@@ -434,34 +536,23 @@ func (pkg *serviceVariantPkg) indexVariantResources() []*ResourceTarget {
 			Fields:       make(map[string][]*FieldTarget),
 		}
 		byName[resName] = rt
-		order = append(order, resName)
 		return rt
 	}
 
 	for _, pf := range pkg.files {
-		for _, reg := range findRegistryRegistrations(pf) {
+		for _, reg := range pf.regs {
 			switch {
 			case reg.regStruct == "registry.Schema" && reg.schemaType == "registry.SchemaTypeResource":
-				rt := getOrCreate(reg.name, SDKv2, pf.filePath)
-				pkg.indexSDKv2Resource(rt, pf, reg.schemaExpr)
+				pkg.indexSDKv2Resource(getOrCreate(reg.name, SDKv2, pf.filePath), pf, reg.schemaExpr)
 
 			case reg.regStruct == "registry.FrameworkResource":
-				rt := getOrCreate(reg.name, PluginFramework, pf.filePath)
-				pkg.indexFrameworkResource(rt, pf, reg.funcExpr)
+				pkg.indexFrameworkResource(getOrCreate(reg.name, PluginFramework, pf.filePath), pf, reg.funcExpr)
 
 			case reg.regStruct == "registry.Schema" && reg.schemaType == "registry.SchemaTypeIAMResource":
-				iamName := canonicalIAMResourceName(reg.name)
-				rt := getOrCreate(iamName, IAM, pf.filePath)
-				pkg.indexIAMResource(rt, pf, reg.schemaExpr)
+				pkg.indexIAMResource(getOrCreate(canonicalIAMResourceName(reg.name), IAM, pf.filePath), pf, reg.schemaExpr)
 			}
 		}
 	}
-
-	out := make([]*ResourceTarget, 0, len(order))
-	for _, name := range order {
-		out = append(out, byName[name])
-	}
-	return out
 }
 
 func canonicalIAMResourceName(regName string) string {
@@ -521,8 +612,6 @@ func (m *resolvedSchemaMap) mergeFrom(other *resolvedSchemaMap) {
 
 type resolvedResource struct {
 	schemaMap  *resolvedSchemaMap
-	rootLit    *ast.CompositeLit
-	rootLitPF  *parsedVariantFile
 	blockedRef bool
 }
 
@@ -544,19 +633,8 @@ func (pkg *serviceVariantPkg) indexSDKv2Resource(rt *ResourceTarget, pf *parsedV
 		activeFuncs:  make(map[string]bool),
 		activeVars:   make(map[string]bool),
 	}
-	res := ctx.evalResourceExpr(pf, schemaExpr, "", nil, true)
-	if res == nil || res.blockedRef {
-		return
-	}
-	if res.rootLit != nil && res.rootLitPF != nil {
-		hasDesc, curDesc, _, meta := inspectCompositeDescription(res.rootLitPF, res.rootLit)
-		if hasDesc {
-			rt.HasResDescription = true
-			rt.CurrentResDesc = curDesc
-			rt.resPatchMeta = meta
-		}
-	}
-	if res.schemaMap != nil {
+	res := ctx.evalResourceExpr(pf, schemaExpr, nil, nil, nil, true)
+	if res != nil && !res.blockedRef && res.schemaMap != nil {
 		ctx.emitSchemaMap("", res.schemaMap, nil)
 	}
 }
@@ -573,12 +651,10 @@ func (pkg *serviceVariantPkg) indexIAMResource(rt *ResourceTarget, pf *parsedVar
 		pkg:          pkg,
 		rt:           rt,
 		ownerResName: rt.ResourceName,
-		rootFunc:     "",
 		activeFuncs:  make(map[string]bool),
 		activeVars:   make(map[string]bool),
 	}
-	smap := ctx.evalSchemaMapExpr(parentPF, parentExpr, "", nil)
-	if smap != nil {
+	if smap := ctx.evalSchemaMapExpr(parentPF, parentExpr, nil, nil, nil); smap != nil {
 		ctx.emitSchemaMap("", smap, nil)
 	}
 }
@@ -624,58 +700,50 @@ func (pkg *serviceVariantPkg) findIAMParentSchemaExpr(pf *parsedVariantFile, exp
 	return nil, nil
 }
 
-func (ctx *sdkWalkCtx) helperForFunc(fnName string, currentHelper string) string {
-	if fnName == ctx.rootFunc {
-		return currentHelper
-	}
-	return fnName
-}
-
 func (ctx *sdkWalkCtx) isBlockedOtherResource(fnName string, isDirectRootCall bool) bool {
 	if isDirectRootCall && fnName == ctx.rootFunc {
 		return false
 	}
-	if owner, ok := ctx.pkg.zeroArgResConstructors[fnName]; ok && owner != ctx.ownerResName {
-		return true
-	}
-	return false
+	owner, ok := ctx.pkg.zeroArgResConstructors[fnName]
+	return ok && owner != ctx.ownerResName
 }
 
-func (ctx *sdkWalkCtx) evalResourceExpr(pf *parsedVariantFile, expr ast.Expr, currentHelper string, params map[string]boundExpr, isDirectRootCall bool) *resolvedResource {
+func (ctx *sdkWalkCtx) evalResourceExpr(
+	pf *parsedVariantFile,
+	expr ast.Expr,
+	params map[string]boundExpr,
+	localRes map[string]*resolvedResource,
+	localMaps map[string]*resolvedSchemaMap,
+	isDirectRootCall bool,
+) *resolvedResource {
 	if expr == nil {
 		return nil
 	}
 	switch e := expr.(type) {
 	case *ast.ParenExpr:
-		return ctx.evalResourceExpr(pf, e.X, currentHelper, params, isDirectRootCall)
+		return ctx.evalResourceExpr(pf, e.X, params, localRes, localMaps, isDirectRootCall)
 	case *ast.UnaryExpr:
 		if e.Op == token.AND {
-			return ctx.evalResourceExpr(pf, e.X, currentHelper, params, isDirectRootCall)
+			return ctx.evalResourceExpr(pf, e.X, params, localRes, localMaps, isDirectRootCall)
 		}
 	case *ast.CompositeLit:
 		if !isResourceCompositeLit(pf, e) {
 			return nil
 		}
-		res := &resolvedResource{
-			schemaMap: newResolvedSchemaMap(),
-			rootLit:   e,
-			rootLitPF: pf,
-		}
+		res := &resolvedResource{schemaMap: newResolvedSchemaMap()}
 		for _, elt := range e.Elts {
-			kv, ok := elt.(*ast.KeyValueExpr)
-			if !ok {
-				continue
-			}
-			if pf.exprCode(kv.Key) == "Schema" {
-				smap := ctx.evalSchemaMapExpr(pf, kv.Value, currentHelper, params)
-				res.schemaMap.mergeFrom(smap)
+			if kv, ok := elt.(*ast.KeyValueExpr); ok && pf.exprCode(kv.Key) == "Schema" {
+				res.schemaMap.mergeFrom(ctx.evalSchemaMapExpr(pf, kv.Value, params, localRes, localMaps))
 			}
 		}
 		return res
 
 	case *ast.Ident:
+		if r, exists := localRes[e.Name]; exists {
+			return r
+		}
 		if b, ok := params[e.Name]; ok {
-			return ctx.evalResourceExpr(b.pf, b.expr, b.helper, nil, false)
+			return ctx.evalResourceExpr(b.pf, b.expr, nil, nil, nil, false)
 		}
 		if ctx.activeVars[e.Name] {
 			return nil
@@ -683,7 +751,7 @@ func (ctx *sdkWalkCtx) evalResourceExpr(pf *parsedVariantFile, expr ast.Expr, cu
 		if vs, ok := ctx.pkg.vars[e.Name]; ok {
 			ctx.activeVars[e.Name] = true
 			defer delete(ctx.activeVars, e.Name)
-			return ctx.evalResourceExpr(vs.pf, vs.expr, e.Name, nil, false)
+			return ctx.evalResourceExpr(vs.pf, vs.expr, nil, nil, nil, false)
 		}
 
 	case *ast.CallExpr:
@@ -701,11 +769,11 @@ func (ctx *sdkWalkCtx) evalResourceExpr(pf *parsedVariantFile, expr ast.Expr, cu
 		if !ok || fnSym.decl.Body == nil {
 			return nil
 		}
-		nextHelper := ctx.helperForFunc(id.Name, currentHelper)
-		bound := bindCallParams(pf, e.Args, fnSym, currentHelper, params)
+		bound := bindCallParams(pf, e.Args, fnSym, params)
 		ctx.activeFuncs[id.Name] = true
 		defer delete(ctx.activeFuncs, id.Name)
-		return ctx.evalFuncBodyForResource(fnSym, nextHelper, bound)
+		res, _ := ctx.evalFuncBody(fnSym, bound)
+		return res
 	}
 	return nil
 }
@@ -718,7 +786,7 @@ func isResourceCompositeLit(pf *parsedVariantFile, comp *ast.CompositeLit) bool 
 	return ts == "schema.Resource" || strings.HasSuffix(ts, ".Resource")
 }
 
-func bindCallParams(callerPF *parsedVariantFile, args []ast.Expr, callee funcSym, callerHelper string, callerParams map[string]boundExpr) map[string]boundExpr {
+func bindCallParams(callerPF *parsedVariantFile, args []ast.Expr, callee funcSym, callerParams map[string]boundExpr) map[string]boundExpr {
 	if callee.decl.Type.Params == nil || len(args) == 0 {
 		return nil
 	}
@@ -743,67 +811,64 @@ func bindCallParams(callerPF *parsedVariantFile, args []ast.Expr, callee funcSym
 				continue
 			}
 		}
-		out[pName] = boundExpr{
-			pf:     callerPF,
-			expr:   arg,
-			helper: callerHelper,
-		}
+		out[pName] = boundExpr{pf: callerPF, expr: arg}
 	}
 	return out
 }
 
-func (ctx *sdkWalkCtx) evalFuncBodyForResource(fnSym funcSym, helper string, params map[string]boundExpr) *resolvedResource {
+func (ctx *sdkWalkCtx) evalFuncBody(fnSym funcSym, params map[string]boundExpr) (*resolvedResource, *resolvedSchemaMap) {
 	localRes := make(map[string]*resolvedResource)
 	localMaps := make(map[string]*resolvedSchemaMap)
-	var returned *resolvedResource
+	var retRes *resolvedResource
+	var retMap *resolvedSchemaMap
 
 	var walkStmts func(stmts []ast.Stmt)
 	walkStmts = func(stmts []ast.Stmt) {
 		for _, stmt := range stmts {
 			switch s := stmt.(type) {
 			case *ast.AssignStmt:
-				ctx.handleFuncAssign(fnSym.pf, s, helper, params, localRes, localMaps)
+				ctx.handleFuncAssign(fnSym.pf, s, params, localRes, localMaps)
 			case *ast.DeclStmt:
 				if gd, ok := s.Decl.(*ast.GenDecl); ok && gd.Tok == token.VAR {
 					for _, sp := range gd.Specs {
 						if vs, ok := sp.(*ast.ValueSpec); ok {
 							for idx, nm := range vs.Names {
 								if idx < len(vs.Values) {
-									if r := ctx.evalResourceExprWithLocals(fnSym.pf, vs.Values[idx], helper, params, localRes, localMaps); r != nil {
-										localRes[nm.Name] = r
-									} else if m := ctx.evalSchemaMapExprWithLocals(fnSym.pf, vs.Values[idx], helper, params, localRes, localMaps); m != nil {
-										localMaps[nm.Name] = m
-									}
+									ctx.bindLocalIdent(fnSym.pf, nm.Name, vs.Values[idx], params, localRes, localMaps)
 								}
 							}
 						}
 					}
 				}
 			case *ast.ExprStmt:
-				ctx.handleFuncExprStmt(fnSym.pf, s.X, localMaps)
+				ctx.handleFuncExprStmt(s.X, localMaps)
 			case *ast.IfStmt:
 				if s.Body != nil {
 					walkStmts(s.Body.List)
 				}
-				if s.Else != nil {
-					switch el := s.Else.(type) {
-					case *ast.BlockStmt:
-						walkStmts(el.List)
-					case *ast.IfStmt:
-						walkStmts([]ast.Stmt{el})
-					}
+				switch el := s.Else.(type) {
+				case *ast.BlockStmt:
+					walkStmts(el.List)
+				case *ast.IfStmt:
+					walkStmts([]ast.Stmt{el})
 				}
 			case *ast.BlockStmt:
 				walkStmts(s.List)
 			case *ast.ReturnStmt:
 				for _, resExpr := range s.Results {
-					r := ctx.evalResourceExprWithLocals(fnSym.pf, resExpr, helper, params, localRes, localMaps)
-					if r != nil && !r.blockedRef {
-						if returned == nil {
-							returned = r
-						} else {
-							returned.schemaMap.mergeFrom(r.schemaMap)
+					if r := ctx.evalResourceExpr(fnSym.pf, resExpr, params, localRes, localMaps, false); r != nil {
+						if !r.blockedRef {
+							if retRes == nil {
+								retRes = r
+							} else {
+								retRes.schemaMap.mergeFrom(r.schemaMap)
+							}
 						}
+					} else if m := ctx.evalSchemaMapExpr(fnSym.pf, resExpr, params, localRes, localMaps); m != nil {
+						if retMap == nil {
+							retMap = newResolvedSchemaMap()
+						}
+						retMap.mergeFrom(m)
 					}
 				}
 			}
@@ -811,74 +876,31 @@ func (ctx *sdkWalkCtx) evalFuncBodyForResource(fnSym funcSym, helper string, par
 	}
 
 	walkStmts(fnSym.decl.Body.List)
-	return returned
+	return retRes, retMap
 }
 
-func (ctx *sdkWalkCtx) evalFuncBodyForSchemaMap(fnSym funcSym, helper string, params map[string]boundExpr) *resolvedSchemaMap {
-	localRes := make(map[string]*resolvedResource)
-	localMaps := make(map[string]*resolvedSchemaMap)
-	var returned *resolvedSchemaMap
-
-	var walkStmts func(stmts []ast.Stmt)
-	walkStmts = func(stmts []ast.Stmt) {
-		for _, stmt := range stmts {
-			switch s := stmt.(type) {
-			case *ast.AssignStmt:
-				ctx.handleFuncAssign(fnSym.pf, s, helper, params, localRes, localMaps)
-			case *ast.DeclStmt:
-				if gd, ok := s.Decl.(*ast.GenDecl); ok && gd.Tok == token.VAR {
-					for _, sp := range gd.Specs {
-						if vs, ok := sp.(*ast.ValueSpec); ok {
-							for idx, nm := range vs.Names {
-								if idx < len(vs.Values) {
-									if m := ctx.evalSchemaMapExprWithLocals(fnSym.pf, vs.Values[idx], helper, params, localRes, localMaps); m != nil {
-										localMaps[nm.Name] = m
-									} else if r := ctx.evalResourceExprWithLocals(fnSym.pf, vs.Values[idx], helper, params, localRes, localMaps); r != nil {
-										localRes[nm.Name] = r
-									}
-								}
-							}
-						}
-					}
-				}
-			case *ast.ExprStmt:
-				ctx.handleFuncExprStmt(fnSym.pf, s.X, localMaps)
-			case *ast.IfStmt:
-				if s.Body != nil {
-					walkStmts(s.Body.List)
-				}
-				if s.Else != nil {
-					switch el := s.Else.(type) {
-					case *ast.BlockStmt:
-						walkStmts(el.List)
-					case *ast.IfStmt:
-						walkStmts([]ast.Stmt{el})
-					}
-				}
-			case *ast.BlockStmt:
-				walkStmts(s.List)
-			case *ast.ReturnStmt:
-				for _, resExpr := range s.Results {
-					m := ctx.evalSchemaMapExprWithLocals(fnSym.pf, resExpr, helper, params, localRes, localMaps)
-					if m != nil {
-						if returned == nil {
-							returned = newResolvedSchemaMap()
-						}
-						returned.mergeFrom(m)
-					}
-				}
-			}
+func (ctx *sdkWalkCtx) bindLocalIdent(
+	pf *parsedVariantFile,
+	name string,
+	rhs ast.Expr,
+	params map[string]boundExpr,
+	localRes map[string]*resolvedResource,
+	localMaps map[string]*resolvedSchemaMap,
+) {
+	if r := ctx.evalResourceExpr(pf, rhs, params, localRes, localMaps, false); r != nil {
+		if r.blockedRef {
+			localRes[name] = &resolvedResource{schemaMap: newResolvedSchemaMap()}
+		} else {
+			localRes[name] = r
 		}
+	} else if m := ctx.evalSchemaMapExpr(pf, rhs, params, localRes, localMaps); m != nil {
+		localMaps[name] = m
 	}
-
-	walkStmts(fnSym.decl.Body.List)
-	return returned
 }
 
 func (ctx *sdkWalkCtx) handleFuncAssign(
 	pf *parsedVariantFile,
 	s *ast.AssignStmt,
-	helper string,
 	params map[string]boundExpr,
 	localRes map[string]*resolvedResource,
 	localMaps map[string]*resolvedSchemaMap,
@@ -886,20 +908,11 @@ func (ctx *sdkWalkCtx) handleFuncAssign(
 	if len(s.Lhs) != len(s.Rhs) {
 		return
 	}
-	for i := range s.Lhs {
-		lhs := s.Lhs[i]
+	for i, lhs := range s.Lhs {
 		rhs := s.Rhs[i]
 		switch l := lhs.(type) {
 		case *ast.Ident:
-			if r := ctx.evalResourceExprWithLocals(pf, rhs, helper, params, localRes, localMaps); r != nil {
-				if r.blockedRef {
-					localRes[l.Name] = &resolvedResource{schemaMap: newResolvedSchemaMap()}
-				} else {
-					localRes[l.Name] = r
-				}
-			} else if m := ctx.evalSchemaMapExprWithLocals(pf, rhs, helper, params, localRes, localMaps); m != nil {
-				localMaps[l.Name] = m
-			}
+			ctx.bindLocalIdent(pf, l.Name, rhs, params, localRes, localMaps)
 		case *ast.IndexExpr:
 			keyLit, ok := l.Index.(*ast.BasicLit)
 			if !ok || keyLit.Kind != token.STRING {
@@ -911,29 +924,23 @@ func (ctx *sdkWalkCtx) handleFuncAssign(
 			}
 			switch target := l.X.(type) {
 			case *ast.Ident:
-				m, exists := localMaps[target.Name]
-				if !exists {
-					m = newResolvedSchemaMap()
-					localMaps[target.Name] = m
+				if localMaps[target.Name] == nil {
+					localMaps[target.Name] = newResolvedSchemaMap()
 				}
-				m.set(fieldKey, boundExpr{pf: pf, expr: rhs, helper: helper})
+				localMaps[target.Name].set(fieldKey, boundExpr{pf: pf, expr: rhs})
 			case *ast.SelectorExpr:
-				if target.Sel.Name == "Schema" {
-					if recvIdent, ok := target.X.(*ast.Ident); ok {
-						r, exists := localRes[recvIdent.Name]
-						if !exists {
-							r = &resolvedResource{schemaMap: newResolvedSchemaMap()}
-							localRes[recvIdent.Name] = r
-						}
-						r.schemaMap.set(fieldKey, boundExpr{pf: pf, expr: rhs, helper: helper})
+				if recvIdent, ok := target.X.(*ast.Ident); ok && target.Sel.Name == "Schema" {
+					if localRes[recvIdent.Name] == nil {
+						localRes[recvIdent.Name] = &resolvedResource{schemaMap: newResolvedSchemaMap()}
 					}
+					localRes[recvIdent.Name].schemaMap.set(fieldKey, boundExpr{pf: pf, expr: rhs})
 				}
 			}
 		}
 	}
 }
 
-func (ctx *sdkWalkCtx) handleFuncExprStmt(pf *parsedVariantFile, expr ast.Expr, localMaps map[string]*resolvedSchemaMap) {
+func (ctx *sdkWalkCtx) handleFuncExprStmt(expr ast.Expr, localMaps map[string]*resolvedSchemaMap) {
 	call, ok := expr.(*ast.CallExpr)
 	if !ok || len(call.Args) != 2 {
 		return
@@ -951,70 +958,19 @@ func (ctx *sdkWalkCtx) handleFuncExprStmt(pf *parsedVariantFile, expr ast.Expr, 
 	}
 }
 
-func (ctx *sdkWalkCtx) evalResourceExprWithLocals(
+func (ctx *sdkWalkCtx) evalSchemaMapExpr(
 	pf *parsedVariantFile,
 	expr ast.Expr,
-	helper string,
-	params map[string]boundExpr,
-	localRes map[string]*resolvedResource,
-	localMaps map[string]*resolvedSchemaMap,
-) *resolvedResource {
-	if id, ok := expr.(*ast.Ident); ok {
-		if r, exists := localRes[id.Name]; exists {
-			return r
-		}
-	}
-	if comp, ok := unwrapAddrComposite(expr); ok && isResourceCompositeLit(pf, comp) {
-		res := &resolvedResource{
-			schemaMap: newResolvedSchemaMap(),
-			rootLit:   comp,
-			rootLitPF: pf,
-		}
-		for _, elt := range comp.Elts {
-			kv, ok := elt.(*ast.KeyValueExpr)
-			if !ok {
-				continue
-			}
-			if pf.exprCode(kv.Key) == "Schema" {
-				smap := ctx.evalSchemaMapExprWithLocals(pf, kv.Value, helper, params, localRes, localMaps)
-				res.schemaMap.mergeFrom(smap)
-			}
-		}
-		return res
-	}
-	return ctx.evalResourceExpr(pf, expr, helper, params, false)
-}
-
-func (ctx *sdkWalkCtx) evalSchemaMapExprWithLocals(
-	pf *parsedVariantFile,
-	expr ast.Expr,
-	helper string,
 	params map[string]boundExpr,
 	localRes map[string]*resolvedResource,
 	localMaps map[string]*resolvedSchemaMap,
 ) *resolvedSchemaMap {
-	if id, ok := expr.(*ast.Ident); ok {
-		if m, exists := localMaps[id.Name]; exists {
-			return m
-		}
-	}
-	if sel, ok := expr.(*ast.SelectorExpr); ok && sel.Sel.Name == "Schema" {
-		r := ctx.evalResourceExprWithLocals(pf, sel.X, helper, params, localRes, localMaps)
-		if r == nil || r.blockedRef {
-			return newResolvedSchemaMap()
-		}
-		return r.schemaMap
-	}
-	return ctx.evalSchemaMapExpr(pf, expr, helper, params)
-}
-
-func (ctx *sdkWalkCtx) evalSchemaMapExpr(pf *parsedVariantFile, expr ast.Expr, currentHelper string, params map[string]boundExpr) *resolvedSchemaMap {
 	if expr == nil {
 		return nil
 	}
 	switch e := expr.(type) {
 	case *ast.ParenExpr:
-		return ctx.evalSchemaMapExpr(pf, e.X, currentHelper, params)
+		return ctx.evalSchemaMapExpr(pf, e.X, params, localRes, localMaps)
 	case *ast.CompositeLit:
 		if !isSchemaMapCompositeLit(pf, e) {
 			return nil
@@ -1033,19 +989,16 @@ func (ctx *sdkWalkCtx) evalSchemaMapExpr(pf *parsedVariantFile, expr ast.Expr, c
 			if err != nil || fieldName == "" {
 				continue
 			}
-			out.set(fieldName, boundExpr{pf: pf, expr: kv.Value, helper: currentHelper})
+			out.set(fieldName, boundExpr{pf: pf, expr: kv.Value})
 		}
 		return out
 
 	case *ast.Ident:
+		if m, exists := localMaps[e.Name]; exists {
+			return m
+		}
 		if b, ok := params[e.Name]; ok {
-			h := b.helper
-			if vid, ok := b.expr.(*ast.Ident); ok {
-				if _, isPkgVar := ctx.pkg.vars[vid.Name]; isPkgVar {
-					h = vid.Name
-				}
-			}
-			return ctx.evalSchemaMapExpr(b.pf, b.expr, h, nil)
+			return ctx.evalSchemaMapExpr(b.pf, b.expr, nil, nil, nil)
 		}
 		if ctx.activeVars[e.Name] {
 			return nil
@@ -1053,12 +1006,12 @@ func (ctx *sdkWalkCtx) evalSchemaMapExpr(pf *parsedVariantFile, expr ast.Expr, c
 		if vs, ok := ctx.pkg.vars[e.Name]; ok {
 			ctx.activeVars[e.Name] = true
 			defer delete(ctx.activeVars, e.Name)
-			return ctx.evalSchemaMapExpr(vs.pf, vs.expr, e.Name, nil)
+			return ctx.evalSchemaMapExpr(vs.pf, vs.expr, nil, nil, nil)
 		}
 
 	case *ast.SelectorExpr:
 		if e.Sel.Name == "Schema" {
-			r := ctx.evalResourceExpr(pf, e.X, currentHelper, params, false)
+			r := ctx.evalResourceExpr(pf, e.X, params, localRes, localMaps, false)
 			if r == nil || r.blockedRef {
 				return newResolvedSchemaMap()
 			}
@@ -1070,8 +1023,7 @@ func (ctx *sdkWalkCtx) evalSchemaMapExpr(pf *parsedVariantFile, expr ast.Expr, c
 		if isMergeSchemasCall(e.Fun) {
 			merged := newResolvedSchemaMap()
 			for _, arg := range e.Args {
-				sub := ctx.evalSchemaMapExpr(pf, arg, currentHelper, params)
-				merged.mergeFrom(sub)
+				merged.mergeFrom(ctx.evalSchemaMapExpr(pf, arg, params, localRes, localMaps))
 			}
 			return merged
 		}
@@ -1089,11 +1041,11 @@ func (ctx *sdkWalkCtx) evalSchemaMapExpr(pf *parsedVariantFile, expr ast.Expr, c
 		if !ok || fnSym.decl.Body == nil {
 			return nil
 		}
-		nextHelper := ctx.helperForFunc(id.Name, currentHelper)
-		bound := bindCallParams(pf, e.Args, fnSym, currentHelper, params)
+		bound := bindCallParams(pf, e.Args, fnSym, params)
 		ctx.activeFuncs[id.Name] = true
 		defer delete(ctx.activeFuncs, id.Name)
-		return ctx.evalFuncBodyForSchemaMap(fnSym, nextHelper, bound)
+		_, smap := ctx.evalFuncBody(fnSym, bound)
+		return smap
 	}
 	return nil
 }
@@ -1113,20 +1065,18 @@ func isMergeSchemasCall(fun ast.Expr) bool {
 		return f.Name == "MergeSchemas"
 	case *ast.SelectorExpr:
 		return f.Sel.Name == "MergeSchemas"
+	default:
+		return false
 	}
-	return false
 }
 
 func unwrapAddrComposite(expr ast.Expr) (*ast.CompositeLit, bool) {
-	switch e := expr.(type) {
-	case *ast.CompositeLit:
-		return e, true
-	case *ast.UnaryExpr:
-		if e.Op == token.AND {
-			if cl, ok := e.X.(*ast.CompositeLit); ok {
-				return cl, true
-			}
-		}
+	if cl, ok := expr.(*ast.CompositeLit); ok {
+		return cl, true
+	}
+	if ue, ok := expr.(*ast.UnaryExpr); ok && ue.Op == token.AND {
+		cl, ok := ue.X.(*ast.CompositeLit)
+		return cl, ok
 	}
 	return nil, false
 }
@@ -1143,35 +1093,25 @@ func (ctx *sdkWalkCtx) emitSchemaMap(prefix string, smap *resolvedSchemaMap, par
 		return
 	}
 	for _, key := range smap.keys {
-		be, ok := smap.entries[key]
-		if !ok {
-			continue
+		if be, ok := smap.entries[key]; ok {
+			ctx.walkSDKv2FieldExpr(joinFieldPath(prefix, key), be.pf, be.expr, params)
 		}
-		fieldPath := joinFieldPath(prefix, key)
-		ctx.walkSDKv2FieldExpr(fieldPath, be.pf, be.expr, be.helper, params)
 	}
 }
 
-func (ctx *sdkWalkCtx) walkSDKv2FieldExpr(fieldPath string, pf *parsedVariantFile, expr ast.Expr, currentHelper string, params map[string]boundExpr) {
+func (ctx *sdkWalkCtx) walkSDKv2FieldExpr(fieldPath string, pf *parsedVariantFile, expr ast.Expr, params map[string]boundExpr) {
 	if expr == nil {
 		return
 	}
 	if comp, ok := unwrapAddrComposite(expr); ok {
-		// Distinguish &schema.Resource (shouldn't directly be a map[string]*schema.Schema value) vs *schema.Schema/{...}
 		if comp.Type != nil && isResourceCompositeLit(pf, comp) {
 			return
 		}
-		ft := buildFieldTarget(pf, comp, fieldPath, currentHelper)
-		appendUniqueFieldTarget(ctx.rt, fieldPath, ft)
+		appendUniqueFieldTarget(ctx.rt, fieldPath, buildFieldTarget(pf, comp, fieldPath))
 
-		// Inspect Elem for nested *schema.Resource blocks (inline, var, or helper func).
 		for _, elt := range comp.Elts {
-			kv, ok := elt.(*ast.KeyValueExpr)
-			if !ok {
-				continue
-			}
-			if pf.exprCode(kv.Key) == "Elem" {
-				ctx.walkSDKv2ElemExpr(fieldPath, pf, kv.Value, currentHelper, params)
+			if kv, ok := elt.(*ast.KeyValueExpr); ok && pf.exprCode(kv.Key) == "Elem" {
+				ctx.walkSDKv2ElemExpr(fieldPath, pf, kv.Value, params)
 			}
 		}
 		return
@@ -1179,10 +1119,10 @@ func (ctx *sdkWalkCtx) walkSDKv2FieldExpr(fieldPath string, pf *parsedVariantFil
 
 	switch e := expr.(type) {
 	case *ast.ParenExpr:
-		ctx.walkSDKv2FieldExpr(fieldPath, pf, e.X, currentHelper, params)
+		ctx.walkSDKv2FieldExpr(fieldPath, pf, e.X, params)
 	case *ast.Ident:
 		if b, ok := params[e.Name]; ok {
-			ctx.walkSDKv2FieldExpr(fieldPath, b.pf, b.expr, b.helper, nil)
+			ctx.walkSDKv2FieldExpr(fieldPath, b.pf, b.expr, nil)
 			return
 		}
 		if ctx.activeVars[e.Name] {
@@ -1191,35 +1131,27 @@ func (ctx *sdkWalkCtx) walkSDKv2FieldExpr(fieldPath string, pf *parsedVariantFil
 		if vs, ok := ctx.pkg.vars[e.Name]; ok {
 			ctx.activeVars[e.Name] = true
 			defer delete(ctx.activeVars, e.Name)
-			ctx.walkSDKv2FieldExpr(fieldPath, vs.pf, vs.expr, e.Name, nil)
+			ctx.walkSDKv2FieldExpr(fieldPath, vs.pf, vs.expr, nil)
 		}
 	case *ast.CallExpr:
 		id, ok := e.Fun.(*ast.Ident)
-		if !ok {
-			// External package helper (e.g. tpgresource.DeletionPolicySchemaEntry): do not index.
-			return
-		}
-		if ctx.isBlockedOtherResource(id.Name, false) || ctx.activeFuncs[id.Name] {
+		if !ok || ctx.isBlockedOtherResource(id.Name, false) || ctx.activeFuncs[id.Name] {
 			return
 		}
 		fnSym, ok := ctx.pkg.funcs[id.Name]
 		if !ok || fnSym.decl.Body == nil {
 			return
 		}
-		nextHelper := ctx.helperForFunc(id.Name, currentHelper)
-		bound := bindCallParams(pf, e.Args, fnSym, currentHelper, params)
+		bound := bindCallParams(pf, e.Args, fnSym, params)
 		ctx.activeFuncs[id.Name] = true
 		defer delete(ctx.activeFuncs, id.Name)
-
-		// Find returned *schema.Schema expressions in helper body.
-		ctx.walkReturnedSchemaExprs(fieldPath, fnSym, nextHelper, bound)
+		ctx.walkReturnedSchemaExprs(fieldPath, fnSym, bound)
 	}
 }
 
-func (ctx *sdkWalkCtx) walkReturnedSchemaExprs(fieldPath string, fnSym funcSym, helper string, params map[string]boundExpr) {
+func (ctx *sdkWalkCtx) walkReturnedSchemaExprs(fieldPath string, fnSym funcSym, params map[string]boundExpr) {
 	localSchemaVars := make(map[string]ast.Expr)
 	ast.Inspect(fnSym.decl.Body, func(n ast.Node) bool {
-		// Do not descend into nested anonymous funcs (e.g. DiffSuppressFunc / ValidateFunc / StateFunc).
 		if _, isFuncLit := n.(*ast.FuncLit); isFuncLit {
 			return false
 		}
@@ -1240,28 +1172,15 @@ func (ctx *sdkWalkCtx) walkReturnedSchemaExprs(fieldPath string, fnSym funcSym, 
 						target = v
 					}
 				}
-				ctx.walkSDKv2FieldExpr(fieldPath, fnSym.pf, target, helper, params)
+				ctx.walkSDKv2FieldExpr(fieldPath, fnSym.pf, target, params)
 			}
 		}
 		return true
 	})
 }
 
-func (ctx *sdkWalkCtx) walkSDKv2ElemExpr(fieldPath string, pf *parsedVariantFile, elemExpr ast.Expr, currentHelper string, params map[string]boundExpr) {
-	// If Elem is &schema.Schema{...} (list/set/map of primitives), do NOT treat it as a nested block.
-	if comp, ok := unwrapAddrComposite(elemExpr); ok {
-		if isResourceCompositeLit(pf, comp) {
-			res := ctx.evalResourceExpr(pf, comp, currentHelper, params, false)
-			if res != nil && res.schemaMap != nil {
-				ctx.emitSchemaMap(fieldPath, res.schemaMap, params)
-			}
-		}
-		return
-	}
-	// Elem may be a helper call (e.g. DataplexZoneDiscoverySpecSchema()) or a package var (e.g. cidrBlockConfig)
-	// returning *schema.Resource. evalResourceExpr returns non-nil ONLY if the resolved expression is *schema.Resource.
-	res := ctx.evalResourceExpr(pf, elemExpr, currentHelper, params, false)
-	if res != nil && !res.blockedRef && res.schemaMap != nil {
+func (ctx *sdkWalkCtx) walkSDKv2ElemExpr(fieldPath string, pf *parsedVariantFile, elemExpr ast.Expr, params map[string]boundExpr) {
+	if res := ctx.evalResourceExpr(pf, elemExpr, params, nil, nil, false); res != nil && !res.blockedRef && res.schemaMap != nil {
 		ctx.emitSchemaMap(fieldPath, res.schemaMap, params)
 	}
 }
@@ -1308,7 +1227,7 @@ func (pkg *serviceVariantPkg) indexFrameworkResource(rt *ResourceTarget, pf *par
 		if !ok || sel.Sel.Name != "Schema" {
 			return true
 		}
-		ctx.walkFrameworkRootSchema(schemaMethod.pf, as.Rhs[0], "")
+		ctx.walkFrameworkRootSchema(schemaMethod.pf, as.Rhs[0])
 		return false
 	})
 }
@@ -1383,8 +1302,8 @@ func extractConstructedStructName(expr ast.Expr) string {
 	return ""
 }
 
-func (ctx *fwWalkCtx) walkFrameworkRootSchema(pf *parsedVariantFile, expr ast.Expr, helper string) {
-	comp, compPF, nextHelper := ctx.resolveFrameworkComposite(pf, expr, helper)
+func (ctx *fwWalkCtx) walkFrameworkRootSchema(pf *parsedVariantFile, expr ast.Expr) {
+	comp, compPF := ctx.resolveFrameworkComposite(pf, expr)
 	if comp == nil || compPF == nil {
 		return
 	}
@@ -1394,31 +1313,31 @@ func (ctx *fwWalkCtx) walkFrameworkRootSchema(pf *parsedVariantFile, expr ast.Ex
 	ctx.rt.CanPatchResDesc = isLitOrMissing
 	ctx.rt.resPatchMeta = meta
 
-	ctx.walkFrameworkContainerFields("", compPF, comp, nextHelper)
+	ctx.walkFrameworkContainerFields("", compPF, comp)
 }
 
-func (ctx *fwWalkCtx) resolveFrameworkComposite(pf *parsedVariantFile, expr ast.Expr, helper string) (*ast.CompositeLit, *parsedVariantFile, string) {
+func (ctx *fwWalkCtx) resolveFrameworkComposite(pf *parsedVariantFile, expr ast.Expr) (*ast.CompositeLit, *parsedVariantFile) {
 	if comp, ok := unwrapAddrComposite(expr); ok {
-		return comp, pf, helper
+		return comp, pf
 	}
 	switch e := expr.(type) {
 	case *ast.Ident:
 		if ctx.activeVars[e.Name] {
-			return nil, nil, helper
+			return nil, nil
 		}
 		if vs, ok := ctx.pkg.vars[e.Name]; ok {
 			ctx.activeVars[e.Name] = true
 			defer delete(ctx.activeVars, e.Name)
-			return ctx.resolveFrameworkComposite(vs.pf, vs.expr, e.Name)
+			return ctx.resolveFrameworkComposite(vs.pf, vs.expr)
 		}
 	case *ast.CallExpr:
 		id, ok := e.Fun.(*ast.Ident)
 		if !ok || ctx.activeFuncs[id.Name] {
-			return nil, nil, helper
+			return nil, nil
 		}
 		fnSym, ok := ctx.pkg.funcs[id.Name]
 		if !ok || fnSym.decl.Body == nil {
-			return nil, nil, helper
+			return nil, nil
 		}
 		ctx.activeFuncs[id.Name] = true
 		defer delete(ctx.activeFuncs, id.Name)
@@ -1441,33 +1360,31 @@ func (ctx *fwWalkCtx) resolveFrameworkComposite(pf *parsedVariantFile, expr ast.
 			return true
 		})
 		if foundComp != nil {
-			return foundComp, fnSym.pf, id.Name
+			return foundComp, fnSym.pf
 		}
 	}
-	return nil, nil, helper
+	return nil, nil
 }
 
-func (ctx *fwWalkCtx) walkFrameworkContainerFields(prefix string, pf *parsedVariantFile, comp *ast.CompositeLit, helper string) {
+func (ctx *fwWalkCtx) walkFrameworkContainerFields(prefix string, pf *parsedVariantFile, comp *ast.CompositeLit) {
 	for _, elt := range comp.Elts {
 		kv, ok := elt.(*ast.KeyValueExpr)
 		if !ok {
 			continue
 		}
-		key := pf.exprCode(kv.Key)
-		switch key {
+		switch pf.exprCode(kv.Key) {
 		case "Attributes", "Blocks":
-			ctx.walkFrameworkFieldMap(prefix, pf, kv.Value, helper)
+			ctx.walkFrameworkFieldMap(prefix, pf, kv.Value)
 		case "NestedObject":
-			nestedComp, nestedPF, nestedHelper := ctx.resolveFrameworkComposite(pf, kv.Value, helper)
-			if nestedComp != nil && nestedPF != nil {
-				ctx.walkFrameworkContainerFields(prefix, nestedPF, nestedComp, nestedHelper)
+			if nestedComp, nestedPF := ctx.resolveFrameworkComposite(pf, kv.Value); nestedComp != nil && nestedPF != nil {
+				ctx.walkFrameworkContainerFields(prefix, nestedPF, nestedComp)
 			}
 		}
 	}
 }
 
-func (ctx *fwWalkCtx) walkFrameworkFieldMap(prefix string, pf *parsedVariantFile, mapExpr ast.Expr, helper string) {
-	comp, compPF, mapHelper := ctx.resolveFrameworkComposite(pf, mapExpr, helper)
+func (ctx *fwWalkCtx) walkFrameworkFieldMap(prefix string, pf *parsedVariantFile, mapExpr ast.Expr) {
+	comp, compPF := ctx.resolveFrameworkComposite(pf, mapExpr)
 	if comp == nil || compPF == nil {
 		return
 	}
@@ -1485,13 +1402,12 @@ func (ctx *fwWalkCtx) walkFrameworkFieldMap(prefix string, pf *parsedVariantFile
 			continue
 		}
 		fieldPath := joinFieldPath(prefix, name)
-		fieldComp, fieldPF, fieldHelper := ctx.resolveFrameworkComposite(compPF, kv.Value, mapHelper)
+		fieldComp, fieldPF := ctx.resolveFrameworkComposite(compPF, kv.Value)
 		if fieldComp == nil || fieldPF == nil {
 			continue
 		}
-		ft := buildFieldTarget(fieldPF, fieldComp, fieldPath, fieldHelper)
-		appendUniqueFieldTarget(ctx.rt, fieldPath, ft)
-		ctx.walkFrameworkContainerFields(fieldPath, fieldPF, fieldComp, fieldHelper)
+		appendUniqueFieldTarget(ctx.rt, fieldPath, buildFieldTarget(fieldPF, fieldComp, fieldPath))
+		ctx.walkFrameworkContainerFields(fieldPath, fieldPF, fieldComp)
 	}
 }
 
@@ -1512,7 +1428,7 @@ var scalarAnchorKeys = map[string]bool{
 	"MinItems":    true,
 }
 
-func buildFieldTarget(pf *parsedVariantFile, comp *ast.CompositeLit, fieldPath string, sharedHelper string) *FieldTarget {
+func buildFieldTarget(pf *parsedVariantFile, comp *ast.CompositeLit, fieldPath string) *FieldTarget {
 	hasDesc, curDesc, isLitOrMissing, meta := inspectCompositeDescription(pf, comp)
 	return &FieldTarget{
 		Path:               fieldPath,
@@ -1521,7 +1437,6 @@ func buildFieldTarget(pf *parsedVariantFile, comp *ast.CompositeLit, fieldPath s
 		HasDescription:     hasDesc,
 		CurrentDescription: curDesc,
 		IsLiteralOrMissing: isLitOrMissing,
-		SharedHelper:       sharedHelper,
 		patchMeta:          meta,
 	}
 }
@@ -1532,10 +1447,9 @@ func inspectCompositeDescription(pf *parsedVariantFile, comp *ast.CompositeLit) 
 	rbraceOffset := pf.offset(comp.Rbrace)
 
 	meta = compositePatchMeta{
-		filePath:     pf.filePath,
-		compStart:    compStart,
-		lbraceOffset: lbraceOffset,
-		rbraceOffset: rbraceOffset,
+		filePath:  pf.filePath,
+		origBytes: pf.origBytes,
+		compStart: compStart,
 	}
 
 	var descKVs []*ast.KeyValueExpr
@@ -1552,66 +1466,41 @@ func inspectCompositeDescription(pf *parsedVariantFile, comp *ast.CompositeLit) 
 
 	if len(descKVs) > 0 {
 		hasDesc = true
-		allLit := true
 		var firstVal string
 		var spans []byteSpan
 		for idx, kv := range descKVs {
 			bl, ok := kv.Value.(*ast.BasicLit)
 			if !ok || bl.Kind != token.STRING {
-				allLit = false
-				break
+				return true, "", false, meta
 			}
-			vStart := pf.offset(bl.Pos())
-			vEnd := pf.offset(bl.End())
+			vStart, vEnd := pf.offset(bl.Pos()), pf.offset(bl.End())
 			unq, ok := unquoteGoLiteralInSource(pf.origBytes, vStart, vEnd, pf.isTmpl)
-			if !ok {
-				allLit = false
-				break
+			if !ok || (idx > 0 && unq != firstVal) {
+				return true, "", false, meta
 			}
-			if idx == 0 {
-				firstVal = unq
-			} else if unq != firstVal {
-				allLit = false
-				break
-			}
+			firstVal = unq
 			spans = append(spans, byteSpan{start: vStart, end: vEnd})
 		}
-		if allLit {
-			isLitOrMissing = true
-			currentDesc = firstVal
-			meta.descSpans = spans
-		} else {
-			isLitOrMissing = false
-			currentDesc = ""
-		}
-		return hasDesc, currentDesc, isLitOrMissing, meta
+		meta.descSpans = spans
+		return true, firstVal, true, meta
 	}
 
 	// Description is missing: compute exact non-overlapping insertion position and indentation.
-	hasDesc = false
-	currentDesc = ""
 	isLitOrMissing = true
-
 	src := pf.origBytes
 	if !bytes.Contains(src[lbraceOffset:rbraceOffset], []byte("\n")) {
-		// Single-line composite literal
 		if len(comp.Elts) == 0 {
 			meta.insertOffset = rbraceOffset
 			meta.insertPrefix = "Description: "
-			meta.insertSuffix = ""
+		} else if lastEnd := pf.offset(comp.Elts[len(comp.Elts)-1].End()); bytes.Contains(src[lastEnd:rbraceOffset], []byte(",")) {
+			meta.insertOffset = rbraceOffset
+			meta.insertPrefix = " Description: "
+			meta.insertSuffix = ","
 		} else {
-			lastEnd := pf.offset(comp.Elts[len(comp.Elts)-1].End())
-			if bytes.Contains(src[lastEnd:rbraceOffset], []byte(",")) {
-				meta.insertOffset = rbraceOffset
-				meta.insertPrefix = " Description: "
-				meta.insertSuffix = ","
-			} else {
-				meta.insertOffset = lastEnd
-				meta.insertPrefix = ", Description: "
-				meta.insertSuffix = ""
-			}
+			meta.insertOffset = lastEnd
+			meta.insertPrefix = ", Description: "
 		}
-		return hasDesc, currentDesc, isLitOrMissing, meta
+		return false, "", true, meta
 	}
 
 	// Multi-line composite literal
@@ -1645,74 +1534,53 @@ func inspectCompositeDescription(pf *parsedVariantFile, comp *ast.CompositeLit) 
 		}
 	}
 
-	if bestAnchorLineEnd >= 0 {
-		meta.insertOffset = bestAnchorLineEnd + 1
-		meta.insertPrefix = fieldIndent + "Description: "
-		meta.insertSuffix = ",\n"
-		return hasDesc, currentDesc, isLitOrMissing, meta
-	}
-
-	lbraceLineEnd := findLineEnd(src, lbraceOffset+1)
-	if lbraceLineEnd < rbraceOffset && lbraceLineEnd < len(src) && isBlankOrLineComment(src[lbraceOffset+1:lbraceLineEnd]) {
-		meta.insertOffset = lbraceLineEnd + 1
-		meta.insertPrefix = fieldIndent + "Description: "
-		meta.insertSuffix = ",\n"
-		return hasDesc, currentDesc, isLitOrMissing, meta
-	}
-
-	rbraceLineStart := findLineStart(src, rbraceOffset)
-	meta.insertOffset = rbraceLineStart
 	meta.insertPrefix = fieldIndent + "Description: "
 	meta.insertSuffix = ",\n"
+	if bestAnchorLineEnd >= 0 {
+		meta.insertOffset = bestAnchorLineEnd + 1
+	} else if lbraceLineEnd := findLineEnd(src, lbraceOffset+1); lbraceLineEnd < rbraceOffset && lbraceLineEnd < len(src) && isBlankOrLineComment(src[lbraceOffset+1:lbraceLineEnd]) {
+		meta.insertOffset = lbraceLineEnd + 1
+	} else {
+		meta.insertOffset = findLineStart(src, rbraceOffset)
+	}
 	return hasDesc, currentDesc, isLitOrMissing, meta
 }
 
 func detectCompositeFieldIndent(pf *parsedVariantFile, comp *ast.CompositeLit, lbraceOffset, rbraceOffset int, compScope string) string {
 	src := pf.origBytes
 	lbraceLineStart := findLineStart(src, lbraceOffset)
-	for pass := 0; pass < 2; pass++ {
+	for pass := range 2 {
 		for _, elt := range comp.Elts {
 			eltStart := pf.offset(elt.Pos())
 			if pass == 0 && pf.tmpl.condScopeKey(eltStart) != compScope {
 				continue
 			}
-			lineStart := findLineStart(src, eltStart)
-			if lineStart <= lbraceLineStart {
-				continue
+			if lineStart := findLineStart(src, eltStart); lineStart > lbraceLineStart {
+				return leadingHorizontalSpace(src[lineStart:eltStart])
 			}
-			return leadingHorizontalSpace(src[lineStart:eltStart])
 		}
 	}
-	rbraceLineStart := findLineStart(src, rbraceOffset)
-	return leadingHorizontalSpace(src[rbraceLineStart:rbraceOffset]) + "\t"
+	return leadingHorizontalSpace(src[findLineStart(src, rbraceOffset):rbraceOffset]) + "\t"
 }
 
 func findLineStart(src []byte, offset int) int {
-	i := min(offset, len(src))
-	for i > 0 && src[i-1] != '\n' {
-		i--
-	}
-	return i
+	return bytes.LastIndexByte(src[:min(offset, len(src))], '\n') + 1
 }
 
 func findLineEnd(src []byte, offset int) int {
 	i := max(offset, 0)
-	for i < len(src) && src[i] != '\n' {
-		i++
+	if j := bytes.IndexByte(src[i:], '\n'); j >= 0 {
+		return i + j
 	}
-	return i
+	return len(src)
 }
 
 func leadingHorizontalSpace(b []byte) string {
-	i := 0
-	for i < len(b) && (b[i] == ' ' || b[i] == '\t') {
-		i++
-	}
-	return string(b[:i])
+	return string(b[:len(b)-len(bytes.TrimLeft(b, " \t"))])
 }
 
 func hasCommaBeforeLineComment(b []byte) bool {
-	for i := 0; i < len(b); i++ {
+	for i := range len(b) {
 		if b[i] == ',' {
 			return true
 		}
@@ -1724,12 +1592,6 @@ func hasCommaBeforeLineComment(b []byte) bool {
 }
 
 func isBlankOrLineComment(b []byte) bool {
-	i := 0
-	for i < len(b) && (b[i] == ' ' || b[i] == '\t' || b[i] == '\r') {
-		i++
-	}
-	if i == len(b) {
-		return true
-	}
-	return i+1 < len(b) && b[i] == '/' && b[i+1] == '/'
+	t := bytes.TrimLeft(b, " \t\r")
+	return len(t) == 0 || bytes.HasPrefix(t, []byte("//"))
 }

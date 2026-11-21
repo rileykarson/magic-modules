@@ -12,18 +12,14 @@ It supports:
 Run from `tools/doc-backfill/` (or pass `--repo-root`):
 
 ```bash
-# Dry-run across all handwritten resources and write a JSON summary report
-go run . --report-json /tmp/doc-backfill-report.json
+# Merge-check mode (exits with status 1 if any file has pending backfill diffs)
+GOWORK=off go run . --check
 
-# Populate only missing/empty Description fields (do not update existing descriptions)
-go run . --mode missing --write
+# Apply global-sync documentation backfills across all handwritten resources
+GOWORK=off go run . --write
 
-# Full sync (populate missing + update stale literal descriptions) scoped to specific services or resources
-go run . --mode sync --service compute,storage --write
-go run . --mode sync --resource google_compute_instance --write
-
-# CI / pre-submit check (exits with status 1 if any file has pending backfill diffs)
-go run . --check
+# Read-only dry-run summary across the repository
+GOWORK=off go run .
 ```
 
 ## CLI Flags
@@ -33,14 +29,8 @@ go run . --check
 | `--repo-root <dir>` | auto-detected | Path to `magic-modules` repository root (auto-detected from working directory or binary path when omitted). |
 | `--docs-dir <dir>` | `<repo-root>/mmv1/third_party/terraform/website/docs/r` | Override path to Registry Markdown resource documentation files. |
 | `--services-dir <dir>` | `<repo-root>/mmv1/third_party/terraform/services` | Override path to handwritten Go service packages. |
-| `--service <csv>` | *(all)* | Comma-separated service directory filter (e.g. `compute,storage`). |
-| `--resource <csv>` | *(all)* | Comma-separated resource name filter (e.g. `google_compute_instance`). |
-| `--mode <sync\|missing>` | `sync` | `sync` populates missing `Description`s and updates stale literal `Description`s; `missing` only populates missing/empty `Description`s. |
-| `--include-iam` | `true` | Also backfill handwritten IAM parent schema fields from `*_iam.html.markdown`. |
-| `--include-resource-description` | `true` | Also backfill Plugin Framework `resp.Schema.Description` from Markdown overview / page description. |
-| `--write` | `false` | Write patched `.go` and `.go.tmpl` files to disk (defaults to read-only dry-run). |
-| `--check` | `false` | Exit with code `1` if any file has pending backfill diffs. |
-| `--report-json <file>` | *(none)* | Write a deterministic JSON report with per-resource metrics, skipped non-literal fields, and shared helper conflict resolutions. |
+| `--write` | `false` | Write patched `.go` and `.go.tmpl` files to disk (defaults to read-only dry-run; mutually exclusive with `--check`). |
+| `--check` | `false` | Exit with code `1` if any file has pending backfill diffs (mutually exclusive with `--write`). |
 
 ## Architecture
 

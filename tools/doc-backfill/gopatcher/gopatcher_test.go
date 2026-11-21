@@ -208,9 +208,6 @@ func TestIndexServicesRoot_RealRepo(t *testing.T) {
 	if gmekEff[0].TargetID != cmekEff[0].TargetID {
 		t.Errorf("expected identical shared helper TargetID, got %q vs %q", gmekEff[0].TargetID, cmekEff[0].TargetID)
 	}
-	if gmekEff[0].SharedHelper != "buckeEncryptionEnforcementConfigSchema" {
-		t.Errorf("expected SharedHelper buckeEncryptionEnforcementConfigSchema, got %q", gmekEff[0].SharedHelper)
-	}
 
 	// 3. Verify dataplex_zone *Schema() helpers.
 	dz := targets["google_dataplex_zone"]
@@ -218,7 +215,7 @@ func TestIndexServicesRoot_RealRepo(t *testing.T) {
 		t.Fatal("missing google_dataplex_zone")
 	}
 	delim := dz.Fields["discovery_spec.csv_options.delimiter"]
-	if len(delim) != 1 || delim[0].SharedHelper != "DataplexZoneDiscoverySpecCsvOptionsSchema" {
+	if len(delim) != 1 || !delim[0].IsLiteralOrMissing {
 		t.Errorf("unexpected dataplex delimiter target: %+v", delim)
 	}
 

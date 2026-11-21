@@ -153,48 +153,29 @@ In addition to the arguments listed above, the following computed attributes are
 	if doc.ResourceName != "google_test_widget" {
 		t.Errorf("ResourceName = %q, want google_test_widget", doc.ResourceName)
 	}
-	if !doc.IsTemplate {
-		t.Errorf("IsTemplate = false, want true")
-	}
-	if !doc.IsBetaOnly {
-		t.Errorf("IsBetaOnly = false, want true")
-	}
-	if doc.Subcategory != "Test Service" {
-		t.Errorf("Subcategory = %q, want %q", doc.Subcategory, "Test Service")
-	}
-	wantPageDesc := "Manages a test widget resource\nacross multiple regions."
-	if doc.PageDescription != wantPageDesc {
-		t.Errorf("PageDescription = %q, want %q", doc.PageDescription, wantPageDesc)
-	}
 	wantOverview := "Manages a test widget resource.\n\nMore overview details here."
 	if doc.Overview != wantOverview {
 		t.Errorf("Overview = %q, want %q", doc.Overview, wantOverview)
 	}
 
-	// Check multiline Required badge on line after bullet
+	// Check multiline Required badge stripping on line after bullet
 	nameField := doc.Fields["name"]
-	if nameField == nil || !nameField.Required || nameField.CleanDescription != "The widget name." {
+	if nameField == nil || nameField.CleanDescription != "The widget name." {
 		t.Errorf("name field = %+v", nameField)
 	}
 
-	// Check WriteOnly + callout preservation
+	// Check WriteOnly badge stripping + callout preservation
 	woField := doc.Fields["secret_wo"]
-	if woField == nil || !woField.Optional || !woField.WriteOnly {
-		t.Errorf("secret_wo flags unexpected: %+v", woField)
-	}
 	wantWO := "The secret value.\n~> **Note:** One of `secret` or `secret_wo` can only be set."
-	if woField.CleanDescription != wantWO {
-		t.Errorf("secret_wo CleanDescription = %q, want %q", woField.CleanDescription, wantWO)
+	if woField == nil || woField.CleanDescription != wantWO {
+		t.Errorf("secret_wo = %+v, want %q", woField, wantWO)
 	}
 
-	// Check Beta + Deprecated + nested list relative indentation preservation
+	// Check Beta + Deprecated badge stripping + nested list relative indentation preservation
 	legField := doc.Fields["legacy_flag"]
-	if legField == nil || !legField.Optional || !legField.Beta || !legField.Deprecated {
-		t.Errorf("legacy_flag flags unexpected: %+v", legField)
-	}
 	wantLeg := "Old flag.\n* `A` - Option A\n  * `A1` - Sub-option A1"
-	if legField.CleanDescription != wantLeg {
-		t.Errorf("legacy_flag CleanDescription = %q, want %q", legField.CleanDescription, wantLeg)
+	if legField == nil || legField.CleanDescription != wantLeg {
+		t.Errorf("legacy_flag = %+v, want %q", legField, wantLeg)
 	}
 
 	// Check pointer stripping without mangling adjacent sentences
@@ -211,18 +192,18 @@ In addition to the arguments listed above, the following computed attributes are
 	if emptyArg == nil || emptyArg.Section != "attribute" || emptyArg.CleanDescription != "Exported summary of empty_arg_block when argument description was empty." {
 		t.Errorf("empty_arg_block = %+v", emptyArg)
 	}
-	if child := doc.Fields["empty_arg_block.child"]; child == nil || !child.Required || child.CleanDescription != "Child value." {
+	if child := doc.Fields["empty_arg_block.child"]; child == nil || child.CleanDescription != "Child value." {
 		t.Errorf("empty_arg_block.child = %+v", child)
 	}
 
 	// Check deep nested block resolution
-	if sz := doc.Fields["config.items.size"]; sz == nil || sz.Name != "size" || sz.CleanDescription != "Size in GiB." {
+	if sz := doc.Fields["config.items.size"]; sz == nil || sz.CleanDescription != "Size in GiB." {
 		t.Errorf("config.items.size = %+v", sz)
 	}
 
 	// Check .0. and .*. normalization + standalone leading [Beta](...) in Attributes Reference
 	nat := doc.Fields["network_interface.access_config.nat_ip"]
-	if nat == nil || !nat.Output || !nat.Beta || nat.Name != "nat_ip" || nat.CleanDescription != "The allocated NAT IP." {
+	if nat == nil || nat.CleanDescription != "The allocated NAT IP." {
 		t.Errorf("network_interface.access_config.nat_ip = %+v", nat)
 	}
 }
@@ -259,9 +240,6 @@ func TestParseRealDocsCorpus(t *testing.T) {
 		}
 		if strings.HasPrefix(doc.ResourceName, "google_google_") {
 			t.Errorf("double google_ prefix in %q", doc.ResourceName)
-		}
-		if doc.Subcategory == "" {
-			t.Errorf("%s: empty Subcategory", resName)
 		}
 		if doc.Overview == "" {
 			t.Errorf("%s: empty Overview", resName)
@@ -309,19 +287,19 @@ func TestParseRealDocsCorpus(t *testing.T) {
 		if d == nil {
 			t.Fatal("missing google_compute_instance")
 		}
-		if d.IsIAM || d.IsTemplate || d.IsBetaOnly {
-			t.Errorf("unexpected flags: IAM=%v Tmpl=%v Beta=%v", d.IsIAM, d.IsTemplate, d.IsBetaOnly)
+		if d.IsIAM {
+			t.Errorf("unexpected IsIAM=true")
 		}
-		if f := d.Fields["boot_disk.initialize_params.size"]; f == nil || !f.Optional || f.Name != "size" || !strings.Contains(f.CleanDescription, "size of the image in gigabytes") {
+		if f := d.Fields["boot_disk.initialize_params.size"]; f == nil || !strings.Contains(f.CleanDescription, "size of the image in gigabytes") {
 			t.Errorf("boot_disk.initialize_params.size = %+v", f)
 		}
 		if f := d.Fields["network_interface.access_config.nat_ip"]; f == nil || f.Section != "argument" && f.Section != "attribute" {
 			t.Errorf("missing normalized network_interface.access_config.nat_ip: %+v", f)
 		}
-		if f := d.Fields["network_interface.access_config.security_policy"]; f == nil || !f.Beta || !f.Output || strings.Contains(f.CleanDescription, "Beta") {
+		if f := d.Fields["network_interface.access_config.security_policy"]; f == nil || f.CleanDescription == "" || strings.Contains(f.CleanDescription, "Beta") {
 			t.Errorf("network_interface.access_config.security_policy = %+v", f)
 		}
-		if f := d.Fields["network_performance_config"]; f == nil || !f.Optional || !f.Beta || !strings.HasPrefix(f.CleanDescription, "Configures network performance settings") {
+		if f := d.Fields["network_performance_config"]; f == nil || !strings.HasPrefix(f.CleanDescription, "Configures network performance settings") {
 			t.Errorf("network_performance_config = %+v", f)
 		}
 		// Multiline preservation check on metadata
@@ -336,13 +314,13 @@ func TestParseRealDocsCorpus(t *testing.T) {
 		if d == nil {
 			t.Fatal("missing google_container_cluster")
 		}
-		if f := d.Fields["tpu_config"]; f == nil || !f.Optional || !f.Beta || !f.Deprecated || strings.Contains(f.CleanDescription, "documented below") {
+		if f := d.Fields["tpu_config"]; f == nil || f.CleanDescription == "" || strings.Contains(f.CleanDescription, "documented below") {
 			t.Errorf("tpu_config = %+v", f)
 		}
-		if f := d.Fields["secret_manager_config.rotation_config.rotation_interval"]; f == nil || !f.Optional {
+		if f := d.Fields["secret_manager_config.rotation_config.rotation_interval"]; f == nil || f.CleanDescription == "" {
 			t.Errorf("secret_manager_config.rotation_config.rotation_interval = %+v", f)
 		}
-		if f := d.Fields["node_config.containerd_config.private_registry_access_config.certificate_authority_domain_config.fqdns"]; f == nil || !f.Required {
+		if f := d.Fields["node_config.containerd_config.private_registry_access_config.certificate_authority_domain_config.fqdns"]; f == nil || f.CleanDescription == "" {
 			t.Errorf("deep indented containerd_config fqdns = %+v", f)
 		}
 	})
@@ -353,13 +331,10 @@ func TestParseRealDocsCorpus(t *testing.T) {
 		if d == nil {
 			t.Fatal("missing google_storage_notification")
 		}
-		if d.Subcategory != "Cloud Storage" {
-			t.Errorf("Subcategory = %q", d.Subcategory)
-		}
-		if f := d.Fields["bucket"]; f == nil || !f.Required || f.CleanDescription != "The name of the bucket." {
+		if f := d.Fields["bucket"]; f == nil || f.CleanDescription != "The name of the bucket." {
 			t.Errorf("bucket = %+v", f)
 		}
-		if f := d.Fields["notification_id"]; f == nil || !f.Output || f.CleanDescription != "The ID of the created notification." {
+		if f := d.Fields["notification_id"]; f == nil || f.CleanDescription != "The ID of the created notification." {
 			t.Errorf("notification_id = %+v", f)
 		}
 	})
@@ -373,7 +348,7 @@ func TestParseRealDocsCorpus(t *testing.T) {
 		if !d.IsIAM {
 			t.Errorf("IsIAM = false, want true")
 		}
-		if f := d.Fields["bucket"]; f == nil || !f.Required || f.CleanDescription != "Used to find the parent resource to bind the IAM policy to" {
+		if f := d.Fields["bucket"]; f == nil || f.CleanDescription != "Used to find the parent resource to bind the IAM policy to" {
 			t.Errorf("bucket = %+v", f)
 		}
 		m1 := d.Fields["member"]
@@ -381,7 +356,7 @@ func TestParseRealDocsCorpus(t *testing.T) {
 		if m1 == nil || m2 == nil {
 			t.Fatalf("expected both member and members in IAM doc, got member=%v members=%v", m1, m2)
 		}
-		if m1.Name != "member" || m1.Path != "member" || m2.Name != "members" || m2.Path != "members" {
+		if m1.Path != "member" || m2.Path != "members" {
 			t.Errorf("unexpected member/members identity: %+v / %+v", m1, m2)
 		}
 		if !strings.Contains(m1.CleanDescription, "* **allUsers**:") || m1.CleanDescription != m2.CleanDescription {
@@ -390,7 +365,7 @@ func TestParseRealDocsCorpus(t *testing.T) {
 		if _, hasRaw := d.Fields["member/members"]; hasRaw {
 			t.Errorf("raw member/members key should not remain in Fields")
 		}
-		if f := d.Fields["condition.expression"]; f == nil || !f.Required {
+		if f := d.Fields["condition.expression"]; f == nil || f.CleanDescription == "" {
 			t.Errorf("unanchored IAM condition.expression = %+v", f)
 		}
 	})
@@ -401,16 +376,10 @@ func TestParseRealDocsCorpus(t *testing.T) {
 		if d == nil {
 			t.Fatal("missing google_tags_tag_binding_collection")
 		}
-		if !d.IsTemplate {
-			t.Errorf("IsTemplate = false, want true")
-		}
-		if d.Subcategory != "Tags" {
-			t.Errorf("Subcategory = %q, want Tags", d.Subcategory)
-		}
-		if f := d.Fields["full_resource_name"]; f == nil || !f.Required || !strings.HasPrefix(f.CleanDescription, "The full resource name of the resource") {
+		if f := d.Fields["full_resource_name"]; f == nil || !strings.HasPrefix(f.CleanDescription, "The full resource name of the resource") {
 			t.Errorf("full_resource_name = %+v", f)
 		}
-		if f := d.Fields["active_tags"]; f == nil || !f.Output || !strings.Contains(f.CleanDescription, "\nThis includes the tags configured through Terraform") {
+		if f := d.Fields["active_tags"]; f == nil || !strings.Contains(f.CleanDescription, "\nThis includes the tags configured through Terraform") {
 			t.Errorf("active_tags = %+v", f)
 		}
 	})
@@ -420,7 +389,7 @@ func TestParseRealDocsCorpus(t *testing.T) {
 		if d := docs1["google_compute_instance_from_template"]; d == nil {
 			t.Fatal("missing google_compute_instance_from_template")
 		} else {
-			if f := d.Fields["source_instance_template"]; f == nil || !f.Required || !strings.Contains(f.CleanDescription, "self_link_unique") {
+			if f := d.Fields["source_instance_template"]; f == nil || !strings.Contains(f.CleanDescription, "self_link_unique") {
 				t.Errorf("source_instance_template = %+v", f)
 			}
 			if f := d.Fields["zone"]; f == nil || strings.Contains(f.CleanDescription, "Attributes as Blocks") {
@@ -430,7 +399,7 @@ func TestParseRealDocsCorpus(t *testing.T) {
 
 		if d := docs1["google_dataplex_zone"]; d == nil {
 			t.Fatal("missing google_dataplex_zone")
-		} else if f := d.Fields["discovery_spec.csv_options.delimiter"]; f == nil || !f.Optional {
+		} else if f := d.Fields["discovery_spec.csv_options.delimiter"]; f == nil || f.CleanDescription == "" {
 			t.Errorf("dataplex_zone discovery_spec.csv_options.delimiter = %+v", f)
 		}
 

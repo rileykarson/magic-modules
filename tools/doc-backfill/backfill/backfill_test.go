@@ -2,10 +2,10 @@ package backfill_test
 
 import (
 	"bytes"
-	"encoding/json"
 	"go/format"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"text/template"
@@ -13,7 +13,7 @@ import (
 	"github.com/GoogleCloudPlatform/magic-modules/tools/doc-backfill/backfill"
 )
 
-func TestBackfill_ModesCheckTemplateAndIdempotency(t *testing.T) {
+func TestBackfill_GlobalSyncCheckTemplateAndIdempotency(t *testing.T) {
 	tmp := t.TempDir()
 	docsDir := filepath.Join(tmp, "mmv1", "third_party", "terraform", "website", "docs", "r")
 	servicesDir := filepath.Join(tmp, "mmv1", "third_party", "terraform", "services")
@@ -231,87 +231,56 @@ func init() {
 		t.Fatal(err)
 	}
 
-	// Phase A: --mode=missing with IncludeIAM=false should populate missing fields on widget + fw_thing,
-	// leave stale_field and fw resp.Schema.Description untouched, and skip IAM!
-	missingRes, err := backfill.Run(backfill.Options{
-		RepoRoot:                   tmp,
-		Mode:                       backfill.ModeMissing,
-		IncludeIAM:                 false,
-		IncludeResourceDescription: true,
-		Write:                      true,
-	})
-	if err != nil {
-		t.Fatalf("missing mode Run failed: %v", err)
-	}
-	if missingRes.Report.FieldsMissingPopulated != 3 {
-		t.Fatalf("expected 3 missing fields populated (name, beta_flag, bucket), got %d", missingRes.Report.FieldsMissingPopulated)
-	}
-	if missingRes.Report.FieldsUpdated != 0 {
-		t.Fatalf("expected 0 updated fields in missing mode, got %d", missingRes.Report.FieldsUpdated)
-	}
-	if missingRes.Report.ResourceDescriptionsPatched != 0 {
-		t.Fatalf("expected 0 resource descriptions patched in missing mode when non-empty, got %d", missingRes.Report.ResourceDescriptionsPatched)
+	if _, err := backfill.Run(backfill.Options{RepoRoot: tmp, Check: true, Write: true}); err == nil {
+		t.Fatal("expected error when both Check and Write are true")
 	}
 
-	afterMissingWidget, err := os.ReadFile(widgetGoPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(afterMissingWidget), "Old stale description.") {
-		t.Fatalf("missing mode unexpectedly overwrote stale_field:\n%s", afterMissingWidget)
-	}
-	if !strings.Contains(string(afterMissingWidget), "Keep existing non-empty Go description!") {
-		t.Fatalf("empty_doc_field was overwritten:\n%s", afterMissingWidget)
-	}
-	if !strings.Contains(string(afterMissingWidget), `{{- if ne $.TargetVersionName "ga" }}`) {
-		t.Fatalf(".go.tmpl guard was corrupted:\n%s", afterMissingWidget)
-	}
-
-	// Phase B: --mode=sync dry-run / --check should still detect pending updates (stale_field, fw overview, iam widget).
+	// Phase A: --check detects all pending global-sync edits across SDKv2 .go.tmpl, Plugin Framework, and IAM.
 	checkPending, err := backfill.Run(backfill.Options{
-		RepoRoot:                   tmp,
-		Mode:                       backfill.ModeSync,
-		IncludeIAM:                 true,
-		IncludeResourceDescription: true,
-		Check:                      true,
+		RepoRoot: tmp,
+		Check:    true,
 	})
 	if err != nil {
-		t.Fatalf("sync check Run failed: %v", err)
+		t.Fatalf("check Run failed: %v", err)
 	}
 	if !checkPending.HasPendingChanges() {
-		t.Fatalf("expected pending sync changes after missing-only pass")
+		t.Fatalf("expected pending sync changes on initial check")
 	}
-	if len(checkPending.Report.SkippedNonLiteral) != 1 || checkPending.Report.SkippedNonLiteral[0].FieldPath != "dynamic_desc" {
-		t.Fatalf("expected dynamic_desc in SkippedNonLiteral, got %+v", checkPending.Report.SkippedNonLiteral)
+	if checkPending.SkippedNonLiteral != 1 {
+		t.Fatalf("expected 1 SkippedNonLiteral (dynamic_desc), got %d", checkPending.SkippedNonLiteral)
+	}
+	if checkPending.FieldsPopulated != 4 || checkPending.FieldsUpdated != 1 || checkPending.ResourceDescriptionsPatched != 1 {
+		t.Fatalf("unexpected check counts: %+v", checkPending)
+	}
+	if checkPending.FilesModified != 3 || checkPending.TotalEdits != 6 {
+		t.Fatalf("expected 3 modified files and 6 total edits, got files=%d edits=%d", checkPending.FilesModified, checkPending.TotalEdits)
 	}
 
-	// Phase C: --mode=sync with Write=true applies remaining updates.
-	reportPath := filepath.Join(tmp, "report.json")
+	// Phase B: --write applies global-sync backfills cleanly across all 3 resource types.
 	syncWrite, err := backfill.Run(backfill.Options{
-		RepoRoot:                   tmp,
-		Mode:                       backfill.ModeSync,
-		IncludeIAM:                 true,
-		IncludeResourceDescription: true,
-		Write:                      true,
-		ReportJSON:                 reportPath,
+		RepoRoot: tmp,
+		Write:    true,
 	})
 	if err != nil {
 		t.Fatalf("sync write Run failed: %v", err)
 	}
-	if syncWrite.Report.FieldsMissingPopulated != 1 {
-		t.Fatalf("expected 1 missing IAM field populated (widget), got %d", syncWrite.Report.FieldsMissingPopulated)
-	}
-	if syncWrite.Report.FieldsUpdated != 1 {
-		t.Fatalf("expected 1 updated field (stale_field), got %d", syncWrite.Report.FieldsUpdated)
-	}
-	if syncWrite.Report.ResourceDescriptionsPatched != 1 {
-		t.Fatalf("expected 1 resource description patched, got %d", syncWrite.Report.ResourceDescriptionsPatched)
+	if !reflect.DeepEqual(checkPending.ModifiedFiles, syncWrite.ModifiedFiles) {
+		t.Fatalf("check vs write ModifiedFiles mismatch:\ncheck=%+v\nwrite=%+v", checkPending.ModifiedFiles, syncWrite.ModifiedFiles)
 	}
 
-	// Verify patched .go.tmpl still parses and executes cleanly under Go text/template (MMv1 template engine)!
+	// Verify patched .go.tmpl preserves guards, protects empty_doc_field & dynamic_desc, and executes under text/template!
 	finalWidgetTmpl, err := os.ReadFile(widgetGoPath)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(string(finalWidgetTmpl), "Keep existing non-empty Go description!") {
+		t.Fatalf("empty_doc_field was overwritten:\n%s", finalWidgetTmpl)
+	}
+	if !strings.Contains(string(finalWidgetTmpl), `fmt.Sprintf("computed %s", "at runtime")`) {
+		t.Fatalf("dynamic_desc non-literal expression was overwritten:\n%s", finalWidgetTmpl)
+	}
+	if !strings.Contains(string(finalWidgetTmpl), `{{- if ne $.TargetVersionName "ga" }}`) {
+		t.Fatalf(".go.tmpl guard was corrupted:\n%s", finalWidgetTmpl)
 	}
 	parsedTmpl, err := template.New("widget").Parse(string(finalWidgetTmpl))
 	if err != nil {
@@ -322,19 +291,16 @@ func init() {
 		t.Fatalf("patched .go.tmpl failed text/template.Execute: %v", err)
 	}
 
-	// Phase D: Second run (--check and --write) MUST be 100% idempotent with 0 diffs!
+	// Phase C: Second run (--check) MUST be 100% idempotent with 0 diffs!
 	secondRun, err := backfill.Run(backfill.Options{
-		RepoRoot:                   tmp,
-		Mode:                       backfill.ModeSync,
-		IncludeIAM:                 true,
-		IncludeResourceDescription: true,
-		Check:                      true,
+		RepoRoot: tmp,
+		Check:    true,
 	})
 	if err != nil {
 		t.Fatalf("idempotency check Run failed: %v", err)
 	}
-	if secondRun.HasPendingChanges() || secondRun.Report.TotalEditsApplied != 0 || secondRun.Report.FilesModified != 0 {
-		t.Fatalf("expected 0 edits on idempotent second run, got files=%d edits=%d", secondRun.Report.FilesModified, secondRun.Report.TotalEditsApplied)
+	if secondRun.HasPendingChanges() || secondRun.TotalEdits != 0 || secondRun.FilesModified != 0 {
+		t.Fatalf("expected 0 edits on idempotent second run, got files=%d edits=%d", secondRun.FilesModified, secondRun.TotalEdits)
 	}
 }
 
@@ -453,20 +419,14 @@ func ResourceBeta() *schema.Resource {
 	}
 
 	res1, err := backfill.Run(backfill.Options{
-		RepoRoot:   tmp,
-		Mode:       backfill.ModeSync,
-		IncludeIAM: true,
-		Write:      true,
+		RepoRoot: tmp,
+		Write:    true,
 	})
 	if err != nil {
 		t.Fatalf("shared helper Run failed: %v", err)
 	}
-	if len(res1.Report.SharedHelperConflicts) != 1 {
-		t.Fatalf("expected 1 SharedHelperConflict, got %+v", res1.Report.SharedHelperConflicts)
-	}
-	conflict := res1.Report.SharedHelperConflicts[0]
-	if conflict.ChosenResource != "google_sharedsvc_alpha" || conflict.ConflictingResource != "google_sharedsvc_beta" {
-		t.Fatalf("unexpected conflict winner/loser: %+v", conflict)
+	if res1.TotalEdits != 3 {
+		t.Fatalf("expected 3 edits (alpha.shared_block, beta.shared_block, shared mode), got %d", res1.TotalEdits)
 	}
 
 	patchedBytes, err := os.ReadFile(goFile)
@@ -482,16 +442,14 @@ func ResourceBeta() *schema.Resource {
 
 	// Second run MUST be 100% idempotent even in the presence of a shared helper conflict!
 	res2, err := backfill.Run(backfill.Options{
-		RepoRoot:   tmp,
-		Mode:       backfill.ModeSync,
-		IncludeIAM: true,
-		Check:      true,
+		RepoRoot: tmp,
+		Check:    true,
 	})
 	if err != nil {
 		t.Fatalf("second shared helper Run failed: %v", err)
 	}
 	if res2.HasPendingChanges() {
-		t.Fatalf("expected 0 pending changes on second run, got %d edits", res2.Report.TotalEditsApplied)
+		t.Fatalf("expected 0 pending changes on second run, got %d edits", res2.TotalEdits)
 	}
 }
 
@@ -501,29 +459,22 @@ func TestBackfill_RealMagicModulesDryRunDeterminism(t *testing.T) {
 		t.Fatalf("DetectRepoRoot failed: %v", err)
 	}
 
-	opts := backfill.Options{
-		RepoRoot:                   repoRoot,
-		Mode:                       backfill.ModeSync,
-		IncludeIAM:                 true,
-		IncludeResourceDescription: true,
-		Write:                      false,
-	}
-
+	opts := backfill.Options{RepoRoot: repoRoot}
 	res1, err := backfill.Run(opts)
 	if err != nil {
 		t.Fatalf("real repo dry-run #1 failed: %v", err)
 	}
-	if res1.Report.DocsParsed < 130 {
-		t.Fatalf("expected >= 130 parsed docs, got %d", res1.Report.DocsParsed)
+	if res1.DocsParsed < 130 {
+		t.Fatalf("expected >= 130 parsed docs, got %d", res1.DocsParsed)
 	}
-	if res1.Report.ResourcesIndexed < 100 {
-		t.Fatalf("expected >= 100 indexed resources, got %d", res1.Report.ResourcesIndexed)
+	if res1.ResourcesIndexed < 100 {
+		t.Fatalf("expected >= 100 indexed resources, got %d", res1.ResourcesIndexed)
 	}
-	if res1.Report.ResourcesMatched < 90 {
-		t.Fatalf("expected >= 90 matched resources, got %d", res1.Report.ResourcesMatched)
+	if res1.ResourcesMatched < 90 {
+		t.Fatalf("expected >= 90 matched resources, got %d", res1.ResourcesMatched)
 	}
-	if res1.Report.FieldsEvaluated < 4000 {
-		t.Fatalf("expected >= 4000 evaluated fields in dry-run, got %d", res1.Report.FieldsEvaluated)
+	if res1.FieldsEvaluated < 4000 {
+		t.Fatalf("expected >= 4000 evaluated fields in dry-run, got %d", res1.FieldsEvaluated)
 	}
 
 	// Verify all generated .go.tmpl diffs remain valid Go text/templates and all .go diffs are gofmt-clean!
@@ -546,17 +497,17 @@ func TestBackfill_RealMagicModulesDryRunDeterminism(t *testing.T) {
 	if err != nil {
 		t.Fatalf("real repo dry-run #2 failed: %v", err)
 	}
+	if !reflect.DeepEqual(res1, res2) {
+		t.Fatalf("dry-run results were not deterministic across two consecutive runs")
+	}
 
-	json1, err := json.Marshal(res1.Report)
+	checkRes, err := backfill.Run(backfill.Options{RepoRoot: repoRoot, Check: true})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("real repo --check failed: %v", err)
 	}
-	json2, err := json.Marshal(res2.Report)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(json1, json2) {
-		t.Fatalf("dry-run JSON reports were not deterministic across two consecutive runs")
+	if checkRes.FilesModified != res1.FilesModified || checkRes.TotalEdits != res1.TotalEdits || !reflect.DeepEqual(checkRes.ModifiedFiles, res1.ModifiedFiles) {
+		t.Fatalf("--check summary did not match dry-run summary: check=(%d,%d) dry=(%d,%d)",
+			checkRes.FilesModified, checkRes.TotalEdits, res1.FilesModified, res1.TotalEdits)
 	}
 }
 

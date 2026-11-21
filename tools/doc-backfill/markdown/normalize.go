@@ -71,43 +71,20 @@ func hasStructuralPointerToAnchor(rawDesc, anchor string) bool {
 	return false
 }
 
-func buildFieldDoc(leafName, fullPath, sectionKind, rawDesc string) *FieldDoc {
-	fd := &FieldDoc{
-		Name:           leafName,
-		Path:           fullPath,
-		Section:        sectionKind,
-		RawDescription: strings.TrimSpace(rawDesc),
-	}
-	if sectionKind == "attribute" {
-		fd.Output = true
-	}
-
-	// Step 1: Dedent continuation lines relative to the field bullet BEFORE stripping
-	// leading multiline badges, so multiline prose indentation is cleanly normalized.
+func buildFieldDoc(fullPath, sectionKind, rawDesc string) *FieldDoc {
 	dedented := dedentFieldContinuation(rawDesc)
-
-	// Step 2: Strip leading metadata badges and populate FieldDoc boolean flags.
-	withoutBadges := stripLeadingBadges(dedented, fd)
-
-	// Also detect write-only note / Output only prefix if not already set by badges.
-	lowerClean := strings.ToLower(withoutBadges)
-	if strings.Contains(lowerClean, "this property is write-only") {
-		fd.WriteOnly = true
-	}
-	if strings.HasPrefix(withoutBadges, "Output only.") {
-		fd.Output = true
-	}
-
-	// Step 3: Strip structural nested-block pointer sentences cleanly.
+	withoutBadges := stripLeadingBadges(dedented)
 	withoutPointers := stripStructuralPointerSentences(withoutBadges)
 
-	// Step 4: Final per-line right-trim and blank-line normalization.
 	lines := strings.Split(withoutPointers, "\n")
 	for i, l := range lines {
 		lines[i] = strings.TrimRight(l, " \t")
 	}
-	fd.CleanDescription = collapseExcessBlankLines(trimBlankLines(lines))
-	return fd
+	return &FieldDoc{
+		Path:             fullPath,
+		Section:          sectionKind,
+		CleanDescription: collapseExcessBlankLines(trimBlankLines(lines)),
+	}
 }
 
 func dedentFieldContinuation(raw string) string {
@@ -117,29 +94,7 @@ func dedentFieldContinuation(raw string) string {
 	}
 
 	firstLineInline := strings.TrimSpace(lines[0]) != ""
-
-	// Find base continuation indent from the initial indented block under the bullet
-	// (ignoring fenced code blocks' internal lines).
-	bulletIndent := detectBulletIndent(lines, firstLineInline)
-	if bulletIndent <= 0 {
-		out := make([]string, len(lines))
-		inFence := false
-		for i, l := range lines {
-			trimmed := strings.TrimSpace(l)
-			if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
-				inFence = !inFence
-			}
-			if i == 0 && firstLineInline {
-				out[i] = strings.TrimSpace(l)
-			} else if inFence {
-				out[i] = strings.TrimRight(l, " \t")
-			} else {
-				out[i] = strings.TrimRight(expandLeadingTabs(l), " \t")
-			}
-		}
-		return trimBlankLines(out)
-	}
-
+	bulletIndent := max(detectBulletIndent(lines, firstLineInline), 0)
 	out := make([]string, len(lines))
 	inFence := false
 	fenceDedent := 0
@@ -150,7 +105,6 @@ func dedentFieldContinuation(raw string) string {
 			continue
 		}
 		if strings.TrimSpace(l) == "" {
-			out[i] = ""
 			continue
 		}
 		expanded := expandLeadingTabs(l)
@@ -158,29 +112,28 @@ func dedentFieldContinuation(raw string) string {
 		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
 			if !inFence {
 				inFence = true
-				ind := countLeadingSpaces(expanded)
-				if ind >= bulletIndent {
-					fenceDedent = bulletIndent
-				} else {
-					fenceDedent = ind
-				}
+				fenceDedent = min(countLeadingSpaces(expanded), bulletIndent)
 			} else {
 				inFence = false
 			}
-			out[i] = strings.TrimRight(stripNSpaces(expanded, fenceDedent), " \t")
+			if bulletIndent == 0 {
+				out[i] = strings.TrimRight(l, " \t")
+			} else {
+				out[i] = strings.TrimRight(stripNSpaces(expanded, fenceDedent), " \t")
+			}
 			continue
 		}
 		if inFence {
-			out[i] = strings.TrimRight(stripNSpaces(expanded, fenceDedent), " \t")
+			if bulletIndent == 0 {
+				out[i] = strings.TrimRight(l, " \t")
+			} else {
+				out[i] = strings.TrimRight(stripNSpaces(expanded, fenceDedent), " \t")
+			}
 			continue
 		}
-
-		ind := countLeadingSpaces(expanded)
-		if ind >= bulletIndent {
+		if countLeadingSpaces(expanded) >= bulletIndent {
 			out[i] = strings.TrimRight(expanded[bulletIndent:], " \t")
 		} else {
-			// Paragraph or callout written at column 0 (e.g. unindented **Note**: or -> callout):
-			// preserve as-is without eating non-space characters.
 			out[i] = strings.TrimRight(expanded, " \t")
 		}
 	}
@@ -244,7 +197,7 @@ func detectBulletIndent(lines []string, firstLineInline bool) int {
 	return minIndent
 }
 
-func stripLeadingBadges(text string, fd *FieldDoc) string {
+func stripLeadingBadges(text string) string {
 	s := text
 	strippedAny := false
 	for {
@@ -260,23 +213,13 @@ func stripLeadingBadges(text string, fd *FieldDoc) string {
 			continue
 		}
 
-		// Strip stray leading separator `- ` / `-- ` / `: ` (e.g. `* `foo` (Optional) - Enable ...`).
-		if strings.HasPrefix(s, "-- ") || strings.HasPrefix(s, "--\t") || strings.HasPrefix(s, "--\n") {
-			s = strings.TrimLeft(s[2:], " \t")
-			continue
-		}
-		if strings.HasPrefix(s, "- ") || strings.HasPrefix(s, "-\t") || strings.HasPrefix(s, "-\n") {
-			s = strings.TrimLeft(s[1:], " \t")
-			continue
-		}
-		if strings.HasPrefix(s, ": ") || strings.HasPrefix(s, ":\t") {
-			s = strings.TrimLeft(s[1:], " \t")
+		if trimmedSep, ok := trimLeadingBadgeSep(s); ok {
+			s = trimmedSep
 			continue
 		}
 
 		// 1. Standalone leading bracket badge: [Beta](...), [Beta], [Write-only](...)
 		if m := leadingBracketBadgeRe.FindStringIndex(s); m != nil {
-			applyBadgeFlags(s[:m[1]], fd)
 			s = s[m[1]:]
 			strippedAny = true
 			continue
@@ -284,7 +227,6 @@ func stripLeadingBadges(text string, fd *FieldDoc) string {
 
 		// 2. Unclosed `(Optional, [Beta](...)\n` typo
 		if m := unclosedBetaBadgeRe.FindStringIndex(s); m != nil {
-			applyBadgeFlags(s[:m[1]], fd)
 			s = s[m[1]:]
 			strippedAny = true
 			continue
@@ -295,15 +237,12 @@ func stripLeadingBadges(text string, fd *FieldDoc) string {
 			if endIdx, ok := matchBalancedBadgeParen(s); ok {
 				inner := strings.TrimSpace(s[1 : endIdx-1])
 				if badgeStartKeywordRe.MatchString(inner) {
-					applyBadgeFlags(inner, fd)
 					s = s[endIdx:]
 					strippedAny = true
 					continue
 				}
 			} else if m := unclosedCommaBadgeRe.FindStringSubmatchIndex(s); m != nil {
 				// Typo like `(Optional, Configures network performance...` where `)` was omitted.
-				// Strip `(Optional, ` and keep `Configures...`.
-				applyBadgeFlags(s[m[2]:m[3]], fd)
 				s = s[m[4]:]
 				strippedAny = true
 				continue
@@ -323,10 +262,7 @@ func stripLeadingBadges(text string, fd *FieldDoc) string {
 
 func matchBalancedBadgeParen(s string) (end int, ok bool) {
 	depth := 0
-	limit := len(s)
-	if limit > 240 {
-		limit = 240
-	}
+	limit := min(len(s), 240)
 	newlines := 0
 	for i := 0; i < limit; i++ {
 		switch s[i] {
@@ -347,29 +283,6 @@ func matchBalancedBadgeParen(s string) (end int, ok bool) {
 	return 0, false
 }
 
-func applyBadgeFlags(badge string, fd *FieldDoc) {
-	lower := strings.ToLower(badge)
-	if strings.Contains(lower, "required") {
-		fd.Required = true
-	}
-	if strings.Contains(lower, "optional") {
-		fd.Optional = true
-	}
-	if strings.Contains(lower, "output") || strings.Contains(lower, "computed") ||
-		strings.Contains(lower, "read only") || strings.Contains(lower, "read-only") {
-		fd.Output = true
-	}
-	if strings.Contains(lower, "write-only") || strings.Contains(lower, "write only") {
-		fd.WriteOnly = true
-	}
-	if strings.Contains(lower, "beta") || strings.Contains(lower, "provider_versions") {
-		fd.Beta = true
-	}
-	if strings.Contains(lower, "deprecated") {
-		fd.Deprecated = true
-	}
-}
-
 func stripStructuralPointerSentences(text string) string {
 	if text == "" {
 		return ""
@@ -386,8 +299,6 @@ func stripStructuralPointerSentences(text string) string {
 	replaceWithPunct := func(re *regexp.Regexp, in string) string {
 		return re.ReplaceAllStringFunc(in, func(m string) string {
 			sub := re.FindStringSubmatch(m)
-			// If the pointer followed `;` or `,` (e.g. `A list of API objects; structure is [documented below](#nested_apis).`),
-			// preserve the sentence-ending period if present.
 			if len(sub) >= 3 && (sub[1] == ";" || sub[1] == ",") {
 				if sub[2] == "." {
 					return "."
@@ -399,17 +310,23 @@ func stripStructuralPointerSentences(text string) string {
 	}
 
 	s := text
-	s = replaceWithPunct(stripStructureLinkRe, s)
-	s = stripSeeBelowNestedRe.ReplaceAllString(s, sentinel)
-	s = stripMoreDetailsBelowRe.ReplaceAllString(s, sentinel)
-	s = stripBareDocBelowLinkRe.ReplaceAllStringFunc(s, func(m string) string {
-		if strings.HasPrefix(m, ".") {
-			return "." + sentinel
-		}
-		return sentinel
-	})
-	s = replaceWithPunct(stripStructurePlainRe, s)
-	s = stripConfigDetailedBelowRe.ReplaceAllString(s, sentinel)
+	if strings.Contains(s, "](#") {
+		s = replaceWithPunct(stripStructureLinkRe, s)
+		s = stripSeeBelowNestedRe.ReplaceAllString(s, sentinel)
+		s = stripMoreDetailsBelowRe.ReplaceAllString(s, sentinel)
+		s = stripBareDocBelowLinkRe.ReplaceAllStringFunc(s, func(m string) string {
+			if strings.HasPrefix(m, ".") {
+				return "." + sentinel
+			}
+			return sentinel
+		})
+	}
+	if strings.Contains(lower, "structure") {
+		s = replaceWithPunct(stripStructurePlainRe, s)
+	}
+	if strings.Contains(lower, "configuration") {
+		s = stripConfigDetailedBelowRe.ReplaceAllString(s, sentinel)
+	}
 
 	if !strings.Contains(s, sentinel) {
 		return s
@@ -463,17 +380,22 @@ func expandLeadingTabs(line string) string {
 	return b.String()
 }
 
-func countLeadingSpaces(s string) int {
-	n := 0
-	for n < len(s) && s[n] == ' ' {
-		n++
+func trimLeadingBadgeSep(s string) (string, bool) {
+	for _, pfx := range []string{"-- ", "--\t", "--\n", "- ", "-\t", "-\n", ": ", ":\t"} {
+		if strings.HasPrefix(s, pfx) {
+			return strings.TrimLeft(s[len(pfx)-1:], " \t"), true
+		}
 	}
-	return n
+	return s, false
+}
+
+func countLeadingSpaces(s string) int {
+	return len(s) - len(strings.TrimLeft(s, " "))
 }
 
 func countLeadingSpacesExpanded(s string) int {
 	n := 0
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		if s[i] == ' ' {
 			n++
 		} else if s[i] == '\t' {
@@ -486,11 +408,7 @@ func countLeadingSpacesExpanded(s string) int {
 }
 
 func stripNSpaces(s string, n int) string {
-	i := 0
-	for i < len(s) && i < n && s[i] == ' ' {
-		i++
-	}
-	return s[i:]
+	return s[min(countLeadingSpaces(s), n):]
 }
 
 func trimBlankLines(lines []string) string {

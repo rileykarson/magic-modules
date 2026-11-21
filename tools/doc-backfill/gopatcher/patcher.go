@@ -2,10 +2,12 @@ package gopatcher
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"go/format"
+	"maps"
 	"os"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -68,36 +70,36 @@ func ApplyPatches(patches []PatchRequest, resPatches []ResourceDescPatch) ([]Fil
 	seenTargets := make(map[string]string)
 	var validPatches []pendingTargetPatch
 
+	addPatch := func(key, fp, newDesc string, hasDesc bool, curDesc string, meta compositePatchMeta) error {
+		if hasDesc && curDesc == newDesc {
+			return nil
+		}
+		if prevDesc, exists := seenTargets[key]; exists {
+			if prevDesc != newDesc {
+				return fmt.Errorf("conflicting patch descriptions for target %s", key)
+			}
+			return nil
+		}
+		seenTargets[key] = newDesc
+		validPatches = append(validPatches, pendingTargetPatch{
+			targetKey: key,
+			filePath:  fp,
+			newDesc:   newDesc,
+			meta:      meta,
+			hasDesc:   hasDesc,
+		})
+		return nil
+	}
+
 	for _, req := range patches {
 		ft := req.Target
-		if ft == nil {
+		if ft == nil || !ft.IsLiteralOrMissing {
 			continue
 		}
-		if !ft.IsLiteralOrMissing {
-			continue
+		key := cmp.Or(ft.TargetID, fmt.Sprintf("%s:%d", ft.FilePath, ft.patchMeta.compStart))
+		if err := addPatch(key, ft.FilePath, req.NewDescription, ft.HasDescription, ft.CurrentDescription, ft.patchMeta); err != nil {
+			return nil, err
 		}
-		if ft.HasDescription && ft.CurrentDescription == req.NewDescription {
-			// Idempotency: already matches exact description value.
-			continue
-		}
-		targetKey := ft.TargetID
-		if targetKey == "" {
-			targetKey = fmt.Sprintf("%s:%d", ft.FilePath, ft.patchMeta.compStart)
-		}
-		if prevDesc, exists := seenTargets[targetKey]; exists {
-			if prevDesc != req.NewDescription {
-				return nil, fmt.Errorf("conflicting patch descriptions for shared target %s", targetKey)
-			}
-			continue
-		}
-		seenTargets[targetKey] = req.NewDescription
-		validPatches = append(validPatches, pendingTargetPatch{
-			targetKey: targetKey,
-			filePath:  ft.FilePath,
-			newDesc:   req.NewDescription,
-			meta:      ft.patchMeta,
-			hasDesc:   ft.HasDescription,
-		})
 	}
 
 	for _, rp := range resPatches {
@@ -105,28 +107,11 @@ func ApplyPatches(patches []PatchRequest, resPatches []ResourceDescPatch) ([]Fil
 		if rt == nil || !rt.CanPatchResDesc {
 			continue
 		}
-		if rt.HasResDescription && rt.CurrentResDesc == rp.NewDescription {
-			continue
+		fp := rt.ResDescFilePath()
+		key := fmt.Sprintf("res:%s:%d", fp, rt.resPatchMeta.compStart)
+		if err := addPatch(key, fp, rp.NewDescription, rt.HasResDescription, rt.CurrentResDesc, rt.resPatchMeta); err != nil {
+			return nil, err
 		}
-		filePath := rt.resPatchMeta.filePath
-		if filePath == "" {
-			filePath = rt.PrimaryFile
-		}
-		targetKey := fmt.Sprintf("res:%s:%d", filePath, rt.resPatchMeta.compStart)
-		if prevDesc, exists := seenTargets[targetKey]; exists {
-			if prevDesc != rp.NewDescription {
-				return nil, fmt.Errorf("conflicting resource description patches for %s", rt.ResourceName)
-			}
-			continue
-		}
-		seenTargets[targetKey] = rp.NewDescription
-		validPatches = append(validPatches, pendingTargetPatch{
-			targetKey: targetKey,
-			filePath:  filePath,
-			newDesc:   rp.NewDescription,
-			meta:      rt.resPatchMeta,
-			hasDesc:   rt.HasResDescription,
-		})
 	}
 
 	if len(validPatches) == 0 {
@@ -138,106 +123,111 @@ func ApplyPatches(patches []PatchRequest, resPatches []ResourceDescPatch) ([]Fil
 		patchesByFile[p.filePath] = append(patchesByFile[p.filePath], p)
 	}
 
-	filePaths := make([]string, 0, len(patchesByFile))
-	for fp := range patchesByFile {
-		filePaths = append(filePaths, fp)
+	filePaths := slices.Sorted(maps.Keys(patchesByFile))
+
+	results := make([]FileDiff, len(filePaths))
+	oks := make([]bool, len(filePaths))
+	errs := make([]error, len(filePaths))
+
+	runParallel(len(filePaths), func(i int) {
+		fp := filePaths[i]
+		results[i], oks[i], errs[i] = patchSingleFile(fp, patchesByFile[fp])
+	})
+
+	diffs := make([]FileDiff, 0, len(filePaths))
+	for i := range filePaths {
+		if errs[i] != nil {
+			return nil, errs[i]
+		}
+		if oks[i] {
+			diffs = append(diffs, results[i])
+		}
 	}
-	sort.Strings(filePaths)
-
-	var diffs []FileDiff
-	for _, fp := range filePaths {
-		origBytes, err := os.ReadFile(fp)
-		if err != nil {
-			return nil, fmt.Errorf("reading %s for patching: %w", fp, err)
-		}
-		isTmpl := strings.HasSuffix(fp, ".go.tmpl")
-		filePatches := patchesByFile[fp]
-
-		var edits []spanEdit
-		appliedCount := 0
-		for _, p := range filePatches {
-			lit := formatLiteralForFile(p.newDesc, isTmpl)
-			if p.hasDesc {
-				if len(p.meta.descSpans) == 0 {
-					return nil, fmt.Errorf("missing description byte span metadata for %s", p.targetKey)
-				}
-				for _, sp := range p.meta.descSpans {
-					if sp.start < 0 || sp.end > len(origBytes) || sp.start > sp.end {
-						return nil, fmt.Errorf("out-of-bounds byte span [%d,%d) in %s (len=%d)", sp.start, sp.end, fp, len(origBytes))
-					}
-					edits = append(edits, spanEdit{
-						start:       sp.start,
-						end:         sp.end,
-						replacement: []byte(lit),
-					})
-				}
-				appliedCount++
-			} else {
-				insOff := p.meta.insertOffset
-				if insOff < 0 || insOff > len(origBytes) {
-					return nil, fmt.Errorf("out-of-bounds insert offset %d in %s (len=%d)", insOff, fp, len(origBytes))
-				}
-				repl := p.meta.insertPrefix + lit + p.meta.insertSuffix
-				edits = append(edits, spanEdit{
-					start:       insOff,
-					end:         insOff,
-					replacement: []byte(repl),
-				})
-				appliedCount++
-			}
-		}
-
-		if appliedCount == 0 || len(edits) == 0 {
-			continue
-		}
-
-		// Sort edits in descending start order so applying them never shifts earlier offsets.
-		sort.Slice(edits, func(i, j int) bool {
-			if edits[i].start != edits[j].start {
-				return edits[i].start > edits[j].start
-			}
-			return edits[i].end > edits[j].end
-		})
-
-		// Verify strictly non-overlapping spans (edits[i] is at a higher offset than edits[i+1]).
-		for i := 0; i+1 < len(edits); i++ {
-			higher := edits[i]
-			lower := edits[i+1]
-			if lower.end > higher.start || (lower.start == higher.start && lower.end == higher.end) {
-				return nil, fmt.Errorf("overlapping byte edits in %s: [%d,%d) vs [%d,%d)", fp, lower.start, lower.end, higher.start, higher.end)
-			}
-		}
-
-		updated := make([]byte, len(origBytes))
-		copy(updated, origBytes)
-		for _, ed := range edits {
-			var buf bytes.Buffer
-			buf.Grow(len(updated) - (ed.end - ed.start) + len(ed.replacement))
-			buf.Write(updated[:ed.start])
-			buf.Write(ed.replacement)
-			buf.Write(updated[ed.end:])
-			updated = buf.Bytes()
-		}
-
-		if !isTmpl {
-			formatted, err := format.Source(updated)
-			if err != nil {
-				return nil, fmt.Errorf("gofmt failed after patching %s: %w", fp, err)
-			}
-			updated = formatted
-		}
-
-		if bytes.Equal(origBytes, updated) {
-			continue
-		}
-
-		diffs = append(diffs, FileDiff{
-			FilePath:      fp,
-			OriginalBytes: origBytes,
-			UpdatedBytes:  updated,
-			AppliedCount:  appliedCount,
-		})
-	}
-
 	return diffs, nil
+}
+
+func patchSingleFile(fp string, filePatches []pendingTargetPatch) (FileDiff, bool, error) {
+	origBytes := filePatches[0].meta.origBytes
+	if origBytes == nil {
+		var err error
+		origBytes, err = os.ReadFile(fp)
+		if err != nil {
+			return FileDiff{}, false, fmt.Errorf("reading %s for patching: %w", fp, err)
+		}
+	}
+	isTmpl := strings.HasSuffix(fp, ".go.tmpl")
+
+	edits := make([]spanEdit, 0, len(filePatches))
+	appliedCount := 0
+	for _, p := range filePatches {
+		lit := formatLiteralForFile(p.newDesc, isTmpl)
+		if p.hasDesc {
+			if len(p.meta.descSpans) == 0 {
+				return FileDiff{}, false, fmt.Errorf("missing description byte span metadata for %s", p.targetKey)
+			}
+			for _, sp := range p.meta.descSpans {
+				if sp.start < 0 || sp.end > len(origBytes) || sp.start > sp.end {
+					return FileDiff{}, false, fmt.Errorf("out-of-bounds byte span [%d,%d) in %s (len=%d)", sp.start, sp.end, fp, len(origBytes))
+				}
+				edits = append(edits, spanEdit{start: sp.start, end: sp.end, replacement: []byte(lit)})
+			}
+			appliedCount++
+		} else {
+			insOff := p.meta.insertOffset
+			if insOff < 0 || insOff > len(origBytes) {
+				return FileDiff{}, false, fmt.Errorf("out-of-bounds insert offset %d in %s (len=%d)", insOff, fp, len(origBytes))
+			}
+			repl := p.meta.insertPrefix + lit + p.meta.insertSuffix
+			edits = append(edits, spanEdit{start: insOff, end: insOff, replacement: []byte(repl)})
+			appliedCount++
+		}
+	}
+
+	if appliedCount == 0 || len(edits) == 0 {
+		return FileDiff{}, false, nil
+	}
+
+	slices.SortFunc(edits, func(a, b spanEdit) int {
+		return cmp.Or(cmp.Compare(a.start, b.start), cmp.Compare(a.end, b.end))
+	})
+
+	delta := 0
+	for i, ed := range edits {
+		if i > 0 {
+			prev := edits[i-1]
+			if prev.end > ed.start || (prev.start == ed.start && prev.end == ed.end) {
+				return FileDiff{}, false, fmt.Errorf("overlapping byte edits in %s: [%d,%d) vs [%d,%d)", fp, prev.start, prev.end, ed.start, ed.end)
+			}
+		}
+		delta += len(ed.replacement) - (ed.end - ed.start)
+	}
+
+	var buf bytes.Buffer
+	buf.Grow(len(origBytes) + delta)
+	cursor := 0
+	for _, ed := range edits {
+		buf.Write(origBytes[cursor:ed.start])
+		buf.Write(ed.replacement)
+		cursor = ed.end
+	}
+	buf.Write(origBytes[cursor:])
+	updated := buf.Bytes()
+
+	if !isTmpl {
+		formatted, err := format.Source(updated)
+		if err != nil {
+			return FileDiff{}, false, fmt.Errorf("gofmt failed after patching %s: %w", fp, err)
+		}
+		updated = formatted
+	}
+
+	if bytes.Equal(origBytes, updated) {
+		return FileDiff{}, false, nil
+	}
+
+	return FileDiff{
+		FilePath:     fp,
+		UpdatedBytes: updated,
+		AppliedCount: appliedCount,
+	}, true, nil
 }

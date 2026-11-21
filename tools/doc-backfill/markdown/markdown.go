@@ -5,37 +5,27 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
-	"strconv"
+	"runtime"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 )
 
 // ResourceDoc represents the parsed Registry Markdown documentation for a resource.
 type ResourceDoc struct {
-	ResourceName    string               // e.g. "google_compute_instance" (or "google_storage_bucket_iam" for *_iam.html.markdown)
-	DocPath         string               // path passed in
-	IsIAM           bool                 // true for *_iam.html.markdown*
-	IsTemplate      bool                 // true for *.tmpl (e.g. tags_tag_binding_collection.html.markdown.tmpl)
-	IsBetaOnly      bool                 // true if resource-level beta warning banner is present
-	Subcategory     string               // from YAML frontmatter
-	PageDescription string               // from YAML frontmatter description
-	Overview        string               // resource overview prose before ## Example Usage / ## Argument Reference (stripped of H1 title & beta warning)
-	Fields          map[string]*FieldDoc // keyed by canonical dot-separated schema path, e.g. "boot_disk", "boot_disk.initialize_params.size"
+	ResourceName string               // e.g. "google_compute_instance" (or "google_storage_bucket_iam" for *_iam.html.markdown)
+	DocPath      string               // path passed in
+	IsIAM        bool                 // true for *_iam.html.markdown*
+	Overview     string               // resource overview prose before ## Example Usage / ## Argument Reference (stripped of H1 title & beta warning)
+	Fields       map[string]*FieldDoc // keyed by canonical dot-separated schema path, e.g. "boot_disk", "boot_disk.initialize_params.size"
 }
 
 // FieldDoc represents the parsed documentation for a single schema field or nested block.
 type FieldDoc struct {
-	Name             string // leaf field name, e.g. "size"
 	Path             string // canonical dot-separated path, e.g. "boot_disk.initialize_params.size"
 	Section          string // "argument" or "attribute"
-	RawDescription   string // raw text after "* `name` -"
 	CleanDescription string // deterministically normalized Markdown prose ready for Go Schema.Description
-	Required         bool
-	Optional         bool
-	Output           bool
-	WriteOnly        bool
-	Beta             bool
-	Deprecated       bool
 }
 
 var (
@@ -120,17 +110,38 @@ func ParseDir(docsRDir string) (map[string]*ResourceDoc, error) {
 			names = append(names, name)
 		}
 	}
-	sort.Strings(names)
+	slices.Sort(names)
+	if len(names) == 0 {
+		return map[string]*ResourceDoc{}, nil
+	}
+
+	docs := make([]*ResourceDoc, len(names))
+	errs := make([]error, len(names))
+	workers := min(runtime.GOMAXPROCS(0), 20, len(names))
+	var nextIdx atomic.Int64
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				i := int(nextIdx.Add(1) - 1)
+				if i >= len(names) {
+					return
+				}
+				docs[i], errs[i] = ParseFile(filepath.Join(docsRDir, names[i]))
+			}
+		}()
+	}
+	wg.Wait()
 
 	out := make(map[string]*ResourceDoc, len(names))
-	for _, name := range names {
-		fullPath := filepath.Join(docsRDir, name)
-		doc, err := ParseFile(fullPath)
-		if err != nil {
-			return nil, err
+	for i, doc := range docs {
+		if errs[i] != nil {
+			return nil, errs[i]
 		}
 		if prev, exists := out[doc.ResourceName]; exists {
-			return nil, fmt.Errorf("duplicate resource %q in %s and %s", doc.ResourceName, prev.DocPath, fullPath)
+			return nil, fmt.Errorf("duplicate resource %q in %s and %s", doc.ResourceName, prev.DocPath, doc.DocPath)
 		}
 		out[doc.ResourceName] = doc
 	}
@@ -152,63 +163,53 @@ func Parse(filename string, src []byte) (*ResourceDoc, error) {
 		return nil, fmt.Errorf("cannot derive resource name from filename %q", filename)
 	}
 
-	text := strings.ReplaceAll(string(src), "\r\n", "\n")
-	text = strings.ReplaceAll(text, "\r", "\n")
+	text := string(src)
+	if strings.IndexByte(text, '\r') >= 0 {
+		text = strings.ReplaceAll(text, "\r\n", "\n")
+		text = strings.ReplaceAll(text, "\r", "\n")
+	}
 
 	if isTmpl {
 		text = stripTemplateControlLines(text)
 	}
 
-	subcat, pageDesc, body := parseFrontmatter(text)
+	body := stripFrontmatter(text)
 	overviewRaw, sections := splitOverviewAndSections(body)
-	overview, isBetaOnly := cleanOverview(overviewRaw)
 
 	doc := &ResourceDoc{
-		ResourceName:    resName,
-		DocPath:         filename,
-		IsIAM:           isIAM,
-		IsTemplate:      isTmpl,
-		IsBetaOnly:      isBetaOnly,
-		Subcategory:     subcat,
-		PageDescription: pageDesc,
-		Overview:        overview,
-		Fields:          make(map[string]*FieldDoc),
+		ResourceName: resName,
+		DocPath:      filename,
+		IsIAM:        isIAM,
+		Overview:     cleanOverview(overviewRaw),
+		Fields:       make(map[string]*FieldDoc),
 	}
 
-	// Collect all segments across argument and attribute sections so cross-section
-	// anchor references (if any) can also resolve cleanly.
-	var argSections [][]segment
-	var attrSections [][]segment
+	type parsedSec struct {
+		kind string
+		segs []segment
+	}
+	var parsed []parsedSec
 	allAnchors := make(map[string][]*segment)
-
 	for _, sec := range sections {
-		switch sec.kind {
-		case "argument":
-			segs := splitSectionSegments(sec.lines, "argument")
-			for i := range segs {
-				if segs[i].anchor != "" {
-					allAnchors[segs[i].anchor] = append(allAnchors[segs[i].anchor], &segs[i])
-				}
+		if sec.kind != "argument" && sec.kind != "attribute" {
+			continue
+		}
+		segs := splitSectionSegments(sec.lines)
+		for i := range segs {
+			if segs[i].anchor != "" {
+				allAnchors[segs[i].anchor] = append(allAnchors[segs[i].anchor], &segs[i])
 			}
-			argSections = append(argSections, segs)
-		case "attribute":
-			segs := splitSectionSegments(sec.lines, "attribute")
-			for i := range segs {
-				if segs[i].anchor != "" {
-					allAnchors[segs[i].anchor] = append(allAnchors[segs[i].anchor], &segs[i])
-				}
+		}
+		parsed = append(parsed, parsedSec{kind: sec.kind, segs: segs})
+	}
+
+	for _, wantKind := range []string{"argument", "attribute"} {
+		for _, ps := range parsed {
+			if ps.kind == wantKind {
+				resolveSectionFields(doc, ps.segs, wantKind, allAnchors)
 			}
-			attrSections = append(attrSections, segs)
 		}
 	}
-
-	for _, segs := range argSections {
-		resolveSectionFields(doc, segs, "argument", allAnchors)
-	}
-	for _, segs := range attrSections {
-		resolveSectionFields(doc, segs, "attribute", allAnchors)
-	}
-
 	return doc, nil
 }
 
@@ -217,30 +218,17 @@ func deriveResourceIdentity(filename string) (resourceName string, isIAM bool, i
 	if base == "." || base == "/" || base == "" {
 		return "", false, false
 	}
-	if strings.HasSuffix(base, ".tmpl") {
-		isTemplate = true
+	if isTemplate = strings.HasSuffix(base, ".tmpl"); isTemplate {
 		base = strings.TrimSuffix(base, ".tmpl")
 	}
-	switch {
-	case strings.HasSuffix(base, ".html.markdown"):
-		base = strings.TrimSuffix(base, ".html.markdown")
-	case strings.HasSuffix(base, ".html.md"):
-		base = strings.TrimSuffix(base, ".html.md")
-	case strings.HasSuffix(base, ".markdown"):
-		base = strings.TrimSuffix(base, ".markdown")
-	case strings.HasSuffix(base, ".md"):
-		base = strings.TrimSuffix(base, ".md")
-	}
+	base = strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(base, ".markdown"), ".md"), ".html")
 	if base == "" {
 		return "", false, isTemplate
 	}
-	isIAM = strings.HasSuffix(base, "_iam")
-	if strings.HasPrefix(base, "google_") {
-		resourceName = base
-	} else {
-		resourceName = "google_" + base
+	if !strings.HasPrefix(base, "google_") {
+		base = "google_" + base
 	}
-	return resourceName, isIAM, isTemplate
+	return base, strings.HasSuffix(base, "_iam"), isTemplate
 }
 
 func stripTemplateControlLines(text string) string {
@@ -260,92 +248,21 @@ func stripTemplateControlLines(text string) string {
 	return strings.Join(out, "\n")
 }
 
-func parseFrontmatter(text string) (subcategory, description, body string) {
+func stripFrontmatter(text string) string {
 	lines := strings.Split(text, "\n")
 	start := 0
 	for start < len(lines) && strings.TrimSpace(lines[start]) == "" {
 		start++
 	}
 	if start >= len(lines) || strings.TrimSpace(lines[start]) != "---" {
-		return "", "", text
+		return text
 	}
-	end := -1
 	for i := start + 1; i < len(lines); i++ {
 		if strings.TrimSpace(lines[i]) == "---" {
-			end = i
-			break
+			return strings.Join(lines[i+1:], "\n")
 		}
 	}
-	if end == -1 {
-		return "", "", text
-	}
-
-	fmLines := lines[start+1 : end]
-	kv := parseSimpleYAMLMap(fmLines)
-	subcategory = kv["subcategory"]
-	description = kv["description"]
-	body = strings.Join(lines[end+1:], "\n")
-	return subcategory, description, body
-}
-
-func parseSimpleYAMLMap(lines []string) map[string]string {
-	res := make(map[string]string)
-	for i := 0; i < len(lines); {
-		line := lines[i]
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-			i++
-			continue
-		}
-		// Top-level YAML key starts at column 0 (or minimal indent).
-		colonIdx := strings.IndexByte(line, ':')
-		if colonIdx <= 0 || line[0] == ' ' || line[0] == '\t' {
-			i++
-			continue
-		}
-		key := strings.TrimSpace(line[:colonIdx])
-		valPart := strings.TrimSpace(line[colonIdx+1:])
-		i++
-
-		isBlockScalar := valPart == "|" || valPart == "|-" || valPart == "|+" ||
-			valPart == ">" || valPart == ">-" || valPart == ">+" || valPart == ""
-
-		if isBlockScalar {
-			var blockLines []string
-			for i < len(lines) {
-				next := lines[i]
-				if strings.TrimSpace(next) == "" {
-					blockLines = append(blockLines, "")
-					i++
-					continue
-				}
-				if next[0] == ' ' || next[0] == '\t' {
-					blockLines = append(blockLines, next)
-					i++
-					continue
-				}
-				break
-			}
-			res[key] = dedentYAMLBlock(blockLines)
-		} else {
-			res[key] = unquoteYAMLScalar(valPart)
-		}
-	}
-	return res
-}
-
-func unquoteYAMLScalar(s string) string {
-	s = strings.TrimSpace(s)
-	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
-		if u, err := strconv.Unquote(s); err == nil {
-			return u
-		}
-		return s[1 : len(s)-1]
-	}
-	if len(s) >= 2 && s[0] == '\'' && s[len(s)-1] == '\'' {
-		return strings.ReplaceAll(s[1:len(s)-1], "''", "'")
-	}
-	return s
+	return text
 }
 
 func dedentYAMLBlock(lines []string) string {
@@ -381,9 +298,8 @@ func dedentYAMLBlock(lines []string) string {
 }
 
 type rawSection struct {
-	header string
-	kind   string // "argument", "attribute", or "other"
-	lines  []string
+	kind  string // "argument", "attribute", or "other"
+	lines []string
 }
 
 func splitOverviewAndSections(body string) (string, []rawSection) {
@@ -399,10 +315,8 @@ func splitOverviewAndSections(body string) (string, []rawSection) {
 			inFence = !inFence
 		}
 		if !inFence && strings.HasPrefix(line, "## ") {
-			hdr := strings.TrimSpace(line[3:])
 			sections = append(sections, rawSection{
-				header: hdr,
-				kind:   classifySectionHeader(hdr),
+				kind: classifySectionHeader(strings.TrimSpace(line[3:])),
 			})
 			curIdx = len(sections) - 1
 			continue
@@ -432,7 +346,7 @@ func classifySectionHeader(hdr string) string {
 	}
 }
 
-func cleanOverview(raw string) (overview string, isBetaOnly bool) {
+func cleanOverview(raw string) string {
 	lines := strings.Split(raw, "\n")
 	var withoutH1 []string
 	strippedH1 := false
@@ -449,12 +363,10 @@ func cleanOverview(raw string) (overview string, isBetaOnly bool) {
 		withoutH1 = append(withoutH1, strings.TrimRight(line, " \t"))
 	}
 	joined := strings.Join(withoutH1, "\n")
-	if betaBannerRe.MatchString(joined) {
-		isBetaOnly = true
+	if strings.Contains(joined, "Warning") || strings.Contains(joined, "warning") {
 		joined = betaBannerRe.ReplaceAllString(joined, "")
 	}
-	cleanedLines := strings.Split(joined, "\n")
-	return collapseExcessBlankLines(trimBlankLines(cleanedLines)), isBetaOnly
+	return collapseExcessBlankLines(trimBlankLines(strings.Split(joined, "\n")))
 }
 
 type segmentKind int
@@ -467,7 +379,6 @@ const (
 
 type segment struct {
 	pos         int
-	section     string // "argument" or "attribute"
 	kind        segmentKind
 	anchor      string   // e.g. "nested_boot_disk"
 	headerNames []string // backticked names in block header, e.g. ["boot_disk"] or ["allow", "deny"]
@@ -482,7 +393,7 @@ type rawBullet struct {
 	links   []string // anchor targets from (#...)
 }
 
-func splitSectionSegments(lines []string, sectionKind string) []segment {
+func splitSectionSegments(lines []string) []segment {
 	type rawChunk struct {
 		kind       segmentKind
 		anchor     string
@@ -507,7 +418,7 @@ func splitSectionSegments(lines []string, sectionKind string) []segment {
 		}
 
 		// Horizontal rule resets to a root segment for any top-level bullets following it.
-		if horizontalRuleRe.MatchString(line) {
+		if strings.HasPrefix(trimmed, "-") && horizontalRuleRe.MatchString(line) {
 			chunks = append(chunks, rawChunk{kind: segRoot})
 			continue
 		}
@@ -518,35 +429,36 @@ func splitSectionSegments(lines []string, sectionKind string) []segment {
 		}
 
 		// Ignore bare broken <a name> or <a id="timeouts"></a> lines.
-		if trimmed == "<a name>" || strings.HasPrefix(trimmed, `<a id="`) {
-			continue
-		}
-
-		// Check <a name="..."> anchored block start.
-		if m := anchorLineRe.FindStringSubmatch(line); m != nil {
-			anchorName := m[1]
-			rest := strings.TrimSpace(m[2])
-			hdr := rest
-			// Handle wrapped header line like:
-			// <a name="nested_data_retention_config_gen_3"></a>The `data_retention_config`
-			// block supports:
-			if rest != "" && !strings.HasSuffix(rest, ":") && !strings.HasSuffix(rest, "-") && i+1 < len(lines) {
-				nextTrim := strings.TrimSpace(lines[i+1])
-				if nextTrim != "" && !strings.HasPrefix(nextTrim, "*") && !strings.HasPrefix(nextTrim, "-") && strings.HasSuffix(nextTrim, ":") {
-					hdr = rest + " " + nextTrim
-					i++
-				}
+		if strings.HasPrefix(trimmed, "<a") {
+			if trimmed == "<a name>" || strings.HasPrefix(trimmed, `<a id="`) {
+				continue
 			}
-			chunks = append(chunks, rawChunk{
-				kind:       segAnchored,
-				anchor:     anchorName,
-				headerLine: hdr,
-			})
-			continue
+			// Check <a name="..."> anchored block start.
+			if m := anchorLineRe.FindStringSubmatch(line); m != nil {
+				anchorName := m[1]
+				rest := strings.TrimSpace(m[2])
+				hdr := rest
+				// Handle wrapped header line like:
+				// <a name="nested_data_retention_config_gen_3"></a>The `data_retention_config`
+				// block supports:
+				if rest != "" && !strings.HasSuffix(rest, ":") && !strings.HasSuffix(rest, "-") && i+1 < len(lines) {
+					nextTrim := strings.TrimSpace(lines[i+1])
+					if nextTrim != "" && !strings.HasPrefix(nextTrim, "*") && !strings.HasPrefix(nextTrim, "-") && strings.HasSuffix(nextTrim, ":") {
+						hdr = rest + " " + nextTrim
+						i++
+					}
+				}
+				chunks = append(chunks, rawChunk{
+					kind:       segAnchored,
+					anchor:     anchorName,
+					headerLine: hdr,
+				})
+				continue
+			}
 		}
 
 		// Check unanchored nested block header line (single-line or up to 3-line intro paragraph ending in `:`).
-		if unanchoredBlockStartRe.MatchString(line) {
+		if strings.HasPrefix(trimmed, "The") && unanchoredBlockStartRe.MatchString(line) {
 			if strings.HasSuffix(trimmed, ":") {
 				chunks = append(chunks, rawChunk{
 					kind:       segUnanchored,
@@ -603,7 +515,6 @@ func splitSectionSegments(lines []string, sectionKind string) []segment {
 		isSub := strings.Contains(lowerHdr, "subblock") || strings.Contains(lowerHdr, "sublist")
 		segs = append(segs, segment{
 			pos:         len(segs),
-			section:     sectionKind,
 			kind:        ch.kind,
 			anchor:      ch.anchor,
 			headerNames: hdrNames,
@@ -621,71 +532,78 @@ func extractBullets(lines []string) []rawBullet {
 	}
 	var bullets []rawBullet
 	var stack []stackEntry
+	var descBuf strings.Builder
 	curIdx := -1
 	inFence := false
+
+	flush := func() {
+		if curIdx >= 0 {
+			bullets[curIdx].rawDesc = descBuf.String()
+			descBuf.Reset()
+		}
+	}
 
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
 			inFence = !inFence
 			if curIdx >= 0 {
-				bullets[curIdx].rawDesc += "\n" + line
+				descBuf.WriteByte('\n')
+				descBuf.WriteString(line)
 			}
 			continue
 		}
 		if !inFence {
-			if bulletGroupDividerRe.MatchString(line) {
+			if len(line) > 0 && strings.HasSuffix(trimmed, ":") && bulletGroupDividerRe.MatchString(line) {
+				flush()
 				curIdx = -1
 				stack = nil
 				continue
 			}
-			if delegationFooterRe.MatchString(line) {
+			if strings.HasPrefix(line, "In addition to these,") && delegationFooterRe.MatchString(line) {
+				flush()
 				curIdx = -1
 				stack = nil
 				continue
 			}
-			if m := fieldBulletLineRe.FindStringSubmatch(line); m != nil {
-				name := m[1]
-				rest := m[2]
-				bullets = append(bullets, rawBullet{
-					rawName: name,
-					rawDesc: stripLeadingBulletSeparator(rest),
-				})
-				curIdx = len(bullets) - 1
-				stack = []stackEntry{{indent: 0, path: name}}
-				continue
+			if len(line) > 0 && (line[0] == '*' || line[0] == '-') {
+				if m := fieldBulletLineRe.FindStringSubmatch(line); m != nil {
+					flush()
+					bullets = append(bullets, rawBullet{rawName: m[1]})
+					curIdx = len(bullets) - 1
+					descBuf.WriteString(stripLeadingBulletSeparator(m[2]))
+					stack = []stackEntry{{indent: 0, path: m[1]}}
+					continue
+				}
 			}
-			if len(stack) > 0 {
+			if len(stack) > 0 && len(trimmed) > 0 && (trimmed[0] == '*' || trimmed[0] == '-') {
 				popInd := countLeadingSpacesExpanded(line)
-				pushInd := bulletIndentColumns(line)
 				if popInd > 0 {
-					var subMatch []string
-					if subMatch = indentedSchemaBulletEntryRe.FindStringSubmatch(line); subMatch == nil && len(stack) > 1 {
+					subMatch := indentedSchemaBulletEntryRe.FindStringSubmatch(line)
+					if subMatch == nil && len(stack) > 1 {
 						subMatch = indentedSchemaBulletContRe.FindStringSubmatch(line)
 					}
 					if subMatch != nil {
-						childName := subMatch[1]
-						rest := subMatch[2]
 						for len(stack) > 1 && stack[len(stack)-1].indent >= popInd {
 							stack = stack[:len(stack)-1]
 						}
-						parentPath := stack[len(stack)-1].path
-						relPath := parentPath + "." + childName
-						bullets = append(bullets, rawBullet{
-							rawName: relPath,
-							rawDesc: stripLeadingBulletSeparator(rest),
-						})
+						relPath := stack[len(stack)-1].path + "." + subMatch[1]
+						flush()
+						bullets = append(bullets, rawBullet{rawName: relPath})
 						curIdx = len(bullets) - 1
-						stack = append(stack, stackEntry{indent: pushInd, path: relPath})
+						descBuf.WriteString(stripLeadingBulletSeparator(subMatch[2]))
+						stack = append(stack, stackEntry{indent: bulletIndentColumns(line), path: relPath})
 						continue
 					}
 				}
 			}
 		}
 		if curIdx >= 0 {
-			bullets[curIdx].rawDesc += "\n" + line
+			descBuf.WriteByte('\n')
+			descBuf.WriteString(line)
 		}
 	}
+	flush()
 
 	for i := range bullets {
 		bullets[i].links = extractHashLinks(bullets[i].rawDesc)
@@ -695,19 +613,18 @@ func extractBullets(lines []string) []rawBullet {
 
 func stripLeadingBulletSeparator(s string) string {
 	trimmed := strings.TrimLeft(s, " \t")
-	switch {
-	case strings.HasPrefix(trimmed, "--"):
-		return strings.TrimLeft(trimmed[2:], " \t")
-	case strings.HasPrefix(trimmed, "-"):
-		return strings.TrimLeft(trimmed[1:], " \t")
-	case strings.HasPrefix(trimmed, ":"):
-		return strings.TrimLeft(trimmed[1:], " \t")
-	default:
-		return trimmed
+	for _, sep := range []string{"--", "-", ":"} {
+		if after, ok := strings.CutPrefix(trimmed, sep); ok {
+			return strings.TrimLeft(after, " \t")
+		}
 	}
+	return trimmed
 }
 
 func extractHashLinks(desc string) []string {
+	if !strings.Contains(desc, "(#") {
+		return nil
+	}
 	matches := hashLinkRe.FindAllStringSubmatch(desc, -1)
 	if len(matches) == 0 {
 		return nil
@@ -742,17 +659,24 @@ func bulletIndentColumns(s string) int {
 type discoveredField struct {
 	path         string
 	leaf         string
-	segPos       int
 	hasStructPtr bool
 	expanded     bool
 }
 
 func resolveSectionFields(doc *ResourceDoc, segs []segment, sectionKind string, allAnchors map[string][]*segment) {
-	// Build section-local anchor map first so same-section anchors take precedence.
+	// Build section-local anchor map and last (#anchor) reference position in one O(S) pass.
 	localAnchors := make(map[string][]*segment)
+	lastRefPos := make(map[string]int)
 	for i := range segs {
 		if segs[i].anchor != "" {
 			localAnchors[segs[i].anchor] = append(localAnchors[segs[i].anchor], &segs[i])
+		}
+		for _, b := range segs[i].bullets {
+			for _, l := range b.links {
+				if segs[i].pos > lastRefPos[l] {
+					lastRefPos[l] = segs[i].pos
+				}
+			}
 		}
 	}
 
@@ -773,23 +697,19 @@ func resolveSectionFields(doc *ResourceDoc, segs []segment, sectionKind string, 
 
 			// Handle IAM member/members expansion at top-level or nested if applicable.
 			if doc.IsIAM && normRel == "member/members" && prefix == "" {
-				fdMember := buildFieldDoc("member", "member", sectionKind, b.rawDesc)
-				fdMembers := buildFieldDoc("members", "members", sectionKind, b.rawDesc)
-				upsertFieldDoc(doc, fdMember)
-				upsertFieldDoc(doc, fdMembers)
+				upsertFieldDoc(doc, buildFieldDoc("member", sectionKind, b.rawDesc))
+				upsertFieldDoc(doc, buildFieldDoc("members", sectionKind, b.rawDesc))
 				continue
 			}
 
 			fullPath := joinFieldPath(prefix, normRel)
 			leaf := leafFieldName(fullPath)
-			fd := buildFieldDoc(leaf, fullPath, sectionKind, b.rawDesc)
-			upsertFieldDoc(doc, fd)
+			upsertFieldDoc(doc, buildFieldDoc(fullPath, sectionKind, b.rawDesc))
 
 			discIdx := len(discovered)
 			discovered = append(discovered, discoveredField{
 				path:         fullPath,
 				leaf:         leaf,
-				segPos:       seg.pos,
 				hasStructPtr: len(b.links) == 0 && hasUnlinkedStructuralPointer(b.rawDesc),
 			})
 
@@ -810,26 +730,8 @@ func resolveSectionFields(doc *ResourceDoc, segs []segment, sectionKind string, 
 		}
 	}
 
-	// Pass 1: Process root segments and follow all (#anchor) links in DFS order,
-	// while also resolving unanchored (or unlinked anchored) nested block segments
-	// as they appear in document order!
-	for i := range segs {
-		seg := &segs[i]
-		if seg.kind == segRoot {
-			expandSegment(seg, "", make(map[string]bool))
-			continue
-		}
-		if seg.used {
-			continue
-		}
-		// If this anchored segment is referenced by a LATER segment's (#anchor) link
-		// (e.g. a later root chunk after `- - -`, or a block documented above its parent),
-		// defer it until that (#anchor) link visits it—if still unused at the end, Pass 2 handles it.
-		if seg.kind == segAnchored && isReferencedLater(seg.anchor, seg.pos, segs) {
-			continue
-		}
-		prefixes := inferUnlinkedBlockPrefixes(seg, segs, discovered, lastBlockPrefix)
-		for _, pfx := range prefixes {
+	expandUnlinked := func(seg *segment) {
+		for _, pfx := range inferUnlinkedBlockPrefixes(seg, segs, discovered, lastBlockPrefix) {
 			markExpanded(discovered, pfx)
 			active := make(map[string]bool)
 			if seg.anchor != "" {
@@ -839,21 +741,24 @@ func resolveSectionFields(doc *ResourceDoc, segs []segment, sectionKind string, 
 		}
 	}
 
-	// Pass 2: Any anchored segment that was deferred because its anchor name appeared later,
-	// or was never visited via (#anchor), gets resolved now.
+	// Pass 1: Process root segments and follow (#anchor) links in DFS order, while resolving
+	// unanchored (or unlinked anchored) nested block segments not referenced later.
 	for i := range segs {
 		seg := &segs[i]
-		if seg.used || seg.kind == segRoot {
+		if seg.kind == segRoot {
+			expandSegment(seg, "", make(map[string]bool))
 			continue
 		}
-		prefixes := inferUnlinkedBlockPrefixes(seg, segs, discovered, lastBlockPrefix)
-		for _, pfx := range prefixes {
-			markExpanded(discovered, pfx)
-			active := make(map[string]bool)
-			if seg.anchor != "" {
-				active[seg.anchor] = true
-			}
-			expandSegment(seg, pfx, active)
+		if seg.used || (seg.kind == segAnchored && lastRefPos[seg.anchor] > seg.pos) {
+			continue
+		}
+		expandUnlinked(seg)
+	}
+
+	// Pass 2: Any deferred anchored segment never visited via (#anchor) gets resolved now.
+	for i := range segs {
+		if seg := &segs[i]; !seg.used && seg.kind != segRoot {
+			expandUnlinked(seg)
 		}
 	}
 }
@@ -914,22 +819,6 @@ func isStructuralNestedTarget(anchor, fieldLeaf, rawDesc string, target *segment
 	return hasStructuralPointerToAnchor(rawDesc, anchor)
 }
 
-func isReferencedLater(anchor string, pos int, segs []segment) bool {
-	if anchor == "" {
-		return false
-	}
-	for i := pos + 1; i < len(segs); i++ {
-		for _, b := range segs[i].bullets {
-			for _, l := range b.links {
-				if l == anchor {
-					return true
-				}
-			}
-		}
-	}
-	return false
-}
-
 func inferUnlinkedBlockPrefixes(seg *segment, segs []segment, discovered []discoveredField, lastBlockPrefix string) []string {
 	if len(seg.headerNames) == 0 {
 		return nil
@@ -949,10 +838,8 @@ func inferUnlinkedBlockPrefixes(seg *segment, segs []segment, discovered []disco
 
 func hasLaterSegmentWithHeader(hn string, pos int, segs []segment) bool {
 	for i := pos + 1; i < len(segs); i++ {
-		for _, other := range segs[i].headerNames {
-			if other == hn {
-				return true
-			}
+		if slices.Contains(segs[i].headerNames, hn) {
+			return true
 		}
 	}
 	return false
@@ -1042,62 +929,26 @@ func markExpanded(discovered []discoveredField, path string) {
 
 func upsertFieldDoc(doc *ResourceDoc, cand *FieldDoc) {
 	existing, exists := doc.Fields[cand.Path]
-	if !exists {
+	if !exists ||
+		(existing.CleanDescription == "" && cand.CleanDescription != "") ||
+		(existing.Section == "attribute" && cand.Section == "argument" && (cand.CleanDescription != "" || existing.CleanDescription == "")) {
 		doc.Fields[cand.Path] = cand
-		return
-	}
-
-	// Same section (e.g. composer_environment Gen 3 -> Gen 2 -> Gen 1, or repeated shared blocks):
-	// keep the first non-empty CleanDescription for determinism.
-	if existing.Section == cand.Section {
-		if existing.CleanDescription == "" && cand.CleanDescription != "" {
-			doc.Fields[cand.Path] = cand
-		}
-		return
-	}
-
-	// Cross-section collision (Argument Reference vs Attributes Reference):
-	// Prefer Argument Reference entry unless its CleanDescription is empty.
-	if existing.Section == "argument" && cand.Section == "attribute" {
-		if existing.CleanDescription == "" && cand.CleanDescription != "" {
-			doc.Fields[cand.Path] = cand
-		}
-		return
-	}
-	if existing.Section == "attribute" && cand.Section == "argument" {
-		if cand.CleanDescription != "" || existing.CleanDescription == "" {
-			doc.Fields[cand.Path] = cand
-		}
 	}
 }
 
 func cleanFieldToken(raw string) string {
-	s := strings.TrimSpace(raw)
-	s = strings.ReplaceAll(s, "[]", "")
-	s = normalizeIndexedSegments(s)
-	s = strings.Trim(s, ".")
-	return s
+	s := strings.ReplaceAll(strings.TrimSpace(raw), "[]", "")
+	parts := slices.DeleteFunc(strings.Split(s, "."), func(p string) bool {
+		return p == "" || p == "0" || p == "*"
+	})
+	return strings.Join(parts, ".")
 }
 
 func normalizeRelativeFieldPath(raw string) string {
-	s := strings.TrimSpace(raw)
-	if s == "member/members" {
+	if s := strings.TrimSpace(raw); s == "member/members" {
 		return s
 	}
-	return cleanFieldToken(s)
-}
-
-func normalizeIndexedSegments(path string) string {
-	parts := strings.Split(path, ".")
-	out := make([]string, 0, len(parts))
-	for _, p := range parts {
-		p = strings.TrimSuffix(p, "[]")
-		if p == "" || p == "0" || p == "*" {
-			continue
-		}
-		out = append(out, p)
-	}
-	return strings.Join(out, ".")
+	return cleanFieldToken(raw)
 }
 
 func joinFieldPath(prefix, rel string) string {
