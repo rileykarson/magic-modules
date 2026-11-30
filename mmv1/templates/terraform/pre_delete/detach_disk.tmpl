@@ -4,6 +4,9 @@ readRes, err := transport_tpg.SendRequest(transport_tpg.SendRequestOptions{
 	Project: project,
 	RawURL: url,
 	UserAgent: userAgent,
+{{- if $.ApiVersion }}
+	ApiVersion: "{{ $.ApiVersion }}",
+{{- end }}
 {{- if $.ErrorRetryPredicates }}
 	ErrorRetryPredicates: []transport_tpg.RetryErrorPredicateFunc{ {{- join $.ErrorRetryPredicates "," -}} },
 {{- end }}

@@ -36,6 +36,8 @@ references:
   api: 'https://cloud.google.com/compute/docs/reference/v1/disks'
 docs:
 base_url: 'projects/{{project}}/zones/{{zone}}/disks'
+api_version:
+  ga: '2026-11-01'
 has_self_link: true
 immutable: true
 generate_list_resource: true
@@ -191,6 +193,73 @@ properties:
       deleted and recreated under the same name, the source instant snapshot ID would identify
       the exact version of the instant snapshot that was used.
     output: true
+  - name: 'sourceMachineImage'
+    type: String
+    description: |
+      The source machine image used to create this disk. You can provide this as a partial or full URL to the resource.
+      For example, the following are valid values:
+
+      * `https://www.googleapis.com/compute/v1/projects/project/global/machineImages/machineImage`
+      * `projects/project/global/machineImages/machineImage`
+      * `global/machineImages/machineImage`
+    immutable: true
+    diff_suppress_func: 'tpgresource.CompareSelfLinkOrResourceName'
+  - name: 'sourceMachineImageId'
+    type: String
+    description: |
+      The ID value of the machine image used to create this disk. This value
+      identifies the exact machine image that was used to create this persistent
+      disk. For example, if you created the persistent disk from a machine image
+      that was later deleted and recreated under the same name, the source
+      machine image ID would identify the exact version of the machine image that was
+      used.
+    output: true
+  - name: 'sourceMachineImageDiskDeviceName'
+    type: String
+    description: |
+      The disk device name in the source machine image used to create this disk.
+      This field must be set when `source_machine_image` is set.
+    immutable: true
+  - name: 'sourceMachineImageEncryptionKey'
+    type: NestedObject
+    description: |
+      The customer-supplied encryption key of the source machine image. Required
+      if the source machine image is protected by a customer-supplied encryption
+      key.
+    immutable: true
+    ignore_read: true
+    properties:
+      - name: 'rawKey'
+        type: String
+        description: |
+          Specifies a 256-bit customer-supplied encryption key, encoded in
+          RFC 4648 base64 to either encrypt or decrypt this resource.
+        sensitive: true
+        is_missing_in_cai: true
+      - name: 'rsaEncryptedKey'
+        type: String
+        description: |
+          Specifies an RFC 4648 base64 encoded, RSA-wrapped 2048-bit
+          customer-supplied encryption key to either encrypt or decrypt
+          this resource. You can provide either the rawKey or the rsaEncryptedKey.
+        sensitive: true
+        is_missing_in_cai: true
+      - name: 'sha256'
+        type: String
+        description: |
+          The RFC 4648 base64 encoded SHA-256 hash of the customer-supplied
+          encryption key that protects this resource.
+        output: true
+      - name: 'kmsKeyName'
+        type: String
+        description: |
+          The name of the encryption key that is stored in Google Cloud KMS.
+        diff_suppress_func: 'tpgresource.CompareSelfLinkRelativePaths'
+      - name: 'kmsKeyServiceAccount'
+        type: String
+        description: |
+          The service account used for the encryption request for the given KMS key.
+          If absent, the Compute Engine Service Agent service account is used.
   - name: 'sourceImageId'
     type: String
     description: |
