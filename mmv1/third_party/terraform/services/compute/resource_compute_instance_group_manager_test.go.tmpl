@@ -645,6 +645,95 @@ func testAccCheckInstanceGroupManagerDestroyProducer(t *testing.T) func(s *terra
 	}
 }
 
+
+func TestAccInstanceGroupManager_instanceTemplate(t *testing.T) {
+	t.Parallel()
+
+	template1 := fmt.Sprintf("tf-test-igm-%s", acctest.RandString(t, 10))
+	template2 := fmt.Sprintf("tf-test-igm-%s", acctest.RandString(t, 10))
+	igm := fmt.Sprintf("tf-test-igm-%s", acctest.RandString(t, 10))
+
+	acctest.VcrTest(t, resource.TestCase{
+		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
+		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckInstanceGroupManagerDestroyProducer(t),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccInstanceGroupManager_instanceTemplate(template1, template2, igm, "tpl1"),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttrSet("google_compute_instance_group_manager.igm", "instance_template"),
+				),
+			},
+			{
+				ResourceName:            "google_compute_instance_group_manager.igm",
+				ImportState:             true,
+				ImportStateVerify:       true,
+				ImportStateVerifyIgnore: []string{"status"},
+			},
+			{
+				Config: testAccInstanceGroupManager_instanceTemplate(template1, template2, igm, "tpl2"),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttrSet("google_compute_instance_group_manager.igm", "instance_template"),
+				),
+			},
+		},
+	})
+}
+
+func testAccInstanceGroupManager_instanceTemplate(template1, template2, igm, currentTemplate string) string {
+	return fmt.Sprintf(`
+data "google_compute_image" "my_image" {
+  family  = "debian-13"
+  project = "debian-cloud"
+}
+
+resource "google_compute_instance_template" "tpl1" {
+  name           = "%s"
+  machine_type   = "e2-medium"
+  can_ip_forward = false
+  tags           = ["foo", "bar"]
+
+  disk {
+    source_image = data.google_compute_image.my_image.self_link
+    auto_delete  = true
+    boot         = true
+  }
+
+  network_interface {
+    network = "default"
+  }
+}
+
+resource "google_compute_instance_template" "tpl2" {
+  name           = "%s"
+  machine_type   = "e2-small"
+  can_ip_forward = false
+  tags           = ["foo", "bar"]
+
+  disk {
+    source_image = data.google_compute_image.my_image.self_link
+    auto_delete  = true
+    boot         = true
+  }
+
+  network_interface {
+    network = "default"
+  }
+}
+
+resource "google_compute_instance_group_manager" "igm" {
+  description = "Terraform test instance group manager"
+  name        = "%s"
+  zone        = "us-central1-a"
+  
+  instance_template = google_compute_instance_template.%s.self_link
+  
+  base_instance_name = "igm-test"
+  target_size        = 0
+}
+`, template1, template2, igm, currentTemplate)
+}
+
 func testAccInstanceGroupManager_basic(template, target, igm1, igm2 string) string {
 	return fmt.Sprintf(`
 data "google_compute_image" "my_image" {

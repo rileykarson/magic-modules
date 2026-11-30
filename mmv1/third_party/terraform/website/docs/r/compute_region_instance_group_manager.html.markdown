@@ -126,7 +126,10 @@ The following arguments are supported:
     appending a hyphen and a random four-character string to the base instance
     name.
 
-* `version` - (Required) Application versions managed by this instance group. Each
+
+* `instance_template` - (Optional) The full URL of the instance template that is specified for this instance group. The group uses this template to create all new instances in the managed instance group. Until a new template is set, existing instances in the group do not change. However, if you run the recreate method, they are updated to the new template. Conflicts with `version`.
+
+* `version` - (Optional) Application versions managed by this instance group. Each
     version deals with a specific instance template, allowing canary release scenarios.
     Structure is [documented below](#nested_version).
 
