@@ -1,0 +1,19 @@
+package acctest
+
+type resourceApiVersionSpec struct {
+	BaseUrl     string
+	ServiceHost string
+	ApiVersion  string
+}
+
+// resourceApiVersions maps Terraform resource type names to their expected
+// MMv1 API version header and URL pattern for this provider version.
+var resourceApiVersions = map[string]resourceApiVersionSpec{
+{{- range $r := $.ResourceApiVersions }}
+	"{{ $r.TerraformName }}": {
+		BaseUrl:     "{{ $r.BaseUrl }}",
+		ServiceHost: "{{ $r.ServiceHost }}",
+		ApiVersion:  "{{ $r.ApiVersion }}",
+	},
+{{- end }}
+}

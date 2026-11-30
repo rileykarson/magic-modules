@@ -1230,3 +1230,69 @@ type ProviderWithProducts struct {
 	Compiler string
 	Products []*api.Product
 }
+
+// ResourceApiVersion holds the expected IBV API version header and URL pattern
+// for an MMv1 resource in the target provider version.
+type ResourceApiVersion struct {
+	TerraformName string
+	BaseUrl       string
+	ServiceHost   string
+	ApiVersion    string
+}
+
+// ResourceApiVersions returns all non-excluded MMv1 resources in the target
+// provider version that configure an api_version, sorted by TerraformName.
+func (p ProviderWithProducts) ResourceApiVersions() []ResourceApiVersion {
+	var result []ResourceApiVersion
+	for _, prod := range p.Products {
+		prodVer := prod.VersionObjOrClosest(p.TargetVersionName)
+		serviceHost := ""
+		if prodVer != nil {
+			serviceHost = serviceHostFromBaseUrl(prodVer.BaseUrl)
+		}
+		for _, obj := range prod.Objects {
+			if obj.IsExcluded() || obj.NotInVersion(prodVer) {
+				continue
+			}
+			apiVersion := obj.ApiVersion()
+			if apiVersion == "" {
+				continue
+			}
+			result = append(result, ResourceApiVersion{
+				TerraformName: obj.TerraformName(),
+				BaseUrl:       obj.BaseUrl,
+				ServiceHost:   serviceHost,
+				ApiVersion:    apiVersion,
+			})
+		}
+	}
+	slices.SortFunc(result, func(a, b ResourceApiVersion) int {
+		return strings.Compare(a.TerraformName, b.TerraformName)
+	})
+	return result
+}
+
+// serviceHostFromBaseUrl extracts the GCP service subdomain from a product's
+// base_url (e.g. "https://compute.googleapis.com/compute/v1/" -> "compute",
+// "https://{{location}}-assuredworkloads.googleapis.com/v1/" -> "assuredworkloads").
+func serviceHostFromBaseUrl(baseUrl string) string {
+	host := baseUrl
+	if i := strings.Index(host, "://"); i != -1 {
+		host = host[i+3:]
+	}
+	if i := strings.Index(host, "/"); i != -1 {
+		host = host[:i]
+	}
+	host = strings.ToLower(host)
+	prefix, ok := strings.CutSuffix(host, ".googleapis.com")
+	if !ok || prefix == "" || prefix == "www" {
+		return ""
+	}
+	if i := strings.LastIndex(prefix, "}}-"); i != -1 {
+		prefix = prefix[i+3:]
+	}
+	if strings.Contains(prefix, "{{") {
+		return ""
+	}
+	return prefix
+}

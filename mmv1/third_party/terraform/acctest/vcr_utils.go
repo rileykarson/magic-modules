@@ -64,6 +64,24 @@ var sources map[string]VcrSource
 
 var requestWatchers = make(map[string][]func(req *http.Request))
 var mmUrlPlaceholderRe = regexp.MustCompile(`\{\{[^}]+\}\}`)
+var blockCommentRe = regexp.MustCompile(`(?s)/\*.*?\*/`)
+var hclBlockTypeRe = regexp.MustCompile(`(?m)^\s*(?:resource|data|list)\s+"([^"]+)"\s+"[^"]+"`)
+
+type apiVersionAssertionKey struct {
+	urlPattern         string
+	expectedApiVersion string
+}
+
+type apiVersionAssertionState struct {
+	mu           sync.Mutex
+	matchCount   int
+	requireMatch bool
+}
+
+var (
+	apiVersionAssertionsLock sync.Mutex
+	apiVersionAssertions     = make(map[string]map[apiVersionAssertionKey]*apiVersionAssertionState)
+)
 
 // WatchRequests registers a callback that is invoked for every outgoing HTTP
 // request made by the test provider (or GoogleProviderConfig) during t.
@@ -141,24 +159,68 @@ func urlPatternToRegex(urlPattern string) (*regexp.Regexp, error) {
 // request was observed (unless the test failed or was skipped).
 func AssertRequestApiVersion(t *testing.T, urlPattern string, expectedApiVersion string) {
 	t.Helper()
+	assertRequestApiVersion(t, urlPattern, "", expectedApiVersion, true)
+}
+
+func matchesServiceHost(reqHost, serviceHost string) bool {
+	if serviceHost == "" || reqHost == "" {
+		return true
+	}
+	host := strings.ToLower(reqHost)
+	if !strings.HasSuffix(host, ".googleapis.com") || host == "www.googleapis.com" {
+		return true
+	}
+	prefix := strings.TrimSuffix(host, ".googleapis.com")
+	return prefix == serviceHost ||
+		strings.HasSuffix(prefix, "-"+serviceHost) ||
+		strings.HasPrefix(prefix, serviceHost+".")
+}
+
+func assertRequestApiVersion(t *testing.T, urlPattern, serviceHost, expectedApiVersion string, requireMatch bool) {
+	t.Helper()
 	re, err := urlPatternToRegex(urlPattern)
 	if err != nil {
 		t.Fatalf("AssertRequestApiVersion: invalid urlPattern %q: %v", urlPattern, err)
 	}
 
-	var mu sync.Mutex
-	matchCount := 0
+	testName := t.Name()
+	key := apiVersionAssertionKey{
+		urlPattern:         urlPattern,
+		expectedApiVersion: expectedApiVersion,
+	}
+
+	apiVersionAssertionsLock.Lock()
+	perTest := apiVersionAssertions[testName]
+	if perTest == nil {
+		perTest = make(map[apiVersionAssertionKey]*apiVersionAssertionState)
+		apiVersionAssertions[testName] = perTest
+	}
+	if existing, ok := perTest[key]; ok {
+		apiVersionAssertionsLock.Unlock()
+		if requireMatch {
+			existing.mu.Lock()
+			existing.requireMatch = true
+			existing.mu.Unlock()
+		}
+		return
+	}
+	state := &apiVersionAssertionState{requireMatch: requireMatch}
+	perTest[key] = state
+	apiVersionAssertionsLock.Unlock()
 
 	WatchRequests(t, func(req *http.Request) {
 		if req == nil || req.URL == nil {
 			return
 		}
+		if !matchesServiceHost(req.URL.Hostname(), serviceHost) {
+			return
+		}
 		if !re.MatchString(req.URL.Path) {
 			return
 		}
-		mu.Lock()
-		matchCount++
-		mu.Unlock()
+		state.mu.Lock()
+		state.matchCount++
+		state.mu.Unlock()
 
 		got := req.Header.Get("X-Goog-Api-Version")
 		if got != expectedApiVersion {
@@ -167,16 +229,121 @@ func AssertRequestApiVersion(t *testing.T, urlPattern string, expectedApiVersion
 	})
 
 	t.Cleanup(func() {
+		apiVersionAssertionsLock.Lock()
+		if perTest := apiVersionAssertions[testName]; perTest != nil {
+			delete(perTest, key)
+			if len(perTest) == 0 {
+				delete(apiVersionAssertions, testName)
+			}
+		}
+		apiVersionAssertionsLock.Unlock()
+
 		if t.Failed() || t.Skipped() {
 			return
 		}
-		mu.Lock()
-		count := matchCount
-		mu.Unlock()
-		if count == 0 {
+		state.mu.Lock()
+		count := state.matchCount
+		required := state.requireMatch
+		state.mu.Unlock()
+		if required && count == 0 {
 			t.Errorf("AssertRequestApiVersion(%q, %q): expected at least 1 matching request, observed 0", urlPattern, expectedApiVersion)
 		}
 	})
+}
+
+func extractTestConfigResourceTypes(config string) []string {
+	cleaned := blockCommentRe.ReplaceAllString(config, "")
+	matches := hclBlockTypeRe.FindAllStringSubmatch(cleaned, -1)
+	seen := make(map[string]struct{}, len(matches))
+	var types []string
+	for _, m := range matches {
+		if len(m) < 2 {
+			continue
+		}
+		rt := m[1]
+		if _, ok := seen[rt]; ok {
+			continue
+		}
+		seen[rt] = struct{}{}
+		types = append(types, rt)
+	}
+	return types
+}
+
+func lookupResourceApiVersion(resourceType string) (resourceApiVersionSpec, bool) {
+	if spec, ok := resourceApiVersions[resourceType]; ok {
+		return spec, true
+	}
+	for _, suffix := range iamSuffixes {
+		if parent, cut := strings.CutSuffix(resourceType, suffix); cut {
+			if spec, ok := resourceApiVersions[parent]; ok {
+				return spec, true
+			}
+		}
+	}
+	return resourceApiVersionSpec{}, false
+}
+
+func hasExternalGoogleProvider(eps map[string]resource.ExternalProvider) bool {
+	if len(eps) == 0 {
+		return false
+	}
+	_, hasGA := eps["google"]
+	_, hasBeta := eps["google-beta"]
+	return hasGA || hasBeta
+}
+
+func stepUsesExternalGoogleProvider(c resource.TestCase, s resource.TestStep) bool {
+	if hasExternalGoogleProvider(s.ExternalProviders) {
+		return true
+	}
+	if s.ProtoV5ProviderFactories != nil || s.ProtoV6ProviderFactories != nil || s.ProviderFactories != nil {
+		return false
+	}
+	return hasExternalGoogleProvider(c.ExternalProviders)
+}
+
+func registerAutoApiVersionAssertions(t *testing.T, c resource.TestCase) {
+	t.Helper()
+	type pendingAssertion struct {
+		spec         resourceApiVersionSpec
+		requireMatch bool
+	}
+	pending := make(map[apiVersionAssertionKey]*pendingAssertion)
+	var order []apiVersionAssertionKey
+
+	for _, s := range c.Steps {
+		if s.Config == "" {
+			continue
+		}
+		stepMakesLocalApiCall := !s.PlanOnly && s.ExpectError == nil && !s.Destroy && s.SkipFunc == nil && !stepUsesExternalGoogleProvider(c, s)
+		for _, rt := range extractTestConfigResourceTypes(s.Config) {
+			spec, ok := lookupResourceApiVersion(rt)
+			if !ok {
+				continue
+			}
+			key := apiVersionAssertionKey{
+				urlPattern:         spec.BaseUrl,
+				expectedApiVersion: spec.ApiVersion,
+			}
+			if existing, exists := pending[key]; exists {
+				if stepMakesLocalApiCall {
+					existing.requireMatch = true
+				}
+				continue
+			}
+			pending[key] = &pendingAssertion{
+				spec:         spec,
+				requireMatch: stepMakesLocalApiCall,
+			}
+			order = append(order, key)
+		}
+	}
+
+	for _, key := range order {
+		p := pending[key]
+		assertRequestApiVersion(t, p.spec.BaseUrl, p.spec.ServiceHost, p.spec.ApiVersion, p.requireMatch)
+	}
 }
 
 // VcrSource is a source for a given VCR test with the value that seeded it
@@ -271,6 +438,8 @@ var destroyDurationRegex = regexp.MustCompile(`destroy_duration\s*=\s*"\d+[smh]"
 // Can be called when VCR is not enabled, and it will behave as normal
 func VcrTest(t *testing.T, c resource.TestCase) {
 	t.Helper()
+
+	registerAutoApiVersionAssertions(t, c)
 
 	if IsVcrEnabled() {
 		defer closeRecorder(t)

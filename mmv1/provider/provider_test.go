@@ -15,6 +15,7 @@ import (
 	"github.com/GoogleCloudPlatform/magic-modules/mmv1/api/product"
 	"github.com/GoogleCloudPlatform/magic-modules/mmv1/api/resource"
 	"github.com/GoogleCloudPlatform/magic-modules/mmv1/google"
+	"github.com/google/go-cmp/cmp"
 )
 
 func TestTerraformVerboseLogging(t *testing.T) {
@@ -238,5 +239,163 @@ func TestTerraformOiCS_GatesOnShouldGenerateDoc(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(outDir, wantAbsent)); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("expected OiCS dir %q NOT to be generated, stat err: %v", wantAbsent, err)
 		}
+	}
+}
+
+func TestServiceHostFromBaseUrl(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		baseUrl string
+		want    string
+	}{
+		{"https://compute.googleapis.com/compute/v1/", "compute"},
+		{"https://{{location}}-assuredworkloads.googleapis.com/v1/", "assuredworkloads"},
+		{"https://{{location}}-aiplatform.googleapis.com/v1beta1/", "aiplatform"},
+		{"https://www.googleapis.com/compute/v1/", ""},
+		{"https://custom.example.com/v1/", ""},
+		{"", ""},
+	}
+	for _, tc := range cases {
+		if got := serviceHostFromBaseUrl(tc.baseUrl); got != tc.want {
+			t.Errorf("serviceHostFromBaseUrl(%q) = %q, want %q", tc.baseUrl, got, tc.want)
+		}
+	}
+}
+
+func TestResourceApiVersions(t *testing.T) {
+	t.Parallel()
+
+	makeProduct := func(name, baseUrl string, targetVersion string, objects []*api.Resource) *api.Product {
+		p := &api.Product{
+			Name: name,
+			Versions: []*product.Version{
+				{Name: "ga", BaseUrl: baseUrl},
+				{Name: "beta", BaseUrl: baseUrl},
+			},
+			Objects: objects,
+		}
+		p.Version = p.VersionObjOrClosest(targetVersion)
+		for _, obj := range objects {
+			obj.TargetVersionName = targetVersion
+			obj.SetDefault(p)
+		}
+		return p
+	}
+
+	gaCompute := makeProduct("Compute", "https://compute.googleapis.com/compute/v1/", "ga", []*api.Resource{
+		{
+			Name:        "UrlMap",
+			BaseUrl:     "projects/{{project}}/global/urlMaps",
+			ApiVersions: map[string]string{"ga": "2026-11-01"},
+		},
+		{
+			Name:        "BackendService",
+			BaseUrl:     "projects/{{project}}/global/backendServices",
+			ApiVersions: map[string]string{"ga": "2026-11-01", "beta": "2026-11-01-beta"},
+		},
+		{
+			Name:        "BetaOnly",
+			MinVersion:  "beta",
+			BaseUrl:     "projects/{{project}}/global/betaOnly",
+			ApiVersions: map[string]string{"beta": "2026-11-01"},
+		},
+		{
+			Name:        "ExcludedRes",
+			Exclude:     true,
+			BaseUrl:     "projects/{{project}}/global/excluded",
+			ApiVersions: map[string]string{"ga": "2026-11-01"},
+		},
+		{
+			Name:            "ExcludeResourceOnly",
+			ExcludeResource: true,
+			BaseUrl:         "projects/{{project}}/global/excludedRes",
+			ApiVersions:     map[string]string{"ga": "2026-11-01"},
+		},
+		{
+			Name:    "NoApiVersion",
+			BaseUrl: "projects/{{project}}/global/plain",
+		},
+	})
+	gaRegional := makeProduct("AssuredWorkloads", "https://{{location}}-assuredworkloads.googleapis.com/v1/", "ga", []*api.Resource{
+		{
+			Name:        "Workload",
+			BaseUrl:     "organizations/{{organization}}/locations/{{location}}/workloads",
+			ApiVersions: map[string]string{"ga": "2026-11-01"},
+		},
+	})
+
+	gaProvider := ProviderWithProducts{
+		Terraform: Terraform{TargetVersionName: "ga"},
+		Products:  []*api.Product{gaCompute, gaRegional},
+	}
+	wantGA := []ResourceApiVersion{
+		{
+			TerraformName: "google_assured_workloads_workload",
+			BaseUrl:       "organizations/{{organization}}/locations/{{location}}/workloads",
+			ServiceHost:   "assuredworkloads",
+			ApiVersion:    "2026-11-01",
+		},
+		{
+			TerraformName: "google_compute_backend_service",
+			BaseUrl:       "projects/{{project}}/global/backendServices",
+			ServiceHost:   "compute",
+			ApiVersion:    "2026-11-01",
+		},
+		{
+			TerraformName: "google_compute_url_map",
+			BaseUrl:       "projects/{{project}}/global/urlMaps",
+			ServiceHost:   "compute",
+			ApiVersion:    "2026-11-01",
+		},
+	}
+	if diff := cmp.Diff(wantGA, gaProvider.ResourceApiVersions()); diff != "" {
+		t.Errorf("GA ResourceApiVersions() mismatch (-want +got):\n%s", diff)
+	}
+
+	betaCompute := makeProduct("Compute", "https://compute.googleapis.com/compute/beta/", "beta", []*api.Resource{
+		{
+			Name:        "UrlMap",
+			BaseUrl:     "projects/{{project}}/global/urlMaps",
+			ApiVersions: map[string]string{"ga": "2026-11-01"},
+		},
+		{
+			Name:        "BackendService",
+			BaseUrl:     "projects/{{project}}/global/backendServices",
+			ApiVersions: map[string]string{"ga": "2026-11-01", "beta": "2026-11-01-beta"},
+		},
+		{
+			Name:        "BetaOnly",
+			MinVersion:  "beta",
+			BaseUrl:     "projects/{{project}}/global/betaOnly",
+			ApiVersions: map[string]string{"beta": "2026-11-01"},
+		},
+	})
+	betaProvider := ProviderWithProducts{
+		Terraform: Terraform{TargetVersionName: "beta"},
+		Products:  []*api.Product{betaCompute},
+	}
+	wantBeta := []ResourceApiVersion{
+		{
+			TerraformName: "google_compute_backend_service",
+			BaseUrl:       "projects/{{project}}/global/backendServices",
+			ServiceHost:   "compute",
+			ApiVersion:    "2026-11-01-beta",
+		},
+		{
+			TerraformName: "google_compute_beta_only",
+			BaseUrl:       "projects/{{project}}/global/betaOnly",
+			ServiceHost:   "compute",
+			ApiVersion:    "2026-11-01",
+		},
+		{
+			TerraformName: "google_compute_url_map",
+			BaseUrl:       "projects/{{project}}/global/urlMaps",
+			ServiceHost:   "compute",
+			ApiVersion:    "2026-11-01",
+		},
+	}
+	if diff := cmp.Diff(wantBeta, betaProvider.ResourceApiVersions()); diff != "" {
+		t.Errorf("Beta ResourceApiVersions() mismatch (-want +got):\n%s", diff)
 	}
 }
