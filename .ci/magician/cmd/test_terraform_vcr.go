@@ -32,6 +32,10 @@ var (
 	recordReplayTmplText string
 	//go:embed templates/vcr/record_replay_rows.tmpl
 	recordReplayRowsTmplText string
+	//go:embed templates/vcr/direct_ga.tmpl
+	directGATmplText string
+	//go:embed templates/vcr/direct_ga_rows.tmpl
+	directGARowsTmplText string
 )
 
 var ttvRequiredEnvironmentVariables = [...]string{
@@ -66,6 +70,7 @@ type postReplay struct {
 	AffectedServices []string
 	NotRunBetaTests  []string
 	NotRunGATests    []string
+	GAOnlyTests      []string
 	ReplayingResult  vcr.Result
 	ReplayingErr     error
 	LogBucket        string
@@ -73,6 +78,23 @@ type postReplay struct {
 	Head             string
 	BuildID          string
 	BuildStepUrl     string
+}
+
+type directGA struct {
+	IsStandalone         bool
+	TestRows             []VCRTestTableRow
+	DirectResult         vcr.Result
+	HasTerminatedTests   bool
+	DirectErr            error
+	LogBucket            string
+	Version              string
+	Head                 string
+	BuildID              string
+	BuildStepUrl         string
+	LogBaseUrl           string
+	BrowseLogBaseUrl     string
+	NotRunGATests        []string
+	NightlyKnownFailures int
 }
 
 type VCRTestTableRow struct {
@@ -215,17 +237,23 @@ func execTestTerraformVCR(prNumber, mmCommitSha, buildID, projectID, buildStep, 
 	oldBranch := newBranch + "-old"
 
 	tpgRepo := &source.Repo{
-		Name:   "terraform-provider-google",
-		Owner:  "modular-magician",
-		Branch: newBranch,
+		Name:    "terraform-provider-google",
+		Owner:   "modular-magician",
+		Branch:  newBranch,
+		Version: provider.GA,
 	}
 	tpgbRepo := &source.Repo{
-		Name:   "terraform-provider-google-beta",
-		Owner:  "modular-magician",
-		Branch: newBranch,
+		Name:    "terraform-provider-google-beta",
+		Owner:   "modular-magician",
+		Branch:  newBranch,
+		Version: provider.Beta,
 	}
 	// Initialize repos
 	for _, repo := range []*source.Repo{tpgRepo, tpgbRepo} {
+		if repoSHAsUnchanged(workspace, repo.Name, rnr) {
+			fmt.Printf("Skipping clone of %s: new and old commit SHAs match\n", repo.Name)
+			continue
+		}
 		ctlr.SetPath(repo)
 		if err := ctlr.Clone(repo); err != nil {
 			return fmt.Errorf("error cloning repo: %w", err)
@@ -242,220 +270,323 @@ func execTestTerraformVCR(prNumber, mmCommitSha, buildID, projectID, buildStep, 
 		if err != nil {
 			return fmt.Errorf("failed to compute unified=0 diff: %w", err)
 		}
-	}
-
-	vt.SetRepoPath(provider.Beta, tpgbRepo.Path)
-
-	if err := rnr.PushDir(tpgbRepo.Path); err != nil {
-		return fmt.Errorf("error changing to tpgbRepo dir: %w", err)
+		vt.SetRepoPath(repo.Version, repo.Path)
 	}
 
 	services, runFullVCR := modifiedPackages(tpgbRepo.ChangedFiles, provider.Beta)
-	if len(services) == 0 && !runFullVCR {
+	hasBetaChanges := len(services) > 0 || runFullVCR
+
+	gaOnlyTests, gaTestsByDir := gaOnlyAddedTests(tpgRepo.UnifiedZeroDiff, tpgbRepo.UnifiedZeroDiff)
+	hasGAOnlyTests := len(gaOnlyTests) > 0
+
+	if !hasBetaChanges && !hasGAOnlyTests {
 		fmt.Println("Skipping tests: No go files or test fixtures changed")
 		return nil
 	}
 	fmt.Println("Running tests: Go files or test fixtures changed")
 
-	if err := vt.FetchCassettes(provider.Beta, baseBranch, newBranch); err != nil {
-		return fmt.Errorf("error fetching cassettes: %w", err)
+	if hasBetaChanges {
+		if err := vt.FetchCassettes(provider.Beta, baseBranch, newBranch); err != nil {
+			return fmt.Errorf("error fetching cassettes: %w", err)
+		}
 	}
 
 	if err := gh.PostBuildStatus(prNumber, "VCR-test", "pending", buildStepUrl, mmCommitSha); err != nil {
 		return fmt.Errorf("error posting pending status: %w", err)
 	}
 
-	replayingResult, testDirs, replayingErr := runReplaying(runFullVCR, provider.Beta, services, vt)
 	testState := "success"
-	if replayingErr != nil {
-		testState = "failure"
-	}
 
-	if err := vt.UploadLogs(vcr.UploadLogsOptions{
-		Head:    newBranch,
-		BuildID: buildID,
-		Mode:    vcr.Replaying,
-		Version: provider.Beta,
-	}); err != nil {
-		return fmt.Errorf("error uploading replaying logs: %w", err)
-	}
-
-	if hasPanics, err := handlePanics(prNumber, buildID, buildStepUrl, mmCommitSha, workspace, replayingResult, vcr.Replaying, gh, rnr); err != nil {
-		return fmt.Errorf("error handling panics: %w", err)
-	} else if hasPanics {
-		return nil
-	}
-
-	if hasBuildFailures, err := handleBuildFailures(prNumber, buildID, buildStepUrl, mmCommitSha, workspace, replayingResult, vcr.Replaying, gh, rnr); err != nil {
-		return fmt.Errorf("error handling build failures: %w", err)
-	} else if hasBuildFailures {
-		return nil
-	}
-
-	var servicesArr []string
-	for s := range services {
-		servicesArr = append(servicesArr, s)
-	}
-
-	notRunBeta, notRunGa := notRunTests(tpgRepo.UnifiedZeroDiff, tpgbRepo.UnifiedZeroDiff, replayingResult)
-	postReplayData := postReplay{
-		RunFullVCR:       runFullVCR,
-		AffectedServices: sort.StringSlice(servicesArr),
-		NotRunBetaTests:  notRunBeta,
-		NotRunGATests:    notRunGa,
-		ReplayingResult:  subtestResult(replayingResult),
-		ReplayingErr:     replayingErr,
-		LogBucket:        "ci-vcr-logs",
-		Version:          provider.Beta.String(),
-		Head:             newBranch,
-		BuildID:          buildID,
-		BuildStepUrl:     buildStepUrl,
-	}
-
-	comment, err := formatPostReplay(postReplayData, os.Stdout)
-	if err != nil {
-		return fmt.Errorf("error formatting post replay comment: %w", err)
-	}
-	if len(replayingResult.FailedTests) == 0 {
-		mentionStr := getMentions(prNumber, gh)
-		if mentionStr != "" {
-			comment = fmt.Sprintf("%s\n\n%s VCR tests complete for %s!", comment, mentionStr, mmCommitSha)
-		}
-	}
-	if err := appendVCRResultToDiffComment(prNumber, comment, workspace, gh, rnr); err != nil {
-		return fmt.Errorf("error appending comment: %w", err)
-	}
-	if len(replayingResult.FailedTests) > 0 {
-		if isOutdated, headSha := isCommitOutdated(prNumber, mmCommitSha, gh); isOutdated {
-			fmt.Printf("Skipping RECORDING mode: commit %s is not the most recent commit (%s) on PR %s\n", mmCommitSha, headSha, prNumber)
-			statusErr := gh.PostBuildStatus(prNumber, "VCR-test", "failure", buildStepUrl, mmCommitSha)
-			comment := fmt.Sprintf("---\n\n**Step 2: Recording Mode**\n\nSkipped RECORDING mode because a newer commit (%s) was pushed to the PR.", headSha)
-			if err := appendVCRResultToDiffComment(prNumber, comment, workspace, gh, rnr); err != nil {
-				fmt.Printf("Warning: failed to add outdated commit note to PR %s: %v\n", prNumber, err)
-			}
-			if statusErr != nil {
-				return fmt.Errorf("error posting failure status: %w", statusErr)
-			}
-			return nil
-		}
-
-		recordingResult, recordingErr := vt.RunParallel(vcr.RunOptions{
-			Mode:             vcr.Recording,
-			Version:          provider.Beta,
-			TestDirs:         testDirs,
-			Tests:            replayingResult.FailedTests,
-			UploadBranchName: newBranch,
-		})
-		if recordingErr != nil {
+	if hasBetaChanges {
+		replayingResult, testDirs, replayingErr := runReplaying(runFullVCR, provider.Beta, services, vt)
+		if replayingErr != nil {
 			testState = "failure"
-		} else {
-			testState = "success"
-		}
-
-		if err := vt.UploadCassettes(newBranch, provider.Beta); err != nil {
-			return fmt.Errorf("error uploading cassettes: %w", err)
 		}
 
 		if err := vt.UploadLogs(vcr.UploadLogsOptions{
-			Head:     newBranch,
-			BuildID:  buildID,
-			Parallel: true,
-			Mode:     vcr.Recording,
-			Version:  provider.Beta,
+			Head:    newBranch,
+			BuildID: buildID,
+			Mode:    vcr.Replaying,
+			Version: provider.Beta,
 		}); err != nil {
-			return fmt.Errorf("error uploading recording logs: %w", err)
+			return fmt.Errorf("error uploading replaying logs: %w", err)
 		}
 
-		if hasPanics, err := handlePanics(prNumber, buildID, buildStepUrl, mmCommitSha, workspace, recordingResult, vcr.Recording, gh, rnr); err != nil {
+		if hasPanics, err := handlePanics(prNumber, buildID, buildStepUrl, mmCommitSha, workspace, replayingResult, vcr.Replaying, provider.Beta, true, gh, rnr); err != nil {
 			return fmt.Errorf("error handling panics: %w", err)
 		} else if hasPanics {
 			return nil
 		}
 
-		if hasBuildFailures, err := handleBuildFailures(prNumber, buildID, buildStepUrl, mmCommitSha, workspace, recordingResult, vcr.Recording, gh, rnr); err != nil {
+		if hasBuildFailures, err := handleBuildFailures(prNumber, buildID, buildStepUrl, mmCommitSha, workspace, replayingResult, vcr.Replaying, provider.Beta, true, gh, rnr); err != nil {
 			return fmt.Errorf("error handling build failures: %w", err)
 		} else if hasBuildFailures {
 			return nil
 		}
 
-		replayingAfterRecordingResult := vcr.Result{}
-		var replayingAfterRecordingErr error
-		if len(recordingResult.PassedTests) > 0 {
-			replayingAfterRecordingResult, replayingAfterRecordingErr = vt.RunParallel(vcr.RunOptions{
-				Mode:     vcr.Replaying,
-				Version:  provider.Beta,
-				TestDirs: testDirs,
-				Tests:    recordingResult.PassedTests,
+		var servicesArr []string
+		for s := range services {
+			servicesArr = append(servicesArr, s)
+		}
+
+		notRunBeta := notRunBetaTests(tpgbRepo.UnifiedZeroDiff, replayingResult)
+		postReplayData := postReplay{
+			RunFullVCR:       runFullVCR,
+			AffectedServices: sort.StringSlice(servicesArr),
+			NotRunBetaTests:  notRunBeta,
+			GAOnlyTests:      gaOnlyTests,
+			ReplayingResult:  subtestResult(replayingResult),
+			ReplayingErr:     replayingErr,
+			LogBucket:        "ci-vcr-logs",
+			Version:          provider.Beta.String(),
+			Head:             newBranch,
+			BuildID:          buildID,
+			BuildStepUrl:     buildStepUrl,
+		}
+
+		comment, err := formatPostReplay(postReplayData, os.Stdout)
+		if err != nil {
+			return fmt.Errorf("error formatting post replay comment: %w", err)
+		}
+		if len(replayingResult.FailedTests) == 0 && !hasGAOnlyTests {
+			mentionStr := getMentions(prNumber, gh)
+			if mentionStr != "" {
+				comment = fmt.Sprintf("%s\n\n%s VCR tests complete for %s!", comment, mentionStr, mmCommitSha)
+			}
+		}
+		if err := appendVCRResultToDiffComment(prNumber, comment, workspace, gh, rnr); err != nil {
+			return fmt.Errorf("error appending comment: %w", err)
+		}
+		if len(replayingResult.FailedTests) > 0 {
+			if isOutdated, headSha := isCommitOutdated(prNumber, mmCommitSha, gh); isOutdated {
+				fmt.Printf("Skipping RECORDING mode: commit %s is not the most recent commit (%s) on PR %s\n", mmCommitSha, headSha, prNumber)
+				statusErr := gh.PostBuildStatus(prNumber, "VCR-test", "failure", buildStepUrl, mmCommitSha)
+				comment := fmt.Sprintf("---\n\n**Step 2: Recording Mode**\n\nSkipped RECORDING mode because a newer commit (%s) was pushed to the PR.", headSha)
+				if err := appendVCRResultToDiffComment(prNumber, comment, workspace, gh, rnr); err != nil {
+					fmt.Printf("Warning: failed to add outdated commit note to PR %s: %v\n", prNumber, err)
+				}
+				if statusErr != nil {
+					return fmt.Errorf("error posting failure status: %w", statusErr)
+				}
+				return nil
+			}
+
+			recordingResult, recordingErr := vt.RunParallel(vcr.RunOptions{
+				Mode:             vcr.Recording,
+				Version:          provider.Beta,
+				TestDirs:         testDirs,
+				Tests:            replayingResult.FailedTests,
+				UploadBranchName: newBranch,
 			})
-			if replayingAfterRecordingErr != nil {
+			if recordingErr != nil {
 				testState = "failure"
+			} else {
+				testState = "success"
+			}
+
+			if err := vt.UploadCassettes(newBranch, provider.Beta); err != nil {
+				return fmt.Errorf("error uploading cassettes: %w", err)
 			}
 
 			if err := vt.UploadLogs(vcr.UploadLogsOptions{
-				Head:           newBranch,
-				BuildID:        buildID,
-				AfterRecording: true,
-				Parallel:       true,
-				Mode:           vcr.Replaying,
-				Version:        provider.Beta,
+				Head:     newBranch,
+				BuildID:  buildID,
+				Parallel: true,
+				Mode:     vcr.Recording,
+				Version:  provider.Beta,
 			}); err != nil {
 				return fmt.Errorf("error uploading recording logs: %w", err)
 			}
 
+			if hasPanics, err := handlePanics(prNumber, buildID, buildStepUrl, mmCommitSha, workspace, recordingResult, vcr.Recording, provider.Beta, false, gh, rnr); err != nil {
+				return fmt.Errorf("error handling panics: %w", err)
+			} else if hasPanics {
+				return nil
+			}
+
+			if hasBuildFailures, err := handleBuildFailures(prNumber, buildID, buildStepUrl, mmCommitSha, workspace, recordingResult, vcr.Recording, provider.Beta, false, gh, rnr); err != nil {
+				return fmt.Errorf("error handling build failures: %w", err)
+			} else if hasBuildFailures {
+				return nil
+			}
+
+			replayingAfterRecordingResult := vcr.Result{}
+			var replayingAfterRecordingErr error
+			if len(recordingResult.PassedTests) > 0 {
+				replayingAfterRecordingResult, replayingAfterRecordingErr = vt.RunParallel(vcr.RunOptions{
+					Mode:     vcr.Replaying,
+					Version:  provider.Beta,
+					TestDirs: testDirs,
+					Tests:    recordingResult.PassedTests,
+				})
+				if replayingAfterRecordingErr != nil {
+					testState = "failure"
+				}
+
+				if err := vt.UploadLogs(vcr.UploadLogsOptions{
+					Head:           newBranch,
+					BuildID:        buildID,
+					AfterRecording: true,
+					Parallel:       true,
+					Mode:           vcr.Replaying,
+					Version:        provider.Beta,
+				}); err != nil {
+					return fmt.Errorf("error uploading recording logs: %w", err)
+				}
+
+			}
+
+			hasTerminatedTests := (len(recordingResult.PassedTests) + len(recordingResult.FailedTests)) < len(replayingResult.FailedTests)
+			allRecordingPassed := len(recordingResult.FailedTests) == 0 && !hasTerminatedTests && recordingErr == nil
+
+			// Expand compound tests to subtests for accurate status matching
+			expandedRecordingResult := subtestResult(recordingResult)
+			expandedReplayingAfterRecordingResult := subtestResult(replayingAfterRecordingResult)
+
+			logBasePath := fmt.Sprintf("ci-vcr-logs/%s/refs/heads/%s/artifacts/%s", provider.Beta.String(), newBranch, buildID)
+			if buildID == "" {
+				logBasePath = fmt.Sprintf("ci-vcr-logs/%s/refs/heads/%s", provider.Beta.String(), newBranch)
+			}
+			logBaseUrl := fmt.Sprintf("https://storage.cloud.google.com/%s", logBasePath)
+
+			// Nightly history is optional context; a failure to load it must not fail the VCR check.
+			nightlyHistory, err := loadNightlyTestHistory(provider.Beta, gcs)
+			if err != nil {
+				fmt.Printf("🟡 Skipping nightly test history comparison: %v\n", err)
+			}
+
+			testRows := buildVCRTestRows(replayingResult, recordingResult, replayingAfterRecordingResult, logBaseUrl, nightlyHistory)
+			nightlyKnownFailures := 0
+			for _, row := range testRows {
+				if row.NightlyStatus == NightlyStatusFailing || row.NightlyStatus == NightlyStatusFlaky {
+					nightlyKnownFailures++
+				}
+			}
+
+			recordReplayData := recordReplay{
+				NightlyKnownFailures:          nightlyKnownFailures,
+				TestRows:                      testRows,
+				RecordingResult:               expandedRecordingResult,
+				ReplayingAfterRecordingResult: expandedReplayingAfterRecordingResult,
+				RecordingErr:                  recordingErr,
+				HasTerminatedTests:            hasTerminatedTests,
+				AllRecordingPassed:            allRecordingPassed,
+				LogBucket:                     "ci-vcr-logs",
+				Version:                       provider.Beta.String(),
+				Head:                          newBranch,
+				BuildID:                       buildID,
+				BuildStepUrl:                  buildStepUrl,
+				NotRunBetaTests:               notRunBeta,
+			}
+			recordReplayComment, err := formatRecordReplay(recordReplayData, os.Stdout)
+			if err != nil {
+				return fmt.Errorf("error formatting record replay comment: %w", err)
+			}
+			if !hasGAOnlyTests {
+				mentionStr := getMentions(prNumber, gh)
+				if mentionStr != "" {
+					recordReplayComment = fmt.Sprintf("%s\n\n%s VCR tests complete for %s!", recordReplayComment, mentionStr, mmCommitSha)
+				}
+			}
+			if err := appendVCRResultToDiffComment(prNumber, recordReplayComment, workspace, gh, rnr); err != nil {
+				return fmt.Errorf("error appending comment: %w", err)
+			}
 		}
+	}
 
-		hasTerminatedTests := (len(recordingResult.PassedTests) + len(recordingResult.FailedTests)) < len(replayingResult.FailedTests)
-		allRecordingPassed := len(recordingResult.FailedTests) == 0 && !hasTerminatedTests && recordingErr == nil
-
-		// Expand compound tests to subtests for accurate status matching
-		expandedRecordingResult := subtestResult(recordingResult)
-		expandedReplayingAfterRecordingResult := subtestResult(replayingAfterRecordingResult)
-
-		logBasePath := fmt.Sprintf("ci-vcr-logs/%s/refs/heads/%s/artifacts/%s", provider.Beta.String(), newBranch, buildID)
-		if buildID == "" {
-			logBasePath = fmt.Sprintf("ci-vcr-logs/%s/refs/heads/%s", provider.Beta.String(), newBranch)
-		}
-		logBaseUrl := fmt.Sprintf("https://storage.cloud.google.com/%s", logBasePath)
-
-		// Nightly history is optional context; a failure to load it must not fail the VCR check.
-		nightlyHistory, err := loadNightlyTestHistory(provider.Beta, gcs)
-		if err != nil {
-			fmt.Printf("🟡 Skipping nightly test history comparison: %v\n", err)
-		}
-
-		testRows := buildVCRTestRows(replayingResult, recordingResult, replayingAfterRecordingResult, logBaseUrl, nightlyHistory)
-		nightlyKnownFailures := 0
-		for _, row := range testRows {
-			if row.NightlyStatus == NightlyStatusFailing || row.NightlyStatus == NightlyStatusFlaky {
-				nightlyKnownFailures++
+	if hasGAOnlyTests {
+		if hasBetaChanges {
+			if isOutdated, headSha := isCommitOutdated(prNumber, mmCommitSha, gh); isOutdated {
+				fmt.Printf("Skipping DIRECT mode: commit %s is not the most recent commit (%s) on PR %s\n", mmCommitSha, headSha, prNumber)
+				statusErr := gh.PostBuildStatus(prNumber, "VCR-test", "failure", buildStepUrl, mmCommitSha)
+				comment := fmt.Sprintf("---\n\n**GA Direct API Mode**\n\nSkipped DIRECT mode because a newer commit (%s) was pushed to the PR.", headSha)
+				if err := appendVCRResultToDiffComment(prNumber, comment, workspace, gh, rnr); err != nil {
+					fmt.Printf("Warning: failed to add outdated commit note to PR %s: %v\n", prNumber, err)
+				}
+				if statusErr != nil {
+					return fmt.Errorf("error posting failure status: %w", statusErr)
+				}
+				return nil
 			}
 		}
 
-		recordReplayData := recordReplay{
-			NightlyKnownFailures:          nightlyKnownFailures,
-			TestRows:                      testRows,
-			RecordingResult:               expandedRecordingResult,
-			ReplayingAfterRecordingResult: expandedReplayingAfterRecordingResult,
-			RecordingErr:                  recordingErr,
-			HasTerminatedTests:            hasTerminatedTests,
-			AllRecordingPassed:            allRecordingPassed,
-			LogBucket:                     "ci-vcr-logs",
-			Version:                       provider.Beta.String(),
-			Head:                          newBranch,
-			BuildID:                       buildID,
-			BuildStepUrl:                  buildStepUrl,
-			NotRunBetaTests:               notRunBeta,
-			NotRunGATests:                 notRunGa,
+		gaRunOpts := buildGADirectRunOptions(gaOnlyTests, gaTestsByDir, tpgRepo.ChangedFiles)
+		gaDirectResult, gaDirectErr := vt.RunParallel(gaRunOpts)
+
+		if err := vt.UploadLogs(vcr.UploadLogsOptions{
+			Head:     newBranch,
+			BuildID:  buildID,
+			Parallel: true,
+			Mode:     vcr.Direct,
+			Version:  provider.GA,
+		}); err != nil {
+			return fmt.Errorf("error uploading GA direct API logs: %w", err)
 		}
-		recordReplayComment, err := formatRecordReplay(recordReplayData, os.Stdout)
+
+		isStandaloneGA := !hasBetaChanges
+		if hasPanics, err := handlePanics(prNumber, buildID, buildStepUrl, mmCommitSha, workspace, gaDirectResult, vcr.Direct, provider.GA, isStandaloneGA, gh, rnr); err != nil {
+			return fmt.Errorf("error handling panics: %w", err)
+		} else if hasPanics {
+			return nil
+		}
+
+		if hasBuildFailures, err := handleBuildFailures(prNumber, buildID, buildStepUrl, mmCommitSha, workspace, gaDirectResult, vcr.Direct, provider.GA, isStandaloneGA, gh, rnr); err != nil {
+			return fmt.Errorf("error handling build failures: %w", err)
+		} else if hasBuildFailures {
+			return nil
+		}
+
+		gaHasTerminatedTests := hasTerminatedGATests(gaOnlyTests, gaDirectResult)
+		notRunGa := notRunGATests(gaOnlyTests, gaDirectResult)
+		if gaDirectErr != nil || len(gaDirectResult.FailedTests) > 0 || gaHasTerminatedTests {
+			testState = "failure"
+		}
+
+		expandedDirectResult := subtestResult(gaDirectResult)
+
+		logBasePath := fmt.Sprintf("ci-vcr-logs/%s/refs/heads/%s/artifacts/%s", provider.GA.String(), newBranch, buildID)
+		if buildID == "" {
+			logBasePath = fmt.Sprintf("ci-vcr-logs/%s/refs/heads/%s", provider.GA.String(), newBranch)
+		}
+		logBaseUrl := fmt.Sprintf("https://storage.cloud.google.com/%s", logBasePath)
+
+		// Nightly history is optional context; a failure to load it must not fail the check.
+		gaNightlyHistory, err := loadNightlyTestHistory(provider.GA, gcs)
 		if err != nil {
-			return fmt.Errorf("error formatting record replay comment: %w", err)
+			fmt.Printf("🟡 Skipping GA nightly test history comparison: %v\n", err)
+		}
+
+		gaTestRows := buildDirectGATestRows(gaOnlyTests, gaDirectResult, logBaseUrl, gaNightlyHistory)
+		gaNightlyKnownFailures := 0
+		for _, row := range gaTestRows {
+			if row.NightlyStatus == NightlyStatusFailing || row.NightlyStatus == NightlyStatusFlaky {
+				gaNightlyKnownFailures++
+			}
+		}
+
+		directGAData := directGA{
+			IsStandalone:         isStandaloneGA,
+			TestRows:             gaTestRows,
+			DirectResult:         expandedDirectResult,
+			HasTerminatedTests:   gaHasTerminatedTests,
+			DirectErr:            gaDirectErr,
+			LogBucket:            "ci-vcr-logs",
+			Version:              provider.GA.String(),
+			Head:                 newBranch,
+			BuildID:              buildID,
+			BuildStepUrl:         buildStepUrl,
+			NotRunGATests:        notRunGa,
+			NightlyKnownFailures: gaNightlyKnownFailures,
+		}
+		directGAComment, err := formatDirectGA(directGAData, os.Stdout)
+		if err != nil {
+			return fmt.Errorf("error formatting GA direct API comment: %w", err)
 		}
 		mentionStr := getMentions(prNumber, gh)
 		if mentionStr != "" {
-			recordReplayComment = fmt.Sprintf("%s\n\n%s VCR tests complete for %s!", recordReplayComment, mentionStr, mmCommitSha)
+			directGAComment = fmt.Sprintf("%s\n\n%s VCR tests complete for %s!", directGAComment, mentionStr, mmCommitSha)
 		}
-		if err := appendVCRResultToDiffComment(prNumber, recordReplayComment, workspace, gh, rnr); err != nil {
+		if err := appendVCRResultToDiffComment(prNumber, directGAComment, workspace, gh, rnr); err != nil {
 			return fmt.Errorf("error appending comment: %w", err)
 		}
 	}
@@ -467,14 +598,119 @@ func execTestTerraformVCR(prNumber, mmCommitSha, buildID, projectID, buildStep, 
 }
 
 var addedTestsRegexp = regexp.MustCompile(`(?m)^\+func (TestAcc\w+)\(t \*testing.T\) {`)
+var diffGitHeaderRegexp = regexp.MustCompile(`^diff --git a/\S+ b/(\S+)$`)
 
-func notRunTests(gaDiff, betaDiff string, result vcr.Result) ([]string, []string) {
-	fmt.Println("Checking for new acceptance tests that were not run")
-	addedGaTests := addedTestsRegexp.FindAllStringSubmatch(gaDiff, -1)
+// gaOnlyAddedTests returns the sorted list of TestAcc* functions added in gaDiff
+// that were not added in betaDiff, along with a map of package directory to sorted
+// test names derived from diff file headers when available.
+func gaOnlyAddedTests(gaDiff, betaDiff string) ([]string, map[string][]string) {
 	addedBetaTests := addedTestsRegexp.FindAllStringSubmatch(betaDiff, -1)
+	addedBetaTestsMap := make(map[string]struct{}, len(addedBetaTests))
+	for _, t := range addedBetaTests {
+		addedBetaTestsMap[t[1]] = struct{}{}
+	}
 
-	if len(addedGaTests) == 0 && len(addedBetaTests) == 0 {
-		return []string{}, []string{}
+	gaOnlySet := make(map[string]struct{})
+	testsByDirSet := make(map[string]map[string]struct{})
+	currentFile := ""
+	inDeletedFile := false
+
+	for _, rawLine := range strings.Split(gaDiff, "\n") {
+		line := strings.TrimRight(rawLine, "\r")
+		if m := diffGitHeaderRegexp.FindStringSubmatch(line); len(m) == 2 {
+			currentFile = m[1]
+			inDeletedFile = false
+			continue
+		}
+		if strings.HasPrefix(line, "+++ b/") {
+			currentFile = strings.TrimPrefix(line, "+++ b/")
+			inDeletedFile = false
+			continue
+		}
+		if line == "+++ /dev/null" {
+			currentFile = ""
+			inDeletedFile = true
+			continue
+		}
+		if inDeletedFile {
+			continue
+		}
+		if currentFile != "" && !strings.HasSuffix(currentFile, "_test.go") {
+			continue
+		}
+		if m := addedTestsRegexp.FindStringSubmatch(line); len(m) == 2 {
+			testName := m[1]
+			if _, inBeta := addedBetaTestsMap[testName]; inBeta {
+				continue
+			}
+			gaOnlySet[testName] = struct{}{}
+			if currentFile != "" {
+				dir := filepath.Dir(currentFile)
+				if dir != "." {
+					dir = "./" + dir
+				}
+				if _, ok := testsByDirSet[dir]; !ok {
+					testsByDirSet[dir] = make(map[string]struct{})
+				}
+				testsByDirSet[dir][testName] = struct{}{}
+			}
+		}
+	}
+
+	gaOnly := make([]string, 0, len(gaOnlySet))
+	for t := range gaOnlySet {
+		gaOnly = append(gaOnly, t)
+	}
+	sort.Strings(gaOnly)
+
+	testsByDir := make(map[string][]string, len(testsByDirSet))
+	for dir, set := range testsByDirSet {
+		tests := make([]string, 0, len(set))
+		for t := range set {
+			tests = append(tests, t)
+		}
+		sort.Strings(tests)
+		testsByDir[dir] = tests
+	}
+
+	return gaOnly, testsByDir
+}
+
+func buildGADirectRunOptions(gaOnlyTests []string, gaTestsByDir map[string][]string, gaChangedFiles []string) vcr.RunOptions {
+	mappedTests := make(map[string]struct{}, len(gaOnlyTests))
+	for _, tests := range gaTestsByDir {
+		for _, t := range tests {
+			mappedTests[t] = struct{}{}
+		}
+	}
+	if len(gaTestsByDir) > 0 && len(mappedTests) == len(gaOnlyTests) {
+		return vcr.RunOptions{
+			Mode:       vcr.Direct,
+			Version:    provider.GA,
+			TestsByDir: gaTestsByDir,
+		}
+	}
+	gaServices, gaRunFull := modifiedPackages(gaChangedFiles, provider.GA)
+	var gaTestDirs []string
+	if !gaRunFull {
+		for service := range gaServices {
+			gaTestDirs = append(gaTestDirs, "./"+filepath.Join(provider.GA.ProviderName(), "services", service))
+		}
+		sort.Strings(gaTestDirs)
+	}
+	return vcr.RunOptions{
+		Mode:     vcr.Direct,
+		Version:  provider.GA,
+		TestDirs: gaTestDirs,
+		Tests:    gaOnlyTests,
+	}
+}
+
+func notRunBetaTests(betaDiff string, result vcr.Result) []string {
+	fmt.Println("Checking for new beta acceptance tests that were not run")
+	addedBetaTests := addedTestsRegexp.FindAllStringSubmatch(betaDiff, -1)
+	if len(addedBetaTests) == 0 {
+		return []string{}
 	}
 
 	// Consider tests "run" only if they passed or failed.
@@ -486,27 +722,67 @@ func notRunTests(gaDiff, betaDiff string, result vcr.Result) ([]string, []string
 		runTests[t] = struct{}{}
 	}
 
-	notRunBeta := []string{}
+	notRunSet := map[string]struct{}{}
 	for _, t := range addedBetaTests {
 		if _, ok := runTests[t[1]]; !ok {
-			notRunBeta = append(notRunBeta, t[1])
+			notRunSet[t[1]] = struct{}{}
 		}
 	}
-	// Always count GA-only tests because we never run GA tests
-	notRunGa := []string{}
-	addedBetaTestsMap := map[string]struct{}{}
-	for _, t := range addedBetaTests {
-		addedBetaTestsMap[t[1]] = struct{}{}
+	notRunBeta := make([]string, 0, len(notRunSet))
+	for t := range notRunSet {
+		notRunBeta = append(notRunBeta, t)
 	}
-	for _, t := range addedGaTests {
-		if _, ok := addedBetaTestsMap[t[1]]; !ok {
-			notRunGa = append(notRunGa, t[1])
-		}
-	}
-
 	sort.Strings(notRunBeta)
+	return notRunBeta
+}
+
+func notRunGATests(gaOnlyTests []string, result vcr.Result) []string {
+	if len(gaOnlyTests) == 0 {
+		return []string{}
+	}
+	notRunSet := map[string]struct{}{}
+	for _, t := range gaOnlyTests {
+		prefix := t + "__"
+		hasSubtests := false
+		for _, st := range result.PassedSubtests {
+			if strings.HasPrefix(st, prefix) {
+				hasSubtests = true
+				break
+			}
+		}
+		if !hasSubtests {
+			for _, st := range result.FailedSubtests {
+				if strings.HasPrefix(st, prefix) {
+					hasSubtests = true
+					break
+				}
+			}
+		}
+		for _, st := range result.SkippedSubtests {
+			if strings.HasPrefix(st, prefix) {
+				hasSubtests = true
+				notRunSet[strings.ReplaceAll(st, "__", "/")] = struct{}{}
+			}
+		}
+		if !hasSubtests && contains(result.SkippedTests, t) {
+			notRunSet[t] = struct{}{}
+		}
+	}
+	notRunGa := make([]string, 0, len(notRunSet))
+	for t := range notRunSet {
+		notRunGa = append(notRunGa, t)
+	}
 	sort.Strings(notRunGa)
-	return notRunBeta, notRunGa
+	return notRunGa
+}
+
+func hasTerminatedGATests(gaOnlyTests []string, result vcr.Result) bool {
+	for _, t := range gaOnlyTests {
+		if !contains(result.PassedTests, t) && !contains(result.FailedTests, t) && !contains(result.SkippedTests, t) {
+			return true
+		}
+	}
+	return false
 }
 
 func subtestResult(original vcr.Result) vcr.Result {
@@ -623,20 +899,18 @@ func isCommitOutdated(prNumber, mmCommitSha string, gh GithubClient) (bool, stri
 	return false, ""
 }
 
-// hasVCRDiffs reports whether the commit generated downstream diffs in
-// terraform-provider-google-beta, based on the workspace SHA files written by
-// generate-downstream and the diff report comment posted by generate-comment.
+// hasVCRDiffs reports whether the commit generated downstream diffs in either
+// terraform-provider-google-beta or terraform-provider-google, based on the
+// workspace SHA files written by generate-downstream and the diff report
+// comment posted by generate-comment.
 func hasVCRDiffs(workspace string, gh GithubClient, rnr ExecRunner) bool {
 	if workspace == "" {
 		workspace = "/workspace"
 	}
 
-	newSha, newErr := rnr.ReadFile(filepath.Join(workspace, "commitSHA_modular-magician_terraform-provider-google-beta.txt"))
-	oldSha, oldErr := rnr.ReadFile(filepath.Join(workspace, "commitSHA_modular-magician_terraform-provider-google-beta-old.txt"))
-	if newErr == nil && oldErr == nil {
-		if trimmedNew := strings.TrimSpace(newSha); trimmedNew != "" && trimmedNew == strings.TrimSpace(oldSha) {
-			return false
-		}
+	if repoSHAsUnchanged(workspace, "terraform-provider-google-beta", rnr) &&
+		repoSHAsUnchanged(workspace, "terraform-provider-google", rnr) {
+		return false
 	}
 
 	if idStr, err := rnr.ReadFile(filepath.Join(workspace, "diff_comment_id.txt")); err == nil {
@@ -652,27 +926,54 @@ func hasVCRDiffs(workspace string, gh GithubClient, rnr ExecRunner) bool {
 	return true
 }
 
-func handlePanics(prNumber, buildID, buildStepUrl, mmCommitSha, workspace string, result vcr.Result, mode vcr.Mode, gh GithubClient, rnr ExecRunner) (bool, error) {
+func repoSHAsUnchanged(workspace, repoName string, rnr ExecRunner) bool {
+	if workspace == "" {
+		workspace = "/workspace"
+	}
+	newSha, newErr := rnr.ReadFile(filepath.Join(workspace, fmt.Sprintf("commitSHA_modular-magician_%s.txt", repoName)))
+	oldSha, oldErr := rnr.ReadFile(filepath.Join(workspace, fmt.Sprintf("commitSHA_modular-magician_%s-old.txt", repoName)))
+	if newErr != nil || oldErr != nil {
+		return false
+	}
+	trimmedNew := strings.TrimSpace(newSha)
+	return trimmedNew != "" && trimmedNew == strings.TrimSpace(oldSha)
+}
+
+func modeReportHeader(mode vcr.Mode, isStandalone bool) string {
+	switch mode {
+	case vcr.Recording:
+		return "---\n\n**Step 2: Recording Mode**\n\n"
+	case vcr.Replaying:
+		return "**Step 1: Replaying Mode**\n\n"
+	case vcr.Direct:
+		if isStandalone {
+			return "## Test report\n\n**GA Direct API Mode**\n\n"
+		}
+		return "---\n\n**GA Direct API Mode**\n\n"
+	default:
+		return ""
+	}
+}
+
+func handlePanics(prNumber, buildID, buildStepUrl, mmCommitSha, workspace string, result vcr.Result, mode vcr.Mode, version provider.Version, isStandalone bool, gh GithubClient, rnr ExecRunner) (bool, error) {
 	if len(result.Panics) > 0 {
+		testSuiteName := "VCR tests"
+		if mode == vcr.Direct {
+			testSuiteName = "GA direct API tests"
+		}
 		comment := "> [!CAUTION]\n"
-		comment += "> **Panic occurred during VCR tests**\n>\n"
+		comment += fmt.Sprintf("> **Panic occurred during %s**\n>\n", testSuiteName)
 		comment += fmt.Sprintf("> %s\n", color("red", fmt.Sprintf("**%s mode**: The provider crashed with a panic. Please check the build log for details.", mode.Upper())))
 		comment += ">\n> Please fix the issue to complete your PR."
 
-		comment += fmt.Sprintf("\n\nView the [build log](https://storage.cloud.google.com/ci-vcr-logs/beta/refs/heads/auto-pr-%s/artifacts/%s/build-log/%s_test.log)", prNumber, buildID, mode.Lower())
+		comment += fmt.Sprintf("\n\nView the [build log](https://storage.cloud.google.com/ci-vcr-logs/%s/refs/heads/auto-pr-%s/artifacts/%s/build-log/%s_test.log)", version.String(), prNumber, buildID, mode.Lower())
 
 		mentionStr := getMentions(prNumber, gh)
 		if mentionStr != "" {
 			comment = fmt.Sprintf("%s\n\n%s VCR tests complete for %s!", comment, mentionStr, mmCommitSha)
 		}
 
-		header := ""
-		if mode == vcr.Recording {
-			header = "---\n\n**Step 2: Recording Mode**\n\n"
-		} else if mode == vcr.Replaying {
-			header = "**Step 1: Replaying Mode**\n\n"
-		}
-		comment = header + comment
+		comment = modeReportHeader(mode, isStandalone) + comment
 
 		if err := appendVCRResultToDiffComment(prNumber, comment, workspace, gh, rnr); err != nil {
 			return true, fmt.Errorf("error appending comment: %v", err)
@@ -685,30 +986,28 @@ func handlePanics(prNumber, buildID, buildStepUrl, mmCommitSha, workspace string
 	return false, nil
 }
 
-func handleBuildFailures(prNumber, buildID, buildStepUrl, mmCommitSha, workspace string, result vcr.Result, mode vcr.Mode, gh GithubClient, rnr ExecRunner) (bool, error) {
+func handleBuildFailures(prNumber, buildID, buildStepUrl, mmCommitSha, workspace string, result vcr.Result, mode vcr.Mode, version provider.Version, isStandalone bool, gh GithubClient, rnr ExecRunner) (bool, error) {
 	if len(result.BuildFailures) > 0 {
+		testSuiteName := "VCR tests"
+		if mode == vcr.Direct {
+			testSuiteName = "GA direct API tests"
+		}
 		comment := "> [!CAUTION]\n"
-		comment += "> **Build Failure during VCR tests**\n>\n"
+		comment += fmt.Sprintf("> **Build Failure during %s**\n>\n", testSuiteName)
 		comment += fmt.Sprintf("> %s\n", color("red", fmt.Sprintf("**%s mode**: The following packages failed to build:", mode.Upper())))
 		for _, pkg := range result.BuildFailures {
 			comment += fmt.Sprintf("> - `%s`\n", pkg)
 		}
 		comment += ">\n> Please fix the compilation errors to complete your PR."
 
-		comment += fmt.Sprintf("\n\nView the [build log](https://storage.cloud.google.com/ci-vcr-logs/beta/refs/heads/auto-pr-%s/artifacts/%s/build-log/%s_test.log)", prNumber, buildID, mode.Lower())
+		comment += fmt.Sprintf("\n\nView the [build log](https://storage.cloud.google.com/ci-vcr-logs/%s/refs/heads/auto-pr-%s/artifacts/%s/build-log/%s_test.log)", version.String(), prNumber, buildID, mode.Lower())
 
 		mentionStr := getMentions(prNumber, gh)
 		if mentionStr != "" {
 			comment = fmt.Sprintf("%s\n\n%s VCR tests complete for %s!", comment, mentionStr, mmCommitSha)
 		}
 
-		header := ""
-		if mode == vcr.Recording {
-			header = "---\n\n**Step 2: Recording Mode**\n\n"
-		} else if mode == vcr.Replaying {
-			header = "**Step 1: Replaying Mode**\n\n"
-		}
-		comment = header + comment
+		comment = modeReportHeader(mode, isStandalone) + comment
 
 		if err := appendVCRResultToDiffComment(prNumber, comment, workspace, gh, rnr); err != nil {
 			return true, fmt.Errorf("error appending comment: %v", err)
@@ -842,6 +1141,25 @@ func formatRecordReplay(data recordReplay, w io.Writer) (string, error) {
 	return formatComment("record_replay.tmpl", recordReplayRowsTmplText+recordReplayTmplText, data)
 }
 
+func formatDirectGA(data directGA, w io.Writer) (string, error) {
+	if len(data.TestRows) > 100 {
+		tmpl := parseTemplate("direct_ga_rows.tmpl", directGARowsTmplText+`{{ template "DirectGARows" . }}`)
+		sb := new(strings.Builder)
+		err := tmpl.Execute(sb, data)
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintln(w, strings.TrimSpace(sb.String()))
+	}
+	logBasePath := fmt.Sprintf("%s/%s/refs/heads/%s/artifacts/%s", data.LogBucket, data.Version, data.Head, data.BuildID)
+	if data.BuildID == "" {
+		logBasePath = fmt.Sprintf("%s/%s/refs/heads/%s", data.LogBucket, data.Version, data.Head)
+	}
+	data.LogBaseUrl = fmt.Sprintf("https://storage.cloud.google.com/%s", logBasePath)
+	data.BrowseLogBaseUrl = fmt.Sprintf("https://console.cloud.google.com/storage/browser/%s", logBasePath)
+	return formatComment("direct_ga.tmpl", directGARowsTmplText+directGATmplText, data)
+}
+
 func contains(slice []string, item string) bool {
 	for _, s := range slice {
 		if s == item {
@@ -870,6 +1188,9 @@ func findingsCell(row VCRTestTableRow) string {
 			f += "&nbsp;" + strings.Join(links, "&nbsp;·&nbsp;")
 		}
 		findings = append(findings, f)
+	}
+	if row.RecordingStatus == "Skipped" {
+		findings = append(findings, "`Skipped`")
 	}
 	if f := nightlyFinding(row); f != "" {
 		findings = append(findings, f)
@@ -982,6 +1303,110 @@ func buildVCRTestRows(replayingResult, recordingResult, replayingAfterRecordingR
 	}
 	for _, t := range terminated {
 		testRows = append(testRows, createTableRow(t, logBaseUrl, expandedRecordingResult, expandedReplayingAfterRecordingResult))
+	}
+
+	return testRows
+}
+
+func createDirectTableRow(t string, logBaseUrl string, directResult vcr.Result) VCRTestTableRow {
+	row := VCRTestTableRow{
+		DisplayName:                   strings.ReplaceAll(t, "__", "/"),
+		ReplayingAfterRecordingStatus: "-",
+	}
+
+	if contains(directResult.PassedTests, t) {
+		row.RecordingStatus = "Passed"
+		row.RecordingLogUrl = fmt.Sprintf("%s/direct/%s.log", logBaseUrl, t)
+	} else if contains(directResult.FailedTests, t) {
+		row.RecordingStatus = "Failed"
+		row.RecordingErrorUrl = fmt.Sprintf("%s/build-log/direct_build/%s_direct_test.log", logBaseUrl, compoundTest(t))
+		row.RecordingLogUrl = fmt.Sprintf("%s/direct/%s.log", logBaseUrl, t)
+	} else if contains(directResult.SkippedTests, t) {
+		row.RecordingStatus = "Skipped"
+		row.RecordingLogUrl = fmt.Sprintf("%s/build-log/direct_build/%s_direct_test.log", logBaseUrl, compoundTest(t))
+	} else {
+		row.RecordingStatus = "Terminated"
+	}
+
+	return row
+}
+
+// buildDirectGATestRows builds the GA direct API table rows. If nightlyHistory is non-nil,
+// tests that failed are annotated with their GA nightly status.
+func buildDirectGATestRows(gaOnlyTests []string, directResult vcr.Result, logBaseUrl string, nightlyHistory *NightlyTestHistoryReport) []VCRTestTableRow {
+	expandedDirectResult := subtestResult(directResult)
+
+	var attemptedTests []string
+	for _, t := range gaOnlyTests {
+		prefix := t + "__"
+		hasSubtests := false
+		for _, st := range directResult.PassedSubtests {
+			if strings.HasPrefix(st, prefix) {
+				attemptedTests = append(attemptedTests, st)
+				hasSubtests = true
+			}
+		}
+		for _, st := range directResult.FailedSubtests {
+			if strings.HasPrefix(st, prefix) {
+				attemptedTests = append(attemptedTests, st)
+				hasSubtests = true
+			}
+		}
+		for _, st := range directResult.SkippedSubtests {
+			if strings.HasPrefix(st, prefix) {
+				attemptedTests = append(attemptedTests, st)
+				hasSubtests = true
+			}
+		}
+		if !hasSubtests {
+			attemptedTests = append(attemptedTests, t)
+		}
+	}
+
+	// Group tests by status:
+	// 1. Passed
+	// 2. Failed
+	// 3. Skipped
+	// 4. Terminated
+	var passed, failed, skipped, terminated []string
+	for _, t := range attemptedTests {
+		if contains(expandedDirectResult.PassedTests, t) {
+			passed = append(passed, t)
+		} else if contains(expandedDirectResult.FailedTests, t) {
+			failed = append(failed, t)
+		} else if contains(expandedDirectResult.SkippedTests, t) {
+			skipped = append(skipped, t)
+		} else {
+			terminated = append(terminated, t)
+		}
+	}
+
+	sort.Strings(passed)
+	sort.Strings(failed)
+	sort.Strings(skipped)
+	sort.Strings(terminated)
+
+	var testRows []VCRTestTableRow
+	for _, t := range passed {
+		testRows = append(testRows, createDirectTableRow(t, logBaseUrl, expandedDirectResult))
+	}
+	for _, t := range failed {
+		row := createDirectTableRow(t, logBaseUrl, expandedDirectResult)
+		if nightlyHistory != nil {
+			h := lookupNightlyHistory(t, nightlyHistory.Tests)
+			row.NightlyStatus = classifyNightlyStatus(h, nightlyHistory.EndDate)
+			row.NightlyDetail = nightlyDetail(h, row.NightlyStatus)
+			if h != nil {
+				row.NightlyTestUrl = nightlyTestUrl(h.TestNameId, provider.GA)
+			}
+		}
+		testRows = append(testRows, row)
+	}
+	for _, t := range skipped {
+		testRows = append(testRows, createDirectTableRow(t, logBaseUrl, expandedDirectResult))
+	}
+	for _, t := range terminated {
+		testRows = append(testRows, createDirectTableRow(t, logBaseUrl, expandedDirectResult))
 	}
 
 	return testRows

@@ -28,6 +28,8 @@ func symbol(status string) string {
 		return "✅"
 	case "Failed":
 		return "❌"
+	case "Skipped":
+		return "⏭️"
 	case "Terminated":
 		return "🔴"
 	case "-":

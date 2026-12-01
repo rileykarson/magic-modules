@@ -54,6 +54,18 @@ func (v Version) RepoName() string {
 	return "unknown"
 }
 
+func (v Version) ModulePath() string {
+	switch v {
+	case GA:
+		return "github.com/hashicorp/terraform-provider-google"
+	case Beta:
+		return "github.com/hashicorp/terraform-provider-google-beta"
+	case Private:
+		return "github.com/hashicorp/terraform-provider-google-private"
+	}
+	return "unknown"
+}
+
 func (v Version) TeamCityNightlyProjectName() string {
 	switch v {
 	case GA:

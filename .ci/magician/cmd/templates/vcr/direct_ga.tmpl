@@ -1,0 +1,51 @@
+{{- if .IsStandalone -}}
+## Test report
+
+{{ else -}}
+---
+
+{{ end -}}
+**GA Direct API Mode**
+
+Ran GA-only added tests directly against the live API without VCR cassette recordings.
+{{- if gt (len .NotRunGATests) 0 }}
+
+> [!IMPORTANT]
+> **Manual Verification Required (GA-only additions)**
+>
+> The following GA-only tests were skipped during direct API execution. Please verify them manually:
+>
+{{range .NotRunGATests}}> {{color "red" .}}
+{{end -}}
+{{- end }}
+
+{{ if gt (len .TestRows) 100 -}}
+More than 100 GA-only tests ran in direct API mode; this is too many to display on GitHub. View the [Cloud Build logs]({{$.BuildStepUrl}}) to see the result summary.
+{{- else -}}
+{{template "DirectGARows" .}}
+{{- end}}
+{{ if or (gt (len .DirectResult.FailedTests) 0) .HasTerminatedTests .DirectErr (gt (len .NotRunGATests) 0) }}
+> [!CAUTION]
+> **Issues requiring attention before PR completion**
+>
+{{ if gt (len .NotRunGATests) 0 }}> {{color "red" "**Manual Verification Required**: Some GA-only tests were skipped during direct API execution. See the \"Manual Verification Required (GA-only additions)\" section above for details."}}
+>
+{{ end -}}
+{{ if gt (len .DirectResult.FailedTests) 0 }}> {{color "red" "**GA Direct API Tests Failed**: Some GA-only tests failed during direct API execution. See the table above for details."}}
+>
+{{ end -}}
+{{ if gt .NightlyKnownFailures 0 }}> {{color "yellow" (printf "**Known Nightly Failures**: %d of the GA tests that failed also fail or are flaky in the last 30 days of GA nightly runs, so they may be unrelated to this PR. In nightly findings, ⚪ means the test already fails in nightly, 🟡 that it is flaky there, and 🔴 that it is healthy in nightly and so more likely broken by this PR." .NightlyKnownFailures)}}
+>
+{{ end -}}
+{{ if .HasTerminatedTests }}> {{color "red" "**Terminated Tests**: Several GA-only tests terminated during direct API execution."}}
+>
+{{ end -}}
+{{ if and .DirectErr (eq (len .DirectResult.FailedTests) 0) (not .HasTerminatedTests) }}> {{color "red" "**Direct API Errors**: An unexpected error occurred during GA direct API execution. Please check the build log for details."}}
+>
+{{ end -}}
+> Please address these issues to complete your PR. If you believe these detections are incorrect or unrelated to your change, please raise the concern with your reviewer.
+{{- else }}
+{{ color "green" "**All GA direct API tests passed!**" }}
+{{- end }}
+
+View the [GA direct API build log]({{.LogBaseUrl}}/build-log/direct_test.log) or the [debug logs folder]({{.BrowseLogBaseUrl}}/direct) for detailed results.

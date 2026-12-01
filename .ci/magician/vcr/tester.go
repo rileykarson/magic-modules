@@ -32,9 +32,10 @@ type Mode int
 const (
 	Replaying Mode = iota
 	Recording
+	Direct
 )
 
-const numModes = 2
+const numModes = 3
 
 func (m Mode) Lower() string {
 	switch m {
@@ -42,6 +43,8 @@ func (m Mode) Lower() string {
 		return "replaying"
 	case Recording:
 		return "recording"
+	case Direct:
+		return "direct"
 	}
 	return "unknown"
 }
@@ -216,6 +219,7 @@ type RunOptions struct {
 	Version          provider.Version
 	TestDirs         []string
 	Tests            []string
+	TestsByDir       map[string][]string
 	UploadBranchName string
 }
 
@@ -236,28 +240,34 @@ func (vt *Tester) Run(opt RunOptions) (Result, error) {
 	}
 	if len(opt.TestDirs) == 0 {
 		var err error
-		opt.TestDirs, err = vt.googleTestDirectory()
+		opt.TestDirs, err = vt.googleTestDirectory(opt.Version)
 		if err != nil {
+			_ = vt.rnr.PopDir()
 			return Result{}, err
 		}
-
 	}
 
-	cassettePath := filepath.Join(vt.baseDir, "cassettes", opt.Version.String())
+	var cassettePath string
 	switch opt.Mode {
 	case Replaying:
 		cassettePath, ok = vt.cassettePaths[opt.Version]
 		if !ok {
+			_ = vt.rnr.PopDir()
 			return Result{}, fmt.Errorf("cassettes not fetched for version %s", opt.Version)
 		}
 	case Recording:
+		cassettePath = filepath.Join(vt.baseDir, "cassettes", opt.Version.String())
 		if err := vt.rnr.RemoveAll(cassettePath); err != nil {
+			_ = vt.rnr.PopDir()
 			return Result{}, fmt.Errorf("error removing cassettes: %v", err)
 		}
 		if err := vt.rnr.Mkdir(cassettePath); err != nil {
+			_ = vt.rnr.PopDir()
 			return Result{}, fmt.Errorf("error creating cassette dir: %v", err)
 		}
 		vt.cassettePaths[opt.Version] = cassettePath
+	case Direct:
+		// Direct API mode runs without VCR cassettes.
 	}
 
 	args := []string{"test"}
@@ -273,12 +283,10 @@ func (vt *Tester) Run(opt RunOptions) (Result, error) {
 		"-run=TestAcc",
 		"-timeout",
 		replayingTimeout,
-		"-ldflags=-X=github.com/hashicorp/terraform-provider-google-beta/version.ProviderVersion=acc",
+		fmt.Sprintf("-ldflags=-X=%s/version.ProviderVersion=acc", opt.Version.ModulePath()),
 		"-vet=off",
 	)
 	env := map[string]string{
-		"VCR_PATH":                   cassettePath,
-		"VCR_MODE":                   opt.Mode.Upper(),
 		"ACCTEST_PARALLELISM":        strconv.Itoa(accTestParallelism),
 		"GOOGLE_CREDENTIALS":         vt.env["SA_KEY"],
 		"GOOGLE_TEST_DIRECTORY":      strings.Join(opt.TestDirs, " "),
@@ -290,11 +298,19 @@ func (vt *Tester) Run(opt RunOptions) (Result, error) {
 		"TF_ACC_REFRESH_AFTER_APPLY": "1",
 		"TF_SCHEMA_PANIC_ON_ERROR":   "1",
 	}
+	if opt.Mode != Direct {
+		env["VCR_PATH"] = cassettePath
+		env["VCR_MODE"] = opt.Mode.Upper()
+	}
 	if vt.saKeyPath != "" {
 		env["GOOGLE_APPLICATION_CREDENTIALS"] = filepath.Join(vt.baseDir, vt.saKeyPath)
 	}
 	for ev, val := range vt.env {
 		env[ev] = val
+	}
+	if opt.Mode == Direct {
+		delete(env, "VCR_PATH")
+		delete(env, "VCR_MODE")
 	}
 	var printedEnv string
 	for ev, val := range env {
@@ -348,26 +364,55 @@ func (vt *Tester) RunParallel(opt RunOptions) (Result, error) {
 	if err := vt.rnr.PushDir(repoPath); err != nil {
 		return Result{}, err
 	}
-	if len(opt.TestDirs) == 0 {
-		var err error
-		opt.TestDirs, err = vt.googleTestDirectory()
-		if err != nil {
-			return Result{}, err
+
+	type testJob struct {
+		testDir string
+		test    string
+	}
+	var jobs []testJob
+	if len(opt.TestsByDir) > 0 {
+		dirs := make([]string, 0, len(opt.TestsByDir))
+		for dir := range opt.TestsByDir {
+			dirs = append(dirs, dir)
+		}
+		sort.Strings(dirs)
+		for _, dir := range dirs {
+			for _, test := range opt.TestsByDir[dir] {
+				jobs = append(jobs, testJob{testDir: dir, test: test})
+			}
+		}
+	} else {
+		if len(opt.TestDirs) == 0 {
+			var err error
+			opt.TestDirs, err = vt.googleTestDirectory(opt.Version)
+			if err != nil {
+				_ = vt.rnr.PopDir()
+				return Result{}, err
+			}
+		}
+		for _, testDir := range opt.TestDirs {
+			for _, test := range opt.Tests {
+				jobs = append(jobs, testJob{testDir: testDir, test: test})
+			}
 		}
 	}
 
-	cassettePath := filepath.Join(vt.baseDir, "cassettes", opt.Version.String())
+	var cassettePath string
 	switch opt.Mode {
 	case Replaying:
 		cassettePath, ok = vt.cassettePaths[opt.Version]
 		if !ok {
+			_ = vt.rnr.PopDir()
 			return Result{}, fmt.Errorf("cassettes not fetched for version %s", opt.Version)
 		}
 	case Recording:
+		cassettePath = filepath.Join(vt.baseDir, "cassettes", opt.Version.String())
 		if err := vt.rnr.RemoveAll(cassettePath); err != nil {
+			_ = vt.rnr.PopDir()
 			return Result{}, fmt.Errorf("error removing cassettes: %v", err)
 		}
 		if err := vt.rnr.Mkdir(cassettePath); err != nil {
+			_ = vt.rnr.PopDir()
 			return Result{}, fmt.Errorf("error creating cassette dir: %v", err)
 		}
 		vt.cassettePaths[opt.Version] = cassettePath
@@ -375,27 +420,29 @@ func (vt *Tester) RunParallel(opt RunOptions) (Result, error) {
 		if vt.enableAsyncUploadCassettes {
 			w, err := fsnotify.NewWatcher()
 			if err != nil {
+				_ = vt.rnr.PopDir()
 				return Result{}, fmt.Errorf("failed to create watcher")
 			}
 			defer w.Close()
 			if err := w.Add(cassettePath); err != nil {
+				_ = vt.rnr.PopDir()
 				return Result{}, fmt.Errorf("failed to add cassette path into watcher")
 			}
 			vt.watcher = w
 			go vt.asyncUploadCassettes(opt.Version, opt.UploadBranchName, w)
 		}
+	case Direct:
+		// Direct API mode runs without VCR cassettes.
 	}
 
 	running := make(chan struct{}, parallelJobs)
-	outputs := make(chan string, len(opt.TestDirs)*len(opt.Tests))
+	outputs := make(chan string, len(jobs))
 	wg := &sync.WaitGroup{}
-	wg.Add(len(opt.TestDirs) * len(opt.Tests))
-	errs := make(chan error, len(opt.TestDirs)*len(opt.Tests)*2)
-	for _, testDir := range opt.TestDirs {
-		for _, test := range opt.Tests {
-			running <- struct{}{}
-			go vt.runInParallel(opt.Mode, opt.Version, testDir, test, logPath, cassettePath, running, wg, outputs, errs)
-		}
+	wg.Add(len(jobs))
+	errs := make(chan error, len(jobs)*2)
+	for _, job := range jobs {
+		running <- struct{}{}
+		go vt.runInParallel(opt.Mode, opt.Version, job.testDir, job.test, logPath, cassettePath, running, wg, outputs, errs)
 	}
 
 	wg.Wait()
@@ -435,12 +482,10 @@ func (vt *Tester) runInParallel(mode Mode, version provider.Version, testDir, te
 		"-run=" + test + "$",
 		"-timeout",
 		replayingTimeout,
-		"-ldflags=-X=github.com/hashicorp/terraform-provider-google-beta/version.ProviderVersion=acc",
+		fmt.Sprintf("-ldflags=-X=%s/version.ProviderVersion=acc", version.ModulePath()),
 		"-vet=off",
 	}
 	env := map[string]string{
-		"VCR_PATH":                   cassettePath,
-		"VCR_MODE":                   mode.Upper(),
 		"ACCTEST_PARALLELISM":        "1",
 		"GOOGLE_CREDENTIALS":         vt.env["SA_KEY"],
 		"GOOGLE_TEST_DIRECTORY":      testDir,
@@ -452,11 +497,19 @@ func (vt *Tester) runInParallel(mode Mode, version provider.Version, testDir, te
 		"TF_ACC_REFRESH_AFTER_APPLY": "1",
 		"TF_SCHEMA_PANIC_ON_ERROR":   "1",
 	}
+	if mode != Direct {
+		env["VCR_PATH"] = cassettePath
+		env["VCR_MODE"] = mode.Upper()
+	}
 	if vt.saKeyPath != "" {
 		env["GOOGLE_APPLICATION_CREDENTIALS"] = filepath.Join(vt.baseDir, vt.saKeyPath)
 	}
 	for ev, val := range vt.env {
 		env[ev] = val
+	}
+	if mode == Direct {
+		delete(env, "VCR_PATH")
+		delete(env, "VCR_MODE")
 	}
 	output, testErr := vt.rnr.Run("go", args, env)
 	outputs <- output
@@ -673,13 +726,14 @@ func (vt *Tester) Cleanup() error {
 
 // Returns a list of all directories to run tests in.
 // Must be called after changing into the provider dir.
-func (vt *Tester) googleTestDirectory() ([]string, error) {
+func (vt *Tester) googleTestDirectory(version provider.Version) ([]string, error) {
 	var testDirs []string
+	scriptsPkg := version.ModulePath() + "/scripts"
 	if allPackages, err := vt.rnr.Run("go", []string{"list", "./..."}, nil); err != nil {
 		return nil, err
 	} else {
 		for _, dir := range strings.Split(allPackages, "\n") {
-			if !strings.Contains(dir, "github.com/hashicorp/terraform-provider-google-beta/scripts") {
+			if dir != "" && !strings.Contains(dir, scriptsPkg) {
 				testDirs = append(testDirs, dir)
 			}
 		}

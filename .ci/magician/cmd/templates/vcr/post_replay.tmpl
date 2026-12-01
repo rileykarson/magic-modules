@@ -76,5 +76,12 @@ More than 100 tests failed in replaying; this is too many to display on GitHub. 
 {{ end }}
 {{ end }}
 {{ end }}
+{{- if gt (len .GAOnlyTests) 0 }}
+{{ if gt (len .ReplayingResult.FailedTests) 0 }}
+Also found {{len .GAOnlyTests}} GA-only added test(s). Direct API fallback (without VCR recordings) will run after Beta RECORDING completes.
+{{ else }}
+Found {{len .GAOnlyTests}} GA-only added test(s). Starting direct API fallback (without VCR recordings) based on the most recent commit.
+{{ end }}
+{{- end }}
 
 View the [replaying VCR build log](https://storage.cloud.google.com/{{.LogBucket}}/{{.Version}}/refs/heads/{{.Head}}/artifacts/{{.BuildID}}/build-log/replaying_test.log)
