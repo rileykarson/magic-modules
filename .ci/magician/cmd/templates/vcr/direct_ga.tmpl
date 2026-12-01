@@ -15,14 +15,18 @@ Ran GA-only added tests directly against the live API without VCR cassette recor
 >
 > The following GA-only tests were skipped during direct API execution. Please verify them manually:
 >
+{{ if gt (len .NotRunGATests) 100 -}}
+> More than 100 GA-only tests were skipped during direct API execution ({{len .NotRunGATests}} total); this is too many to display on GitHub. View the [Cloud Build logs]({{$.BuildStepUrl}}) to see the full list.
+{{ else -}}
 {{range .NotRunGATests}}> {{color "red" .}}
 {{end -}}
+{{- end -}}
 {{- end }}
 
 {{ if gt (len .TestRows) 100 -}}
 More than 100 GA-only tests ran in direct API mode; this is too many to display on GitHub. View the [Cloud Build logs]({{$.BuildStepUrl}}) to see the result summary.
 {{- else -}}
-{{template "DirectGARows" .}}
+{{template "RecordReplayRows" .}}
 {{- end}}
 {{ if or (gt (len .DirectResult.FailedTests) 0) .HasTerminatedTests .DirectErr (gt (len .NotRunGATests) 0) }}
 > [!CAUTION]

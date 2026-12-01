@@ -95,230 +95,202 @@ func TestModifiedPackagesFromDiffs(t *testing.T) {
 	}
 }
 
-func TestNotRunBetaAndGAOnlyAddedTests(t *testing.T) {
+func TestNotRunTests(t *testing.T) {
 	cases := map[string]struct {
 		gaDiff, betaDiff string
-		betaResult       vcr.Result
+		result           vcr.Result
 		wantNotRunBeta   []string
-		wantGAOnly       []string
+		wantNotRunGa     []string
 		wantGATestsByDir map[string][]string
 	}{
 		"no diff": {
 			gaDiff:   "",
 			betaDiff: "",
-			betaResult: vcr.Result{
+			result: vcr.Result{
 				PassedTests: []string{"TestAccOne"},
 				FailedTests: []string{"TestAccTwo"},
 			},
-			wantNotRunBeta:   []string{},
-			wantGAOnly:       []string{},
-			wantGATestsByDir: map[string][]string{},
+			wantNotRunBeta: []string{},
+			wantNotRunGa:   []string{},
 		},
 		"no added tests": {
 			gaDiff:   "+// some change",
 			betaDiff: "+// some change",
-			betaResult: vcr.Result{
+			result: vcr.Result{
 				PassedTests: []string{"TestAccOne"},
 				FailedTests: []string{"TestAccTwo"},
 			},
-			wantNotRunBeta:   []string{},
-			wantGAOnly:       []string{},
-			wantGATestsByDir: map[string][]string{},
+			wantNotRunBeta: []string{},
+			wantNotRunGa:   []string{},
 		},
 		"test added and passed": {
 			gaDiff:   "+func TestAccTwo(t *testing.T) {",
 			betaDiff: "+func TestAccTwo(t *testing.T) {",
-			betaResult: vcr.Result{
+			result: vcr.Result{
 				PassedTests: []string{"TestAccTwo"},
 				FailedTests: []string{},
 			},
-			wantNotRunBeta:   []string{},
-			wantGAOnly:       []string{},
-			wantGATestsByDir: map[string][]string{},
+			wantNotRunBeta: []string{},
+			wantNotRunGa:   []string{},
 		},
 		"multiple tests added and passed": {
 			gaDiff: `+func TestAccTwo(t *testing.T) {
 +func TestAccThree(t *testing.T) {`,
 			betaDiff: `+func TestAccTwo(t *testing.T) {
 +func TestAccThree(t *testing.T) {`,
-			betaResult: vcr.Result{
+			result: vcr.Result{
 				PassedTests: []string{"TestAccTwo", "TestAccThree"},
 				FailedTests: []string{},
 			},
-			wantNotRunBeta:   []string{},
-			wantGAOnly:       []string{},
-			wantGATestsByDir: map[string][]string{},
+			wantNotRunBeta: []string{},
+			wantNotRunGa:   []string{},
 		},
 		"test added and failed": {
 			gaDiff:   "+func TestAccTwo(t *testing.T) {",
 			betaDiff: "+func TestAccTwo(t *testing.T) {",
-			betaResult: vcr.Result{
+			result: vcr.Result{
 				PassedTests: []string{},
 				FailedTests: []string{"TestAccTwo"},
 			},
-			wantNotRunBeta:   []string{},
-			wantGAOnly:       []string{},
-			wantGATestsByDir: map[string][]string{},
+			wantNotRunBeta: []string{},
+			wantNotRunGa:   []string{},
 		},
 		"tests removed and run": {
 			gaDiff:   "-func TestAccOne(t *testing.T) {",
 			betaDiff: "-func TestAccTwo(t *testing.T) {",
-			betaResult: vcr.Result{
+			result: vcr.Result{
 				PassedTests: []string{"TestAccOne"},
 				FailedTests: []string{"TestAccTwo"},
 			},
-			wantNotRunBeta:   []string{},
-			wantGAOnly:       []string{},
-			wantGATestsByDir: map[string][]string{},
+			wantNotRunBeta: []string{},
+			wantNotRunGa:   []string{},
 		},
 		"test added and not run": {
 			gaDiff:   "+func TestAccThree(t *testing.T) {",
 			betaDiff: "+func TestAccFour(t *testing.T) {",
-			betaResult: vcr.Result{
+			result: vcr.Result{
 				PassedTests: []string{"TestAccOne"},
 				FailedTests: []string{"TestAccTwo"},
 			},
-			wantNotRunBeta:   []string{"TestAccFour"},
-			wantGAOnly:       []string{"TestAccThree"},
-			wantGATestsByDir: map[string][]string{},
+			wantNotRunBeta: []string{"TestAccFour"},
+			wantNotRunGa:   []string{"TestAccThree"},
 		},
 		"multiple tests added and not run": {
 			gaDiff: `+func TestAccTwo(t *testing.T) {
 +func TestAccThree(t *testing.T) {`,
 			betaDiff: `+func TestAccTwo(t *testing.T) {
 +func TestAccThree(t *testing.T) {`,
-			betaResult: vcr.Result{
+			result: vcr.Result{
 				PassedTests: []string{"TestAccOne"},
 				FailedTests: []string{"TestAccFour"},
 			},
-			wantNotRunBeta:   []string{"TestAccThree", "TestAccTwo"},
-			wantGAOnly:       []string{},
-			wantGATestsByDir: map[string][]string{},
+			wantNotRunBeta: []string{"TestAccThree", "TestAccTwo"},
+			wantNotRunGa:   []string{},
 		},
 		"tests removed and not run": {
 			gaDiff:   "-func TestAccThree(t *testing.T) {",
 			betaDiff: "-func TestAccFour(t *testing.T) {",
-			betaResult: vcr.Result{
+			result: vcr.Result{
 				PassedTests: []string{"TestAccOne"},
 				FailedTests: []string{"TestAccTwo"},
 			},
-			wantNotRunBeta:   []string{},
-			wantGAOnly:       []string{},
-			wantGATestsByDir: map[string][]string{},
+			wantNotRunBeta: []string{},
+			wantNotRunGa:   []string{},
 		},
 		"tests added but commented out": {
 			gaDiff:   "+//func TestAccThree(t *testing.T) {",
 			betaDiff: "+//func TestAccFour(t *testing.T) {",
-			betaResult: vcr.Result{
+			result: vcr.Result{
 				PassedTests: []string{"TestAccOne"},
 				FailedTests: []string{"TestAccTwo"},
 			},
-			wantNotRunBeta:   []string{},
-			wantGAOnly:       []string{},
-			wantGATestsByDir: map[string][]string{},
+			wantNotRunBeta: []string{},
+			wantNotRunGa:   []string{},
 		},
-		"multiline diffs with package dirs": {
+		"multiline diffs": {
 			gaDiff: `diff --git a/google/services/alloydb/resource_alloydb_backup_generated_test.go b/google/services/alloydb/resource_alloydb_backup_generated_test.go
 +func TestAccAlloydbBackup_alloydbBackupFullTestNewExample(t *testing.T) {
 diff --git a/google/services/cloudrun/resource_cloud_run_service_generated_test.go b/google/services/cloudrun/resource_cloud_run_service_generated_test.go
 +func TestAccCloudRunService_cloudRunServiceMulticontainerExample(t *testing.T) {`,
 			betaDiff: `diff --git a/google-beta/services/alloydb/resource_alloydb_backup_generated_test.go b/google-beta/services/alloydb/resource_alloydb_backup_generated_test.go
 +func TestAccAlloydbBackup_alloydbBackupFullTestNewExample(t *testing.T) {`,
-			betaResult: vcr.Result{
+			result: vcr.Result{
 				PassedTests: []string{},
 				FailedTests: []string{},
 			},
 			wantNotRunBeta: []string{"TestAccAlloydbBackup_alloydbBackupFullTestNewExample"},
-			wantGAOnly:     []string{"TestAccCloudRunService_cloudRunServiceMulticontainerExample"},
+			wantNotRunGa:   []string{"TestAccCloudRunService_cloudRunServiceMulticontainerExample"},
 			wantGATestsByDir: map[string][]string{
 				"./google/services/cloudrun": {"TestAccCloudRunService_cloudRunServiceMulticontainerExample"},
 			},
 		},
-		"ignores non-test files and deleted files": {
+		"ignores non-test, deleted, scripts, and hunk +++ lines; handles quoted paths": {
 			gaDiff: `diff --git a/google/services/compute/resource_compute_instance.go b/google/services/compute/resource_compute_instance.go
 +++ b/google/services/compute/resource_compute_instance.go
+@@ -1,0 +1,1 @@
 +func TestAccNotATestFile(t *testing.T) {
+diff --git a/scripts/tool_test.go b/scripts/tool_test.go
++++ b/scripts/tool_test.go
+@@ -1,0 +1,1 @@
++func TestAccInScripts(t *testing.T) {
 diff --git a/google/services/compute/old_test.go b/google/services/compute/old_test.go
 --- a/google/services/compute/old_test.go
 +++ /dev/null
+@@ -1,1 +0,0 @@
 +func TestAccDeletedFile(t *testing.T) {
-diff --git a/google/services/compute/new_test.go b/google/services/compute/new_test.go
-+++ b/google/services/compute/new_test.go
-+func TestAccComputeInstance_gaOnly(t *testing.T) {`,
-			betaDiff:       "",
-			betaResult:     vcr.Result{},
+diff --git "a/google/services/storage/my file_test.go" "b/google/services/storage/my file_test.go"
+--- /dev/null
++++ "b/google/services/storage/my file_test.go"
+@@ -0,0 +1,2 @@
++++ b/google/services/fake/other_test.go
++func TestAccStorageQuoted(t *testing.T) {`,
 			wantNotRunBeta: []string{},
-			wantGAOnly:     []string{"TestAccComputeInstance_gaOnly"},
+			wantNotRunGa:   []string{"TestAccStorageQuoted"},
 			wantGATestsByDir: map[string][]string{
-				"./google/services/compute": {"TestAccComputeInstance_gaOnly"},
+				"./google/services/storage": {"TestAccStorageQuoted"},
+			},
+		},
+		"excludes moved or reformatted GA tests": {
+			gaDiff: `diff --git a/google/services/compute/old_test.go b/google/services/compute/old_test.go
+--- a/google/services/compute/old_test.go
++++ /dev/null
+@@ -1,1 +0,0 @@
+-func TestAccMoved(t *testing.T) {
+diff --git a/google/services/compute/new_test.go b/google/services/compute/new_test.go
+--- /dev/null
++++ b/google/services/compute/new_test.go
+@@ -0,0 +1,2 @@
++func TestAccMoved(t *testing.T) {
++func TestAccBrandNew(t *testing.T) {`,
+			wantNotRunBeta: []string{},
+			wantNotRunGa:   []string{"TestAccBrandNew"},
+			wantGATestsByDir: map[string][]string{
+				"./google/services/compute": {"TestAccBrandNew"},
 			},
 		},
 		"always detect GA-only added tests even if beta ran same name": {
 			gaDiff:   "+func TestAccOne(t *testing.T) {",
 			betaDiff: "",
-			betaResult: vcr.Result{
+			result: vcr.Result{
 				PassedTests: []string{"TestAccOne"},
 				FailedTests: []string{"TestAccTwo"},
 			},
-			wantNotRunBeta:   []string{},
-			wantGAOnly:       []string{"TestAccOne"},
-			wantGATestsByDir: map[string][]string{},
+			wantNotRunBeta: []string{},
+			wantNotRunGa:   []string{"TestAccOne"},
 		},
 	}
 	for tn, tc := range cases {
 		tc := tc
 		t.Run(tn, func(t *testing.T) {
-			notRunBeta := notRunBetaTests(tc.betaDiff, tc.betaResult)
+			notRunBeta := notRunBetaTests(tc.betaDiff, tc.result)
 			gaOnly, testsByDir := gaOnlyAddedTests(tc.gaDiff, tc.betaDiff)
 			assert.Equal(t, tc.wantNotRunBeta, notRunBeta)
-			assert.Equal(t, tc.wantGAOnly, gaOnly)
-			assert.Equal(t, tc.wantGATestsByDir, testsByDir)
-		})
-	}
-}
-
-func TestNotRunGATests(t *testing.T) {
-	cases := map[string]struct {
-		gaOnlyTests []string
-		result      vcr.Result
-		want        []string
-	}{
-		"all passed": {
-			gaOnlyTests: []string{"TestAccA", "TestAccB"},
-			result:      vcr.Result{PassedTests: []string{"TestAccA", "TestAccB"}},
-			want:        []string{},
-		},
-		"failed test is considered run": {
-			gaOnlyTests: []string{"TestAccA"},
-			result:      vcr.Result{FailedTests: []string{"TestAccA"}},
-			want:        []string{},
-		},
-		"skipped test requires manual verification": {
-			gaOnlyTests: []string{"TestAccA", "TestAccB"},
-			result: vcr.Result{
-				PassedTests:  []string{"TestAccA"},
-				SkippedTests: []string{"TestAccB"},
-			},
-			want: []string{"TestAccB"},
-		},
-		"terminated test is not reported as skipped": {
-			gaOnlyTests: []string{"TestAccA"},
-			result:      vcr.Result{},
-			want:        []string{},
-		},
-		"compound test with skipped subtest": {
-			gaOnlyTests: []string{"TestAccComp"},
-			result: vcr.Result{
-				PassedTests:     []string{"TestAccComp"},
-				PassedSubtests:  []string{"TestAccComp__sub1"},
-				SkippedSubtests: []string{"TestAccComp__sub2"},
-			},
-			want: []string{"TestAccComp/sub2"},
-		},
-	}
-	for tn, tc := range cases {
-		t.Run(tn, func(t *testing.T) {
-			assert.Equal(t, tc.want, notRunGATests(tc.gaOnlyTests, tc.result))
+			assert.Equal(t, tc.wantNotRunGa, gaOnly)
+			wantByDir := tc.wantGATestsByDir
+			if wantByDir == nil {
+				wantByDir = map[string][]string{}
+			}
+			assert.Equal(t, wantByDir, testsByDir)
 		})
 	}
 }
@@ -811,51 +783,80 @@ func TestHandleBuildFailures_Recording(t *testing.T) {
 	assert.Contains(t, comment, "package2")
 }
 
-func TestHandleBuildFailures_DirectGA(t *testing.T) {
-	gh := &mockGithub{
-		calledMethods: make(map[string][][]any),
+func TestHandleFatal_DirectGA(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		buildID      string
+		isStandalone bool
+		isPanic      bool
+		failUpdate   bool
+		result       vcr.Result
+		wantContains []string
+		wantExclude  []string
+	}{
+		{
+			name:         "standalone build failure",
+			buildID:      "build-456",
+			isStandalone: true,
+			result:       vcr.Result{BuildFailures: []string{"compute"}},
+			wantContains: []string{"## Test report\n\n**GA Direct API Mode**", "**Build Failure during GA direct API tests**", "**DIRECT mode**", "`compute`", "ci-vcr-logs/ga/refs/heads/auto-pr-123/artifacts/build-456/build-log/direct_test.log"},
+		},
+		{
+			name:         "appended panic without buildID",
+			buildID:      "",
+			isStandalone: false,
+			isPanic:      true,
+			result:       vcr.Result{Panics: []string{"panic: boom"}},
+			wantContains: []string{"---\n\n**GA Direct API Mode**", "**Panic occurred during GA direct API tests**", "**DIRECT mode**", "ci-vcr-logs/ga/refs/heads/auto-pr-123/build-log/direct_test.log"},
+			wantExclude:  []string{"artifacts//"},
+		},
+		{
+			name:         "comment error still posts failure status",
+			buildID:      "build-456",
+			isStandalone: true,
+			failUpdate:   true,
+			result:       vcr.Result{BuildFailures: []string{"compute"}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			baseGH := &mockGithub{
+				calledMethods:       make(map[string][][]any),
+				pullRequestComments: []github.PullRequestComment{{ID: 456, Body: "Diff report"}},
+			}
+			var gh GithubClient = baseGH
+			sb := newSandbox(t)
+			sb.RequireAllowlist()
+			if tc.failUpdate {
+				sb.Runner.WriteFile("diff_comment_id.txt", "456")
+				gh = &failingUpdateGithub{mockGithub: baseGH, err: errors.New("update failed")}
+			}
+			var (
+				handled bool
+				err     error
+			)
+			if tc.isPanic {
+				handled, err = handlePanics("123", tc.buildID, "http://target", "sha789", sb.Dir, tc.result, vcr.Direct, provider.GA, tc.isStandalone, gh, sb.Runner)
+			} else {
+				handled, err = handleBuildFailures("123", tc.buildID, "http://target", "sha789", sb.Dir, tc.result, vcr.Direct, provider.GA, tc.isStandalone, gh, sb.Runner)
+			}
+			assert.True(t, handled)
+			if tc.failUpdate {
+				assert.Error(t, err)
+			} else {
+				assert.NoError(t, err)
+				if assert.Len(t, baseGH.calledMethods["PostComment"], 1) {
+					comment := baseGH.calledMethods["PostComment"][0][1].(string)
+					for _, s := range tc.wantContains {
+						assert.Contains(t, comment, s)
+					}
+					for _, s := range tc.wantExclude {
+						assert.NotContains(t, comment, s)
+					}
+				}
+			}
+			assert.Len(t, baseGH.calledMethods["PostBuildStatus"], 1)
+		})
 	}
-	result := vcr.Result{
-		BuildFailures: []string{"compute"},
-	}
-
-	sb := newSandbox(t)
-	sb.RequireAllowlist()
-	handled, err := handleBuildFailures("123", "build-456", "http://target", "sha789", sb.Dir, result, vcr.Direct, provider.GA, true, gh, sb.Runner)
-
-	assert.NoError(t, err)
-	assert.True(t, handled)
-
-	assert.Len(t, gh.calledMethods["PostComment"], 1)
-	comment := gh.calledMethods["PostComment"][0][1].(string)
-	assert.Contains(t, comment, "## Test report\n\n**GA Direct API Mode**")
-	assert.Contains(t, comment, "**Build Failure during GA direct API tests**")
-	assert.Contains(t, comment, "**DIRECT mode**")
-	assert.Contains(t, comment, "compute")
-	assert.Contains(t, comment, "ci-vcr-logs/ga/refs/heads/auto-pr-123/artifacts/build-456/build-log/direct_test.log")
-}
-
-func TestHandlePanics_DirectGA(t *testing.T) {
-	gh := &mockGithub{
-		calledMethods: make(map[string][][]any),
-	}
-	result := vcr.Result{
-		Panics: []string{"panic: boom"},
-	}
-
-	sb := newSandbox(t)
-	sb.RequireAllowlist()
-	handled, err := handlePanics("123", "build-456", "http://target", "sha789", sb.Dir, result, vcr.Direct, provider.GA, false, gh, sb.Runner)
-
-	assert.NoError(t, err)
-	assert.True(t, handled)
-
-	assert.Len(t, gh.calledMethods["PostComment"], 1)
-	comment := gh.calledMethods["PostComment"][0][1].(string)
-	assert.Contains(t, comment, "---\n\n**GA Direct API Mode**")
-	assert.Contains(t, comment, "**Panic occurred during GA direct API tests**")
-	assert.Contains(t, comment, "**DIRECT mode**")
-	assert.Contains(t, comment, "ci-vcr-logs/ga/refs/heads/auto-pr-123/artifacts/build-456/build-log/direct_test.log")
 }
 
 func TestHandleBuildFailures_NoFailures(t *testing.T) {
@@ -932,6 +933,25 @@ func TestAppendVCRResultToDiffComment_UseFileID(t *testing.T) {
 	assert.Equal(t, 456, gh.calledMethods["UpdateComment"][0][2])
 }
 
+func TestAppendVCRResultToDiffComment_ExceedsLengthLimit(t *testing.T) {
+	gh := &mockGithub{
+		calledMethods: make(map[string][][]any),
+		pullRequestComments: []github.PullRequestComment{
+			{ID: 456, Body: strings.Repeat("x", maxGithubCommentLength-5)},
+		},
+	}
+	sb := newSandbox(t)
+	sb.RequireAllowlist()
+	sb.Runner.WriteFile("diff_comment_id.txt", "456")
+
+	err := appendVCRResultToDiffComment("123", "GA Direct Results", sb.Dir, gh, sb.Runner)
+	assert.NoError(t, err)
+	assert.Empty(t, gh.calledMethods["UpdateComment"])
+	if assert.Len(t, gh.calledMethods["PostComment"], 1) {
+		assert.Equal(t, "GA Direct Results", gh.calledMethods["PostComment"][0][1])
+	}
+}
+
 func TestIsCommitOutdated(t *testing.T) {
 	cases := map[string]struct {
 		mmCommitSha       string
@@ -979,6 +999,23 @@ func TestIsCommitOutdated(t *testing.T) {
 	}
 }
 
+func writeTestScript(t *testing.T, dir, name, script string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0755); err != nil {
+		t.Fatalf("Failed to write fake %s: %v", name, err)
+	}
+}
+
+type failingUpdateGithub struct {
+	*mockGithub
+	err error
+}
+
+func (f *failingUpdateGithub) UpdateComment(prNumber, comment string, id int) error {
+	_ = f.mockGithub.UpdateComment(prNumber, comment, id)
+	return f.err
+}
+
 // TestExecTestTerraformVCR_OutdatedCommit pins where execTestTerraformVCR checks for a newer
 // commit: at entry (before cloning/replaying), and again before recording (after posting the Step 1 report).
 func TestExecTestTerraformVCR_OutdatedCommit(t *testing.T) {
@@ -1015,6 +1052,16 @@ func TestExecTestTerraformVCR_OutdatedCommit(t *testing.T) {
 			wantStatuses:    []string{"failure"},
 			wantUpdateCalls: 1,
 			wantComment:     "## Test report\n\n**Step 1: Replaying Mode**\n\nSkipped REPLAYING mode because a newer commit (new-sha) was pushed to the PR.",
+		},
+		"superseded before GA direct on pure-GA PR": {
+			headShas:        []string{"new-sha"},
+			tpgbNewSha:      "same-beta-sha",
+			tpgbOldSha:      "same-beta-sha",
+			tpgNewSha:       "new-ga-sha",
+			tpgOldSha:       "old-ga-sha",
+			wantStatuses:    []string{"failure"},
+			wantUpdateCalls: 1,
+			wantComment:     "## Test report\n\n**GA Direct API Mode**\n\nSkipped DIRECT mode because a newer commit (new-sha) was pushed to the PR.",
 		},
 		"superseded before replaying without diffs in comment": {
 			fallbackHeadSha: "new-sha",
@@ -1071,21 +1118,16 @@ func TestExecTestTerraformVCR_OutdatedCommit(t *testing.T) {
 		t.Run(tn, func(t *testing.T) {
 			sb := newSandbox(t)
 			sb.RequireAllowlist()
-			writeScript := func(name, script string) {
-				if err := os.WriteFile(filepath.Join(sb.Dir, name), []byte(script), 0755); err != nil {
-					t.Fatalf("Failed to write fake %s: %v", name, err)
-				}
-			}
 			// Cloning creates the destination directory, and the diff reports a change to one service.
-			writeScript("git", `#!/bin/bash
+			writeTestScript(t, sb.Dir, "git", `#!/bin/bash
 case "$1" in
   clone) mkdir -p "${@: -1}" ;;
   diff) [[ " $* " == *" --name-only "* ]] && echo "google-beta/services/compute/resource_compute_instance.go" ;;
 esac
 exit 0`)
-			writeScript("gcloud", "#!/bin/bash\nexit 0")
+			writeTestScript(t, sb.Dir, "gcloud", "#!/bin/bash\nexit 0")
 			// Records which VCR modes ran. Replaying fails, so recording would run next.
-			writeScript("go", fmt.Sprintf(`#!/bin/bash
+			writeTestScript(t, sb.Dir, "go", fmt.Sprintf(`#!/bin/bash
 if [ "$1" = "test" ]; then
   echo > "%s/go_test_$VCR_MODE"
   if [ "$VCR_MODE" = "REPLAYING" ]; then
@@ -1166,87 +1208,47 @@ exit 0`, sb.Dir))
 }
 
 func TestHasVCRDiffs(t *testing.T) {
+	const (
+		betaNew = "commitSHA_modular-magician_terraform-provider-google-beta.txt"
+		betaOld = "commitSHA_modular-magician_terraform-provider-google-beta-old.txt"
+		gaNew   = "commitSHA_modular-magician_terraform-provider-google.txt"
+		gaOld   = "commitSHA_modular-magician_terraform-provider-google-old.txt"
+	)
 	cases := map[string]struct {
-		tpgbNewSha      string
-		tpgbOldSha      string
-		writeBetaNewSha bool
-		writeBetaOldSha bool
-		tpgNewSha       string
-		tpgOldSha       string
-		writeGANewSha   bool
-		writeGAOldSha   bool
-		diffCommentID   string
+		files           map[string]string
 		diffCommentBody string
 		want            bool
 	}{
 		"matching beta and GA SHAs": {
-			tpgbNewSha:      "abc123\n",
-			tpgbOldSha:      "abc123",
-			writeBetaNewSha: true,
-			writeBetaOldSha: true,
-			tpgNewSha:       "ga123\n",
-			tpgOldSha:       "ga123",
-			writeGANewSha:   true,
-			writeGAOldSha:   true,
-			want:            false,
+			files: map[string]string{betaNew: "abc123\n", betaOld: "abc123", gaNew: "ga123\n", gaOld: "ga123"},
+			want:  false,
 		},
 		"matching beta SHAs with differing GA SHAs (GA-only diff)": {
-			tpgbNewSha:      "abc123",
-			tpgbOldSha:      "abc123",
-			writeBetaNewSha: true,
-			writeBetaOldSha: true,
-			tpgNewSha:       "ga123",
-			tpgOldSha:       "ga456",
-			writeGANewSha:   true,
-			writeGAOldSha:   true,
-			diffCommentID:   "456",
+			files:           map[string]string{betaNew: "abc123", betaOld: "abc123", gaNew: "ga123", gaOld: "ga456", "diff_comment_id.txt": "456"},
 			diffCommentBody: "Diff report",
 			want:            true,
 		},
 		"matching beta SHAs with missing GA SHAs falls open": {
-			tpgbNewSha:      "abc123",
-			tpgbOldSha:      "abc123",
-			writeBetaNewSha: true,
-			writeBetaOldSha: true,
-			want:            true,
+			files: map[string]string{betaNew: "abc123", betaOld: "abc123"},
+			want:  true,
 		},
 		"differing beta SHAs with matching GA SHAs": {
-			tpgbNewSha:      "abc123",
-			tpgbOldSha:      "def456",
-			writeBetaNewSha: true,
-			writeBetaOldSha: true,
-			tpgNewSha:       "ga123",
-			tpgOldSha:       "ga123",
-			writeGANewSha:   true,
-			writeGAOldSha:   true,
-			diffCommentID:   "456",
+			files:           map[string]string{betaNew: "abc123", betaOld: "def456", gaNew: "ga123", gaOld: "ga123", "diff_comment_id.txt": "456"},
 			diffCommentBody: "Diff report",
 			want:            true,
 		},
 		"differing beta SHAs without diffs in comment": {
-			tpgbNewSha:      "abc123",
-			tpgbOldSha:      "def456",
-			writeBetaNewSha: true,
-			writeBetaOldSha: true,
-			diffCommentID:   "456",
+			files:           map[string]string{betaNew: "abc123", betaOld: "def456", "diff_comment_id.txt": "456"},
 			diffCommentBody: "Your PR hasn't generated any diffs, but I'll let you know if a future commit does.",
 			want:            false,
 		},
 		"empty SHAs fall open": {
-			tpgbNewSha:      "  \n",
-			tpgbOldSha:      "",
-			writeBetaNewSha: true,
-			writeBetaOldSha: true,
-			tpgNewSha:       "",
-			tpgOldSha:       "",
-			writeGANewSha:   true,
-			writeGAOldSha:   true,
-			want:            true,
+			files: map[string]string{betaNew: "  \n", betaOld: "", gaNew: "", gaOld: ""},
+			want:  true,
 		},
 		"missing old beta SHA falls open": {
-			tpgbNewSha:      "abc123",
-			writeBetaNewSha: true,
-			want:            true,
+			files: map[string]string{betaNew: "abc123"},
+			want:  true,
 		},
 		"no SHA files or comment falls open": {
 			want: true,
@@ -1256,20 +1258,8 @@ func TestHasVCRDiffs(t *testing.T) {
 		t.Run(tn, func(t *testing.T) {
 			sb := newSandbox(t)
 			sb.RequireAllowlist()
-			if tc.writeBetaNewSha {
-				sb.Runner.WriteFile("commitSHA_modular-magician_terraform-provider-google-beta.txt", tc.tpgbNewSha)
-			}
-			if tc.writeBetaOldSha {
-				sb.Runner.WriteFile("commitSHA_modular-magician_terraform-provider-google-beta-old.txt", tc.tpgbOldSha)
-			}
-			if tc.writeGANewSha {
-				sb.Runner.WriteFile("commitSHA_modular-magician_terraform-provider-google.txt", tc.tpgNewSha)
-			}
-			if tc.writeGAOldSha {
-				sb.Runner.WriteFile("commitSHA_modular-magician_terraform-provider-google-old.txt", tc.tpgOldSha)
-			}
-			if tc.diffCommentID != "" {
-				sb.Runner.WriteFile("diff_comment_id.txt", tc.diffCommentID)
+			for name, content := range tc.files {
+				sb.Runner.WriteFile(name, content)
 			}
 			gh := &mockGithub{
 				calledMethods:       make(map[string][][]any),
@@ -1281,67 +1271,88 @@ func TestHasVCRDiffs(t *testing.T) {
 }
 
 func TestBuildDirectGATestRows(t *testing.T) {
-	logBaseUrl := "https://storage.cloud.google.com/ci-vcr-logs/ga/refs/heads/auto-pr-123/artifacts/build-123"
+	logBaseUrl := "https://logs/ga"
 	nightly := &NightlyTestHistoryReport{
 		EndDate: "2026-11-30",
 		Tests: map[string]*NightlyTestHistory{
-			"TestAccFailed": {
-				Passes:     10,
-				Failures:   0,
-				LastStatus: "SUCCESS",
-				TestNameId: "ga-999",
-			},
+			"TestAccFailed":       {Passes: 10, LastStatus: "SUCCESS", TestNameId: "ga-999"},
+			"TestAccCompTearFail": {Failures: 10, LastStatus: "FAILURE", LastFailureDate: "2026-11-30", TestNameId: "ga-888"},
 		},
 	}
 
-	gaOnlyTests := []string{"TestAccPassed", "TestAccFailed", "TestAccSkipped", "TestAccTerminated", "TestAccComp"}
+	gaOnlyTests := []string{"TestAccPassed", "TestAccFailed", "TestAccSkipped", "TestAccTerminated", "TestAccComp", "TestAccCompTearFail", "TestAccCompPartial"}
 	result := vcr.Result{
 		PassedTests:     []string{"TestAccPassed", "TestAccComp"},
-		FailedTests:     []string{"TestAccFailed"},
+		FailedTests:     []string{"TestAccFailed", "TestAccCompTearFail"},
 		SkippedTests:    []string{"TestAccSkipped"},
-		PassedSubtests:  []string{"TestAccComp__sub1"},
+		PassedSubtests:  []string{"TestAccComp__sub1", "TestAccCompTearFail__sub1", "TestAccCompPartial__sub1"},
 		SkippedSubtests: []string{"TestAccComp__sub2"},
 	}
 
-	rows := buildDirectGATestRows(gaOnlyTests, result, logBaseUrl, nightly)
-	assert.Len(t, rows, 6)
+	rows := buildTestRows(gaOnlyTests, vcr.Direct, provider.GA, result, vcr.Result{}, logBaseUrl, nightly)
+	assert.Len(t, rows, 10)
 
 	// Ordering: Passed -> Failed -> Skipped -> Terminated
-	assert.Equal(t, "TestAccComp/sub1", rows[0].DisplayName)
-	assert.Equal(t, "Passed", rows[0].RecordingStatus)
-	assert.Equal(t, logBaseUrl+"/direct/TestAccComp__sub1.log", rows[0].RecordingLogUrl)
+	byName := make(map[string]VCRTestTableRow, len(rows))
+	var statuses []string
+	for _, r := range rows {
+		byName[r.DisplayName] = r
+		statuses = append(statuses, r.RecordingStatus)
+	}
+	assert.Equal(t, []string{"Passed", "Passed", "Passed", "Passed", "Failed", "Failed", "Skipped", "Skipped", "Terminated", "Terminated"}, statuses)
 
-	assert.Equal(t, "TestAccPassed", rows[1].DisplayName)
-	assert.Equal(t, "Passed", rows[1].RecordingStatus)
+	assert.Equal(t, logBaseUrl+"/direct/TestAccComp__sub1.log", byName["TestAccComp/sub1"].RecordingLogUrl)
 
-	assert.Equal(t, "TestAccFailed", rows[2].DisplayName)
-	assert.Equal(t, "Failed", rows[2].RecordingStatus)
-	assert.Equal(t, logBaseUrl+"/build-log/direct_build/TestAccFailed_direct_test.log", rows[2].RecordingErrorUrl)
-	assert.Equal(t, logBaseUrl+"/direct/TestAccFailed.log", rows[2].RecordingLogUrl)
-	assert.Equal(t, NightlyStatusPassing, rows[2].NightlyStatus)
-	assert.Equal(t, "https://hashicorp.teamcity.com/test/ga-999?currentProjectId=TerraformProviders_GoogleCloud_GOOGLE_NIGHTLYTESTS", rows[2].NightlyTestUrl)
+	failed := byName["TestAccFailed"]
+	assert.Equal(t, logBaseUrl+"/build-log/direct_build/TestAccFailed_direct_test.log", failed.RecordingErrorUrl)
+	assert.Equal(t, logBaseUrl+"/direct/TestAccFailed.log", failed.RecordingLogUrl)
+	assert.Equal(t, NightlyStatusPassing, failed.NightlyStatus)
+	assert.Equal(t, "https://hashicorp.teamcity.com/test/ga-999?currentProjectId=TerraformProviders_GoogleCloud_GOOGLE_NIGHTLYTESTS", failed.NightlyTestUrl)
 
-	assert.Equal(t, "TestAccComp/sub2", rows[3].DisplayName)
-	assert.Equal(t, "Skipped", rows[3].RecordingStatus)
-	assert.Equal(t, logBaseUrl+"/build-log/direct_build/TestAccComp_direct_test.log", rows[3].RecordingLogUrl)
+	// Compound parent failing without failed subtests is preserved with nightly annotation.
+	tearFail := byName["TestAccCompTearFail"]
+	assert.Equal(t, "Failed", tearFail.RecordingStatus)
+	assert.Equal(t, NightlyStatusFailing, tearFail.NightlyStatus)
+	assert.Equal(t, logBaseUrl+"/build-log/direct_build/TestAccCompTearFail_direct_test.log", tearFail.RecordingErrorUrl)
 
-	assert.Equal(t, "TestAccSkipped", rows[4].DisplayName)
-	assert.Equal(t, "Skipped", rows[4].RecordingStatus)
-	assert.Equal(t, logBaseUrl+"/build-log/direct_build/TestAccSkipped_direct_test.log", rows[4].RecordingLogUrl)
+	// Skipped tests link to per-test direct build log and feed skippedTestNames.
+	assert.Equal(t, logBaseUrl+"/build-log/direct_build/TestAccComp_direct_test.log", byName["TestAccComp/sub2"].RecordingLogUrl)
+	assert.Equal(t, []string{"TestAccComp/sub2", "TestAccSkipped"}, skippedTestNames(rows))
+	assert.Equal(t, []string{}, skippedTestNames(nil))
 
-	assert.Equal(t, "TestAccTerminated", rows[5].DisplayName)
-	assert.Equal(t, "Terminated", rows[5].RecordingStatus)
+	// Terminated rows (including compound parent terminated after partial subtests) link to direct_build log.
+	assert.Equal(t, logBaseUrl+"/build-log/direct_build/TestAccTerminated_direct_test.log", byName["TestAccTerminated"].RecordingErrorUrl)
+	assert.Equal(t, "Terminated", byName["TestAccCompPartial"].RecordingStatus)
+	assert.Equal(t, logBaseUrl+"/build-log/direct_build/TestAccCompPartial_direct_test.log", byName["TestAccCompPartial"].RecordingErrorUrl)
+}
+
+func TestGADirectRunOptions(t *testing.T) {
+	mapped := gaDirectRunOptions(
+		[]string{"TestAccA"},
+		map[string][]string{"./google/services/compute": {"TestAccA"}},
+		[]string{"google/provider/provider.go", "google/services/compute/a_test.go"},
+	)
+	assert.Equal(t, map[string][]string{"./google/services/compute": {"TestAccA"}}, mapped.TestsByDir)
+	assert.Empty(t, mapped.Tests)
+
+	partial := gaDirectRunOptions(
+		[]string{"TestAccA", "TestAccUnmapped"},
+		map[string][]string{"./google/services/compute": {"TestAccA"}},
+		[]string{"google/provider/provider.go", "go.mod", "scripts/tool_test.go", "google/services/storage/bar_test.go"},
+	)
+	assert.Equal(t, map[string][]string{
+		"./google/services/compute": {"TestAccA"},
+		"./google/services/storage": {"TestAccUnmapped"},
+	}, partial.TestsByDir)
+	assert.Empty(t, partial.TestDirs)
 }
 
 func TestFormatDirectGA(t *testing.T) {
 	manyRows := make([]VCRTestTableRow, 101)
+	manySkipped := make([]string, 101)
 	for i := range manyRows {
-		manyRows[i] = VCRTestTableRow{
-			DisplayName:                   "TestAccGA_a",
-			RecordingStatus:               "Passed",
-			RecordingLogUrl:               "https://storage.cloud.google.com/ci-vcr-logs/ga/refs/heads/auto-pr-123/artifacts/build-123/direct/TestAccGA_a.log",
-			ReplayingAfterRecordingStatus: "-",
-		}
+		manyRows[i] = VCRTestTableRow{DisplayName: "TestAccGA_a", RecordingStatus: "Passed", RecordingLogUrl: "https://logs/direct/a.log", ReplayingAfterRecordingStatus: "-"}
+		manySkipped[i] = fmt.Sprintf("TestAccGA_skip_%03d", i)
 	}
 	tests := []struct {
 		name               string
@@ -1353,77 +1364,45 @@ func TestFormatDirectGA(t *testing.T) {
 		{
 			name: "standalone all passed",
 			data: directGA{
-				IsStandalone: true,
-				TestRows: []VCRTestTableRow{
-					{
-						DisplayName:                   "TestAccGA_basic",
-						RecordingStatus:               "Passed",
-						RecordingLogUrl:               "https://storage.cloud.google.com/ci-vcr-logs/ga/refs/heads/auto-pr-123/artifacts/build-123/direct/TestAccGA_basic.log",
-						ReplayingAfterRecordingStatus: "-",
-					},
-				},
-				DirectResult: vcr.Result{PassedTests: []string{"TestAccGA_basic"}},
-				LogBucket:    "ci-vcr-logs",
-				Version:      provider.GA.String(),
-				Head:         "auto-pr-123",
-				BuildID:      "build-123",
+				IsStandalone:     true,
+				TestRows:         []VCRTestTableRow{{DisplayName: "TestAccGA_basic", RecordingStatus: "Passed", RecordingLogUrl: "https://logs/direct/basic.log", ReplayingAfterRecordingStatus: "-"}},
+				DirectResult:     vcr.Result{PassedTests: []string{"TestAccGA_basic"}},
+				LogBaseUrl:       "https://logs",
+				BrowseLogBaseUrl: "https://browse",
 			},
 			wantContains: []string{
 				"## Test report",
 				"**GA Direct API Mode**",
-				"Ran GA-only added tests directly against the live API without VCR cassette recordings.",
 				"| Direct API Mode (GA) | Findings | Test Name |",
-				"| ✅&nbsp;[Log](https://storage.cloud.google.com/ci-vcr-logs/ga/refs/heads/auto-pr-123/artifacts/build-123/direct/TestAccGA_basic.log) | - | TestAccGA_basic |",
+				"| ✅&nbsp;[Log](https://logs/direct/basic.log) | - | TestAccGA_basic |",
 				"🟢 **All GA direct API tests passed!**",
-				"View the [GA direct API build log](https://storage.cloud.google.com/ci-vcr-logs/ga/refs/heads/auto-pr-123/artifacts/build-123/build-log/direct_test.log) or the [debug logs folder](https://console.cloud.google.com/storage/browser/ci-vcr-logs/ga/refs/heads/auto-pr-123/artifacts/build-123/direct) for detailed results.",
+				"View the [GA direct API build log](https://logs/build-log/direct_test.log) or the [debug logs folder](https://browse/direct) for detailed results.",
 			},
 			wantNotContains: []string{"---\n\n**GA Direct API Mode**", "[!CAUTION]"},
 		},
 		{
 			name: "appended after beta with failures, skips, and terminated",
 			data: directGA{
-				IsStandalone: false,
 				TestRows: []VCRTestTableRow{
-					{
-						DisplayName:                   "TestAccGA_fail",
-						RecordingStatus:               "Failed",
-						RecordingErrorUrl:             "https://storage.cloud.google.com/ci-vcr-logs/ga/refs/heads/auto-pr-123/artifacts/build-123/build-log/direct_build/TestAccGA_fail_direct_test.log",
-						RecordingLogUrl:               "https://storage.cloud.google.com/ci-vcr-logs/ga/refs/heads/auto-pr-123/artifacts/build-123/direct/TestAccGA_fail.log",
-						ReplayingAfterRecordingStatus: "-",
-						NightlyStatus:                 NightlyStatusFailing,
-						NightlyDetail:                 "100% of 10",
-						NightlyTestUrl:                "https://hashicorp.teamcity.com/test/123?currentProjectId=TerraformProviders_GoogleCloud_GOOGLE_NIGHTLYTESTS",
-					},
-					{
-						DisplayName:                   "TestAccGA_skip",
-						RecordingStatus:               "Skipped",
-						RecordingLogUrl:               "https://storage.cloud.google.com/ci-vcr-logs/ga/refs/heads/auto-pr-123/artifacts/build-123/build-log/direct_build/TestAccGA_skip_direct_test.log",
-						ReplayingAfterRecordingStatus: "-",
-					},
-					{
-						DisplayName:                   "TestAccGA_term",
-						RecordingStatus:               "Terminated",
-						ReplayingAfterRecordingStatus: "-",
-					},
+					{DisplayName: "TestAccGA_fail", RecordingStatus: "Failed", RecordingErrorUrl: "https://logs/err", RecordingLogUrl: "https://logs/log", ReplayingAfterRecordingStatus: "-", NightlyStatus: NightlyStatusFailing, NightlyDetail: "100% of 10", NightlyTestUrl: "https://tc/123"},
+					{DisplayName: "TestAccGA_skip", RecordingStatus: "Skipped", RecordingLogUrl: "https://logs/skip", ReplayingAfterRecordingStatus: "-"},
+					{DisplayName: "TestAccGA_term", RecordingStatus: "Terminated", RecordingErrorUrl: "https://logs/term", ReplayingAfterRecordingStatus: "-"},
 				},
 				DirectResult:         vcr.Result{FailedTests: []string{"TestAccGA_fail"}, SkippedTests: []string{"TestAccGA_skip"}},
 				HasTerminatedTests:   true,
 				DirectErr:            errors.New("exit status 1"),
 				NotRunGATests:        []string{"TestAccGA_skip"},
 				NightlyKnownFailures: 1,
-				LogBucket:            "ci-vcr-logs",
-				Version:              provider.GA.String(),
-				Head:                 "auto-pr-123",
-				BuildID:              "build-123",
+				LogBaseUrl:           "https://logs",
+				BrowseLogBaseUrl:     "https://browse",
 			},
 			wantContains: []string{
-				"---",
-				"**GA Direct API Mode**",
+				"---\n\n**GA Direct API Mode**",
 				"**Manual Verification Required (GA-only additions)**",
 				"> 🔴 TestAccGA_skip",
-				"| ❌&nbsp;[Error](https://storage.cloud.google.com/ci-vcr-logs/ga/refs/heads/auto-pr-123/artifacts/build-123/build-log/direct_build/TestAccGA_fail_direct_test.log)&nbsp;·&nbsp;[Log](https://storage.cloud.google.com/ci-vcr-logs/ga/refs/heads/auto-pr-123/artifacts/build-123/direct/TestAccGA_fail.log) | `⚪ Nightly fails 100% of 10` | [TestAccGA_fail](https://hashicorp.teamcity.com/test/123?currentProjectId=TerraformProviders_GoogleCloud_GOOGLE_NIGHTLYTESTS) |",
-				"| ⏭️&nbsp;[Log](https://storage.cloud.google.com/ci-vcr-logs/ga/refs/heads/auto-pr-123/artifacts/build-123/build-log/direct_build/TestAccGA_skip_direct_test.log) | `Skipped` | TestAccGA_skip |",
-				"| 🔴 | - | TestAccGA_term |",
+				"| ❌&nbsp;[Error](https://logs/err)&nbsp;·&nbsp;[Log](https://logs/log) | `⚪ Nightly fails 100% of 10` | [TestAccGA_fail](https://tc/123) |",
+				"| ⏭️&nbsp;[Log](https://logs/skip) | `Skipped` | TestAccGA_skip |",
+				"| 🔴&nbsp;[Error](https://logs/term) | - | TestAccGA_term |",
 				"**GA Direct API Tests Failed**",
 				"**Known Nightly Failures**",
 				"**Terminated Tests**",
@@ -1431,23 +1410,25 @@ func TestFormatDirectGA(t *testing.T) {
 			wantNotContains: []string{"## Test report", "All GA direct API tests passed"},
 		},
 		{
-			name: "too many rows printed to stdout",
+			name: "too many rows and skipped tests printed to stdout",
 			data: directGA{
-				IsStandalone: true,
-				TestRows:     manyRows,
-				LogBucket:    "ci-vcr-logs",
-				Version:      provider.GA.String(),
-				Head:         "auto-pr-123",
-				BuildID:      "build-123",
-				BuildStepUrl: "https://console.cloud.google.com/cloud-build/builds/build-123",
+				IsStandalone:     true,
+				TestRows:         manyRows,
+				NotRunGATests:    manySkipped,
+				BuildStepUrl:     "https://console.cloud.google.com/cloud-build/builds/build-123",
+				LogBaseUrl:       "https://logs",
+				BrowseLogBaseUrl: "https://browse",
 			},
 			wantContains: []string{
 				"More than 100 GA-only tests ran in direct API mode; this is too many to display on GitHub.",
+				"More than 100 GA-only tests were skipped during direct API execution (101 total)",
 			},
-			wantNotContains: []string{"TestAccGA_a"},
+			wantNotContains: []string{"TestAccGA_a", "TestAccGA_skip_000"},
 			wantStdoutContains: []string{
 				"| Direct API Mode (GA) | Findings | Test Name |",
 				"TestAccGA_a",
+				"Skipped GA direct API tests:",
+				"* TestAccGA_skip_000",
 			},
 		},
 	}
@@ -1469,16 +1450,20 @@ func TestFormatDirectGA(t *testing.T) {
 	}
 }
 
+func makeGADiff(tests ...string) string {
+	var sb strings.Builder
+	sb.WriteString("diff --git a/google/services/compute/resource_compute_foo_test.go b/google/services/compute/resource_compute_foo_test.go\n+++ b/google/services/compute/resource_compute_foo_test.go\n@@ -0,0 +1,10 @@\n")
+	for _, t := range tests {
+		fmt.Fprintf(&sb, "+func %s(t *testing.T) {\n", t)
+	}
+	return sb.String()
+}
+
 func TestExecTestTerraformVCR_GADirectFallback(t *testing.T) {
 	gaNightlyBytes, err := json.Marshal(NightlyTestHistoryReport{
 		EndDate: "2026-11-30",
 		Tests: map[string]*NightlyTestHistory{
-			"TestAccComputeFoo_gaFail": {
-				Passes:     12,
-				Failures:   0,
-				LastStatus: "SUCCESS",
-				TestNameId: "ga-777",
-			},
+			"TestAccComputeFoo_gaFail": {Passes: 12, LastStatus: "SUCCESS", TestNameId: "ga-777"},
 		},
 	})
 	if err != nil {
@@ -1486,48 +1471,37 @@ func TestExecTestTerraformVCR_GADirectFallback(t *testing.T) {
 	}
 
 	cases := map[string]struct {
-		tpgbNewSha      string
-		tpgbOldSha      string
-		tpgNewSha       string
-		tpgOldSha       string
-		betaNameOnly    string
-		betaUnifiedDiff string
-		gaNameOnly      string
-		gaUnifiedDiff   string
-		headShas        []string
-		goTestBehavior  string
-		wantStatuses    []string
-		wantUpdateCalls int
-		wantBetaCloned  bool
-		wantGACloned    bool
-		wantBetaReplay  bool
-		wantBetaRecord  bool
-		wantGADirect    bool
-		wantCassettes   bool
-		wantLastContain []string
-		wantLastExclude []string
-		wantFirstCheck  func(t *testing.T, firstComment string)
+		betaChanged       bool
+		gaTests           []string
+		gaNameOnly        string
+		gaUnifiedDiff     string
+		headShas          []string
+		betaBehavior      string
+		gaBehavior        string
+		failUpdateComment bool
+		wantStatuses      []string
+		wantUpdateCalls   int
+		wantBetaCloned    bool
+		wantGACloned      bool
+		wantBetaReplay    bool
+		wantBetaRecord    bool
+		wantGADirect      bool
+		wantGADebugUpload bool
+		wantCassettes     bool
+		wantErr           bool
+		wantLastContain   []string
+		wantLastExclude   []string
+		wantFirstCheck    func(t *testing.T, firstComment string)
 	}{
 		"pure GA promotion all tests pass": {
-			tpgbNewSha: "same-beta",
-			tpgbOldSha: "same-beta",
-			tpgNewSha:  "ga-new",
-			tpgOldSha:  "ga-old",
-			gaNameOnly: "google/services/compute/resource_compute_foo_test.go",
-			gaUnifiedDiff: `diff --git a/google/services/compute/resource_compute_foo_test.go b/google/services/compute/resource_compute_foo_test.go
-+++ b/google/services/compute/resource_compute_foo_test.go
-+func TestAccComputeFoo_gaBasic(t *testing.T) {
-+func TestAccComputeFoo_gaFull(t *testing.T) {`,
-			headShas:        []string{"mm-sha"},
-			goTestBehavior:  "ga_pass",
-			wantStatuses:    []string{"pending", "success"},
-			wantUpdateCalls: 1,
-			wantBetaCloned:  false,
-			wantGACloned:    true,
-			wantBetaReplay:  false,
-			wantBetaRecord:  false,
-			wantGADirect:    true,
-			wantCassettes:   false,
+			gaTests:           []string{"TestAccComputeFoo_gaBasic", "TestAccComputeFoo_gaFull"},
+			headShas:          []string{"mm-sha"},
+			gaBehavior:        "pass",
+			wantStatuses:      []string{"pending", "success"},
+			wantUpdateCalls:   1,
+			wantGACloned:      true,
+			wantGADirect:      true,
+			wantGADebugUpload: true,
 			wantLastContain: []string{
 				"## Test report",
 				"**GA Direct API Mode**",
@@ -1538,27 +1512,17 @@ func TestExecTestTerraformVCR_GADirectFallback(t *testing.T) {
 				"ci-vcr-logs/ga/refs/heads/auto-pr-123/artifacts/build-1/build-log/direct_test.log",
 				"@author1 VCR tests complete for mm-sha!",
 			},
-			wantLastExclude: []string{
-				"Step 1: Replaying Mode",
-				"Manual Verification Required",
-			},
+			wantLastExclude: []string{"Step 1: Replaying Mode", "Manual Verification Required"},
 		},
 		"pure GA promotion test fails with GA nightly context": {
-			tpgbNewSha: "same-beta",
-			tpgbOldSha: "same-beta",
-			tpgNewSha:  "ga-new",
-			tpgOldSha:  "ga-old",
-			gaNameOnly: "google/services/compute/resource_compute_foo_test.go",
-			gaUnifiedDiff: `diff --git a/google/services/compute/resource_compute_foo_test.go b/google/services/compute/resource_compute_foo_test.go
-+++ b/google/services/compute/resource_compute_foo_test.go
-+func TestAccComputeFoo_gaFail(t *testing.T) {`,
-			headShas:        []string{"mm-sha"},
-			goTestBehavior:  "ga_fail",
-			wantStatuses:    []string{"pending", "failure"},
-			wantUpdateCalls: 1,
-			wantBetaCloned:  false,
-			wantGACloned:    true,
-			wantGADirect:    true,
+			gaTests:           []string{"TestAccComputeFoo_gaFail"},
+			headShas:          []string{"mm-sha"},
+			gaBehavior:        "fail",
+			wantStatuses:      []string{"pending", "failure"},
+			wantUpdateCalls:   1,
+			wantGACloned:      true,
+			wantGADirect:      true,
+			wantGADebugUpload: true,
 			wantLastContain: []string{
 				"**GA Direct API Mode**",
 				"❌&nbsp;[Error](https://storage.cloud.google.com/ci-vcr-logs/ga/refs/heads/auto-pr-123/artifacts/build-1/build-log/direct_build/TestAccComputeFoo_gaFail_direct_test.log)&nbsp;·&nbsp;[Log](https://storage.cloud.google.com/ci-vcr-logs/ga/refs/heads/auto-pr-123/artifacts/build-1/direct/TestAccComputeFoo_gaFail.log)",
@@ -1568,19 +1532,11 @@ func TestExecTestTerraformVCR_GADirectFallback(t *testing.T) {
 			},
 		},
 		"pure GA promotion test skipped": {
-			tpgbNewSha: "same-beta",
-			tpgbOldSha: "same-beta",
-			tpgNewSha:  "ga-new",
-			tpgOldSha:  "ga-old",
-			gaNameOnly: "google/services/compute/resource_compute_foo_test.go",
-			gaUnifiedDiff: `diff --git a/google/services/compute/resource_compute_foo_test.go b/google/services/compute/resource_compute_foo_test.go
-+++ b/google/services/compute/resource_compute_foo_test.go
-+func TestAccComputeFoo_gaSkip(t *testing.T) {`,
+			gaTests:         []string{"TestAccComputeFoo_gaSkip"},
 			headShas:        []string{"mm-sha"},
-			goTestBehavior:  "ga_skip",
+			gaBehavior:      "skip",
 			wantStatuses:    []string{"pending", "success"},
 			wantUpdateCalls: 1,
-			wantBetaCloned:  false,
 			wantGACloned:    true,
 			wantGADirect:    true,
 			wantLastContain: []string{
@@ -1589,25 +1545,14 @@ func TestExecTestTerraformVCR_GADirectFallback(t *testing.T) {
 				"⏭️&nbsp;[Log](https://storage.cloud.google.com/ci-vcr-logs/ga/refs/heads/auto-pr-123/artifacts/build-1/build-log/direct_build/TestAccComputeFoo_gaSkip_direct_test.log)",
 				"`Skipped`",
 			},
-			wantLastExclude: []string{
-				"Terminated Tests",
-				"All GA direct API tests passed",
-			},
+			wantLastExclude: []string{"Terminated Tests", "All GA direct API tests passed"},
 		},
 		"pure GA promotion build failure": {
-			tpgbNewSha: "same-beta",
-			tpgbOldSha: "same-beta",
-			tpgNewSha:  "ga-new",
-			tpgOldSha:  "ga-old",
-			gaNameOnly: "google/services/compute/resource_compute_foo_test.go",
-			gaUnifiedDiff: `diff --git a/google/services/compute/resource_compute_foo_test.go b/google/services/compute/resource_compute_foo_test.go
-+++ b/google/services/compute/resource_compute_foo_test.go
-+func TestAccComputeFoo_gaBasic(t *testing.T) {`,
+			gaTests:         []string{"TestAccComputeFoo_gaBasic"},
 			headShas:        []string{"mm-sha"},
-			goTestBehavior:  "ga_build_fail",
+			gaBehavior:      "build_fail",
 			wantStatuses:    []string{"pending", "failure"},
 			wantUpdateCalls: 1,
-			wantBetaCloned:  false,
 			wantGACloned:    true,
 			wantGADirect:    true,
 			wantLastContain: []string{
@@ -1617,40 +1562,38 @@ func TestExecTestTerraformVCR_GADirectFallback(t *testing.T) {
 				"ci-vcr-logs/ga/refs/heads/auto-pr-123/artifacts/build-1/build-log/direct_test.log",
 			},
 		},
+		"pure GA comment append error still posts final status": {
+			gaTests:           []string{"TestAccComputeFoo_gaBasic"},
+			headShas:          []string{"mm-sha"},
+			gaBehavior:        "pass",
+			failUpdateComment: true,
+			wantStatuses:      []string{"pending", "success"},
+			wantUpdateCalls:   1,
+			wantGACloned:      true,
+			wantGADirect:      true,
+			wantGADebugUpload: true,
+			wantErr:           true,
+		},
 		"pure GA non-test diff skips cleanly": {
-			tpgbNewSha:      "same-beta",
-			tpgbOldSha:      "same-beta",
-			tpgNewSha:       "ga-new",
-			tpgOldSha:       "ga-old",
-			gaNameOnly:      "website/docs/r/compute_foo.html.markdown",
-			gaUnifiedDiff:   "+docs only",
-			headShas:        []string{"mm-sha"},
-			wantStatuses:    nil,
-			wantUpdateCalls: 0,
-			wantBetaCloned:  false,
-			wantGACloned:    true,
-			wantGADirect:    false,
+			gaNameOnly:    "website/docs/r/compute_foo.html.markdown",
+			gaUnifiedDiff: "+docs only",
+			headShas:      []string{"mm-sha"},
+			wantGACloned:  true,
 		},
 		"mixed beta pass and GA direct pass": {
-			tpgbNewSha:   "beta-new",
-			tpgbOldSha:   "beta-old",
-			tpgNewSha:    "ga-new",
-			tpgOldSha:    "ga-old",
-			betaNameOnly: "google-beta/services/compute/resource_compute_instance.go",
-			gaNameOnly:   "google/services/compute/resource_compute_foo_test.go",
-			gaUnifiedDiff: `diff --git a/google/services/compute/resource_compute_foo_test.go b/google/services/compute/resource_compute_foo_test.go
-+++ b/google/services/compute/resource_compute_foo_test.go
-+func TestAccComputeFoo_gaBasic(t *testing.T) {`,
-			headShas:        []string{"mm-sha", "mm-sha"},
-			goTestBehavior:  "beta_pass_ga_pass",
-			wantStatuses:    []string{"pending", "success"},
-			wantUpdateCalls: 2,
-			wantBetaCloned:  true,
-			wantGACloned:    true,
-			wantBetaReplay:  true,
-			wantBetaRecord:  false,
-			wantGADirect:    true,
-			wantCassettes:   true,
+			betaChanged:       true,
+			gaTests:           []string{"TestAccComputeFoo_gaBasic"},
+			headShas:          []string{"mm-sha", "mm-sha"},
+			betaBehavior:      "pass",
+			gaBehavior:        "pass",
+			wantStatuses:      []string{"pending", "success"},
+			wantUpdateCalls:   2,
+			wantBetaCloned:    true,
+			wantGACloned:      true,
+			wantBetaReplay:    true,
+			wantGADirect:      true,
+			wantGADebugUpload: true,
+			wantCassettes:     true,
 			wantFirstCheck: func(t *testing.T, firstComment string) {
 				assert.Contains(t, firstComment, "**Step 1: Replaying Mode**")
 				assert.Contains(t, firstComment, "Found 1 GA-only added test(s). Starting direct API fallback (without VCR recordings)")
@@ -1665,25 +1608,20 @@ func TestExecTestTerraformVCR_GADirectFallback(t *testing.T) {
 			},
 		},
 		"mixed beta recording fails and GA direct passes keeps failure status": {
-			tpgbNewSha:   "beta-new",
-			tpgbOldSha:   "beta-old",
-			tpgNewSha:    "ga-new",
-			tpgOldSha:    "ga-old",
-			betaNameOnly: "google-beta/services/compute/resource_compute_instance.go",
-			gaNameOnly:   "google/services/compute/resource_compute_foo_test.go",
-			gaUnifiedDiff: `diff --git a/google/services/compute/resource_compute_foo_test.go b/google/services/compute/resource_compute_foo_test.go
-+++ b/google/services/compute/resource_compute_foo_test.go
-+func TestAccComputeFoo_gaBasic(t *testing.T) {`,
-			headShas:        []string{"mm-sha", "mm-sha", "mm-sha"},
-			goTestBehavior:  "beta_fail_ga_pass",
-			wantStatuses:    []string{"pending", "failure"},
-			wantUpdateCalls: 3,
-			wantBetaCloned:  true,
-			wantGACloned:    true,
-			wantBetaReplay:  true,
-			wantBetaRecord:  true,
-			wantGADirect:    true,
-			wantCassettes:   true,
+			betaChanged:       true,
+			gaTests:           []string{"TestAccComputeFoo_gaBasic"},
+			headShas:          []string{"mm-sha", "mm-sha", "mm-sha"},
+			betaBehavior:      "fail",
+			gaBehavior:        "pass",
+			wantStatuses:      []string{"pending", "failure"},
+			wantUpdateCalls:   3,
+			wantBetaCloned:    true,
+			wantGACloned:      true,
+			wantBetaReplay:    true,
+			wantBetaRecord:    true,
+			wantGADirect:      true,
+			wantGADebugUpload: true,
+			wantCassettes:     true,
 			wantLastContain: []string{
 				"---\n\n**GA Direct API Mode**",
 				"🟢 **All GA direct API tests passed!**",
@@ -1691,24 +1629,16 @@ func TestExecTestTerraformVCR_GADirectFallback(t *testing.T) {
 			},
 		},
 		"mixed PR commit becomes outdated before GA direct": {
-			tpgbNewSha:   "beta-new",
-			tpgbOldSha:   "beta-old",
-			tpgNewSha:    "ga-new",
-			tpgOldSha:    "ga-old",
-			betaNameOnly: "google-beta/services/compute/resource_compute_instance.go",
-			gaNameOnly:   "google/services/compute/resource_compute_foo_test.go",
-			gaUnifiedDiff: `diff --git a/google/services/compute/resource_compute_foo_test.go b/google/services/compute/resource_compute_foo_test.go
-+++ b/google/services/compute/resource_compute_foo_test.go
-+func TestAccComputeFoo_gaBasic(t *testing.T) {`,
+			betaChanged:     true,
+			gaTests:         []string{"TestAccComputeFoo_gaBasic"},
 			headShas:        []string{"mm-sha", "newer-sha"},
-			goTestBehavior:  "beta_pass_ga_pass",
+			betaBehavior:    "pass",
+			gaBehavior:      "pass",
 			wantStatuses:    []string{"pending", "failure"},
 			wantUpdateCalls: 2,
 			wantBetaCloned:  true,
 			wantGACloned:    true,
 			wantBetaReplay:  true,
-			wantBetaRecord:  false,
-			wantGADirect:    false,
 			wantCassettes:   true,
 			wantLastContain: []string{
 				"---\n\n**GA Direct API Mode**\n\nSkipped DIRECT mode because a newer commit (newer-sha) was pushed to the PR.",
@@ -1720,132 +1650,116 @@ func TestExecTestTerraformVCR_GADirectFallback(t *testing.T) {
 		t.Run(tn, func(t *testing.T) {
 			sb := newSandbox(t)
 			sb.RequireAllowlist()
-			writeScript := func(name, script string) {
-				if err := os.WriteFile(filepath.Join(sb.Dir, name), []byte(script), 0755); err != nil {
-					t.Fatalf("Failed to write fake %s: %v", name, err)
+
+			betaNameOnly, betaNewSha, betaOldSha := "", "same-beta", "same-beta"
+			if tc.betaChanged {
+				betaNameOnly, betaNewSha, betaOldSha = "google-beta/services/compute/resource_compute_instance.go", "beta-new", "beta-old"
+			}
+			gaNameOnly := tc.gaNameOnly
+			gaUnifiedDiff := tc.gaUnifiedDiff
+			if len(tc.gaTests) > 0 {
+				if gaNameOnly == "" {
+					gaNameOnly = "google/services/compute/resource_compute_foo_test.go"
+				}
+				if gaUnifiedDiff == "" {
+					gaUnifiedDiff = makeGADiff(tc.gaTests...)
 				}
 			}
 
-			sb.Runner.WriteFile("beta_name_only.txt", tc.betaNameOnly)
-			sb.Runner.WriteFile("beta_unified.txt", tc.betaUnifiedDiff)
-			sb.Runner.WriteFile("ga_name_only.txt", tc.gaNameOnly)
-			sb.Runner.WriteFile("ga_unified.txt", tc.gaUnifiedDiff)
+			sb.Runner.WriteFile("beta_name_only.txt", betaNameOnly)
+			sb.Runner.WriteFile("beta_unified.txt", "")
+			sb.Runner.WriteFile("ga_name_only.txt", gaNameOnly)
+			sb.Runner.WriteFile("ga_unified.txt", gaUnifiedDiff)
 
-			writeScript("git", fmt.Sprintf(`#!/bin/bash
+			writeTestScript(t, sb.Dir, "git", fmt.Sprintf(`#!/bin/bash
 case "$1" in
-  clone)
-    mkdir -p "${@: -1}"
-    ;;
+  clone) mkdir -p "${@: -1}" ;;
   diff)
     repo=$(basename "$PWD")
-    if [[ " $* " == *" --name-only "* ]]; then
-      if [ "$repo" = "terraform-provider-google-beta" ]; then
-        cat "%s/beta_name_only.txt"
-      else
-        cat "%s/ga_name_only.txt"
-      fi
-    elif [[ " $* " == *" --unified=0 "* ]]; then
-      if [ "$repo" = "terraform-provider-google-beta" ]; then
-        cat "%s/beta_unified.txt"
-      else
-        cat "%s/ga_unified.txt"
-      fi
-    fi
+    [[ " $* " == *" --name-only "* ]] && { [ "$repo" = "terraform-provider-google-beta" ] && cat "%s/beta_name_only.txt" || cat "%s/ga_name_only.txt"; }
+    [[ " $* " == *" --unified=0 "* ]] && { [ "$repo" = "terraform-provider-google-beta" ] && cat "%s/beta_unified.txt" || cat "%s/ga_unified.txt"; }
     ;;
 esac
 exit 0`, sb.Dir, sb.Dir, sb.Dir, sb.Dir))
 
-			writeScript("gcloud", fmt.Sprintf(`#!/bin/bash
-echo "$*" >> "%s/gcloud_calls.log"
-exit 0`, sb.Dir))
+			writeTestScript(t, sb.Dir, "gcloud", fmt.Sprintf("#!/bin/bash\necho \"$*\" >> \"%s/gcloud_calls.log\"\nexit 0", sb.Dir))
 
-			writeScript("go", fmt.Sprintf(`#!/bin/bash
+			writeTestScript(t, sb.Dir, "go", fmt.Sprintf(`#!/bin/bash
 if [ "$1" = "test" ]; then
   repo=$(basename "$PWD")
-  echo "repo=$repo vcr_mode=$VCR_MODE vcr_path=$VCR_PATH args=$*" >> "%s/go_test_calls.log"
   if [ "$repo" = "terraform-provider-google" ]; then
     touch "%s/go_test_GA_DIRECT"
-    if [ -n "$VCR_MODE" ] || [ -n "$VCR_PATH" ]; then
-      echo "unexpected VCR env in GA direct mode" >&2
-      exit 99
-    fi
-    if [[ " $* " != *"github.com/hashicorp/terraform-provider-google/version.ProviderVersion=acc"* ]]; then
-      echo "missing GA ldflags: $*" >&2
-      exit 98
-    fi
+    [ -n "$VCR_MODE" ] || [ -n "$VCR_PATH" ] && { echo "unexpected VCR env" >&2; exit 99; }
+    [[ " $* " != *"github.com/hashicorp/terraform-provider-google/version.ProviderVersion=acc"* ]] && { echo "missing GA ldflags" >&2; exit 98; }
+    [[ " $* " == *" -run=^\$ "* ]] && exit 0
     case "%s" in
-      ga_pass|beta_pass_ga_pass|beta_fail_ga_pass)
+      pass)
         for arg in "$@"; do
           if [[ "$arg" == -run=* ]]; then
-            tname="${arg#-run=}"
-            tname="${tname%%\$}"
+            tname="${arg#-run=^}"; tname="${tname%%\$}"
+            [ -n "$TF_LOG_PATH_MASK" ] && echo "log" > "${TF_LOG_PATH_MASK//%%s/$tname}"
             echo "--- PASS: $tname (1.00s)"
           fi
         done
-        exit 0
-        ;;
-      ga_fail)
+        exit 0 ;;
+      fail)
+        [ -n "$TF_LOG_PATH_MASK" ] && echo "log" > "${TF_LOG_PATH_MASK//%%s/TestAccComputeFoo_gaFail}"
         echo "--- FAIL: TestAccComputeFoo_gaFail (1.00s)"
-        exit 1
-        ;;
-      ga_skip)
+        exit 1 ;;
+      skip)
         echo "--- SKIP: TestAccComputeFoo_gaSkip (0.00s)"
-        exit 0
-        ;;
-      ga_build_fail)
+        exit 0 ;;
+      build_fail)
         echo "FAIL	github.com/hashicorp/terraform-provider-google/google/services/compute [build failed]"
-        exit 1
-        ;;
+        echo "./resource_compute_foo_test.go:10: undefined: badVar" >&2
+        exit 1 ;;
     esac
   else
     touch "%s/go_test_BETA_$VCR_MODE"
     case "%s" in
-      beta_pass_ga_pass)
-        echo "--- PASS: TestAccComputeInstance_basic (1.00s)"
-        exit 0
-        ;;
-      beta_fail_ga_pass)
-        echo "--- FAIL: TestAccComputeInstance_basic (1.00s)"
-        exit 1
-        ;;
+      pass) echo "--- PASS: TestAccComputeInstance_basic (1.00s)"; exit 0 ;;
+      fail) echo "--- FAIL: TestAccComputeInstance_basic (1.00s)"; exit 1 ;;
     esac
   fi
 fi
-exit 0`, sb.Dir, sb.Dir, tc.goTestBehavior, sb.Dir, tc.goTestBehavior))
+exit 0`, sb.Dir, tc.gaBehavior, sb.Dir, tc.betaBehavior))
 
 			sb.Runner.WriteFile("diff_comment_id.txt", "456")
-			sb.Runner.WriteFile("commitSHA_modular-magician_terraform-provider-google-beta.txt", tc.tpgbNewSha)
-			sb.Runner.WriteFile("commitSHA_modular-magician_terraform-provider-google-beta-old.txt", tc.tpgbOldSha)
-			sb.Runner.WriteFile("commitSHA_modular-magician_terraform-provider-google.txt", tc.tpgNewSha)
-			sb.Runner.WriteFile("commitSHA_modular-magician_terraform-provider-google-old.txt", tc.tpgOldSha)
+			sb.Runner.WriteFile("commitSHA_modular-magician_terraform-provider-google-beta.txt", betaNewSha)
+			sb.Runner.WriteFile("commitSHA_modular-magician_terraform-provider-google-beta-old.txt", betaOldSha)
+			sb.Runner.WriteFile("commitSHA_modular-magician_terraform-provider-google.txt", "ga-new")
+			sb.Runner.WriteFile("commitSHA_modular-magician_terraform-provider-google-old.txt", "ga-old")
 
 			var pullRequests []github.PullRequest
 			for _, sha := range tc.headShas {
 				pullRequests = append(pullRequests, github.PullRequest{HeadSha: sha})
 			}
-			gh := &mockGithub{
+			baseGH := &mockGithub{
 				calledMethods:       make(map[string][][]any),
 				pullRequest:         github.PullRequest{HeadSha: "mm-sha", User: github.User{Login: "author1"}},
 				pullRequests:        pullRequests,
 				pullRequestComments: []github.PullRequestComment{{ID: 456, Body: "Diff report"}},
+			}
+			var gh GithubClient = baseGH
+			if tc.failUpdateComment {
+				gh = &failingUpdateGithub{mockGithub: baseGH, err: errors.New("update failed")}
 			}
 			ctlr := source.NewController(filepath.Join(sb.Dir, "gopath"), "modular-magician", "token", sb.Runner)
 			vt, err := vcr.NewTester(map[string]string{"SA_KEY": "sa_key"}, "ci-vcr-cassettes", "ci-vcr-logs", sb.Runner.(vcr.ExecRunner), true)
 			if err != nil {
 				t.Fatalf("Failed to create VCR tester: %v", err)
 			}
-
-			gcs := &fakeGCS{
-				objects: map[string][]byte{
-					nightlyDataBucket + "/" + nightlyTestHistoryObjectName(provider.GA): gaNightlyBytes,
-				},
-			}
+			gcs := &fakeGCS{objects: map[string][]byte{nightlyDataBucket + "/" + nightlyTestHistoryObjectName(provider.GA): gaNightlyBytes}}
 
 			err = execTestTerraformVCR("123", "mm-sha", "build-1", "project-1", "22", "main", sb.Dir, gh, sb.Runner, ctlr, vt, gcs)
-			assert.NoError(t, err)
+			if tc.wantErr {
+				assert.Error(t, err)
+			} else {
+				assert.NoError(t, err)
+			}
 
 			var statuses []string
-			for _, call := range gh.calledMethods["PostBuildStatus"] {
+			for _, call := range baseGH.calledMethods["PostBuildStatus"] {
 				assert.Equal(t, "VCR-test", call[1])
 				assert.Equal(t, "mm-sha", call[4])
 				statuses = append(statuses, call[2].(string))
@@ -1853,30 +1767,30 @@ exit 0`, sb.Dir, sb.Dir, tc.goTestBehavior, sb.Dir, tc.goTestBehavior))
 			assert.Equal(t, tc.wantStatuses, statuses)
 
 			_, betaCloneErr := os.Stat(filepath.Join(sb.Dir, "gopath/src/github.com/modular-magician/terraform-provider-google-beta"))
-			assert.Equal(t, tc.wantBetaCloned, betaCloneErr == nil, "whether beta repo was cloned")
+			assert.Equal(t, tc.wantBetaCloned, betaCloneErr == nil, "beta cloned")
 			_, gaCloneErr := os.Stat(filepath.Join(sb.Dir, "gopath/src/github.com/modular-magician/terraform-provider-google"))
-			assert.Equal(t, tc.wantGACloned, gaCloneErr == nil, "whether GA repo was cloned")
+			assert.Equal(t, tc.wantGACloned, gaCloneErr == nil, "GA cloned")
 
 			_, betaReplayErr := os.Stat(filepath.Join(sb.Dir, "go_test_BETA_REPLAYING"))
-			assert.Equal(t, tc.wantBetaReplay, betaReplayErr == nil, "whether beta replaying ran")
+			assert.Equal(t, tc.wantBetaReplay, betaReplayErr == nil, "beta replaying")
 			_, betaRecordErr := os.Stat(filepath.Join(sb.Dir, "go_test_BETA_RECORDING"))
-			assert.Equal(t, tc.wantBetaRecord, betaRecordErr == nil, "whether beta recording ran")
+			assert.Equal(t, tc.wantBetaRecord, betaRecordErr == nil, "beta recording")
 			_, gaDirectErr := os.Stat(filepath.Join(sb.Dir, "go_test_GA_DIRECT"))
-			assert.Equal(t, tc.wantGADirect, gaDirectErr == nil, "whether GA direct mode ran")
+			assert.Equal(t, tc.wantGADirect, gaDirectErr == nil, "GA direct")
 
 			gcloudCalls, _ := os.ReadFile(filepath.Join(sb.Dir, "gcloud_calls.log"))
-			assert.Equal(t, tc.wantCassettes, strings.Contains(string(gcloudCalls), "ci-vcr-cassettes"), "whether cassettes bucket was accessed")
+			assert.Equal(t, tc.wantCassettes, strings.Contains(string(gcloudCalls), "ci-vcr-cassettes"), "cassettes accessed")
 			if tc.wantGADirect {
 				assert.Contains(t, string(gcloudCalls), "gs://ci-vcr-logs/ga/refs/heads/auto-pr-123/artifacts/build-1/build-log/direct_test.log")
 				assert.Contains(t, string(gcloudCalls), "gs://ci-vcr-logs/ga/refs/heads/auto-pr-123/artifacts/build-1/build-log/direct_build/")
-				assert.Contains(t, string(gcloudCalls), "gs://ci-vcr-logs/ga/refs/heads/auto-pr-123/artifacts/build-1/direct/")
+				assert.Equal(t, tc.wantGADebugUpload, strings.Contains(string(gcloudCalls), "gs://ci-vcr-logs/ga/refs/heads/auto-pr-123/artifacts/build-1/direct/"))
 			}
 
-			if assert.Len(t, gh.calledMethods["UpdateComment"], tc.wantUpdateCalls) && tc.wantUpdateCalls > 0 {
+			if assert.Len(t, baseGH.calledMethods["UpdateComment"], tc.wantUpdateCalls) && tc.wantUpdateCalls > 0 {
 				if tc.wantFirstCheck != nil {
-					tc.wantFirstCheck(t, gh.calledMethods["UpdateComment"][0][1].(string))
+					tc.wantFirstCheck(t, baseGH.calledMethods["UpdateComment"][0][1].(string))
 				}
-				lastComment := gh.calledMethods["UpdateComment"][tc.wantUpdateCalls-1][1].(string)
+				lastComment := baseGH.calledMethods["UpdateComment"][tc.wantUpdateCalls-1][1].(string)
 				for _, want := range tc.wantLastContain {
 					assert.Contains(t, lastComment, want)
 				}
@@ -1884,7 +1798,7 @@ exit 0`, sb.Dir, sb.Dir, tc.goTestBehavior, sb.Dir, tc.goTestBehavior))
 					assert.NotContains(t, lastComment, exclude)
 				}
 			}
-			assert.Empty(t, gh.calledMethods["PostComment"])
+			assert.Empty(t, baseGH.calledMethods["PostComment"])
 		})
 	}
 }

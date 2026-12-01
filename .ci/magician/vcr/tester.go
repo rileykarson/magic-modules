@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"io/fs"
 	"magician/provider"
+	"maps"
 	"math"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -79,6 +81,7 @@ const accTestParallelism = 32
 const parallelJobs = 16
 
 const replayingTimeout = "360m"
+const directTimeout = "120m"
 
 var testResultsExpression = regexp.MustCompile(`(?m:^--- (PASS|FAIL|SKIP): (TestAcc\w+))`)
 
@@ -86,7 +89,7 @@ var subtestResultsExpression = regexp.MustCompile(`(?m:^    --- (PASS|FAIL|SKIP)
 
 var testPanicExpression = regexp.MustCompile(`(?m:^panic: .*)`)
 
-var buildFailedExpression = regexp.MustCompile(`FAIL\s+(\S+)\s+\[build failed\]`)
+var buildFailedExpression = regexp.MustCompile(`FAIL\s+(\S+)\s+\[(?:build|setup) failed\]`)
 
 var safeToLog = map[string]bool{
 	"ACCTEST_PARALLELISM":                        true,
@@ -238,11 +241,16 @@ func (vt *Tester) Run(opt RunOptions) (Result, error) {
 	if err := vt.rnr.PushDir(repoPath); err != nil {
 		return Result{}, err
 	}
+	popped := false
+	defer func() {
+		if !popped {
+			_ = vt.rnr.PopDir()
+		}
+	}()
 	if len(opt.TestDirs) == 0 {
 		var err error
 		opt.TestDirs, err = vt.googleTestDirectory(opt.Version)
 		if err != nil {
-			_ = vt.rnr.PopDir()
 			return Result{}, err
 		}
 	}
@@ -252,17 +260,14 @@ func (vt *Tester) Run(opt RunOptions) (Result, error) {
 	case Replaying:
 		cassettePath, ok = vt.cassettePaths[opt.Version]
 		if !ok {
-			_ = vt.rnr.PopDir()
 			return Result{}, fmt.Errorf("cassettes not fetched for version %s", opt.Version)
 		}
 	case Recording:
 		cassettePath = filepath.Join(vt.baseDir, "cassettes", opt.Version.String())
 		if err := vt.rnr.RemoveAll(cassettePath); err != nil {
-			_ = vt.rnr.PopDir()
 			return Result{}, fmt.Errorf("error removing cassettes: %v", err)
 		}
 		if err := vt.rnr.Mkdir(cassettePath); err != nil {
-			_ = vt.rnr.PopDir()
 			return Result{}, fmt.Errorf("error creating cassette dir: %v", err)
 		}
 		vt.cassettePaths[opt.Version] = cassettePath
@@ -270,6 +275,10 @@ func (vt *Tester) Run(opt RunOptions) (Result, error) {
 		// Direct API mode runs without VCR cassettes.
 	}
 
+	timeout := replayingTimeout
+	if opt.Mode == Direct {
+		timeout = directTimeout
+	}
 	args := []string{"test"}
 	args = append(args, opt.TestDirs...)
 	// explicitly set -p to 16 (package parallelism)
@@ -282,11 +291,13 @@ func (vt *Tester) Run(opt RunOptions) (Result, error) {
 		"-v",
 		"-run=TestAcc",
 		"-timeout",
-		replayingTimeout,
+		timeout,
 		fmt.Sprintf("-ldflags=-X=%s/version.ProviderVersion=acc", opt.Version.ModulePath()),
 		"-vet=off",
 	)
 	env := map[string]string{
+		"VCR_PATH":                   cassettePath,
+		"VCR_MODE":                   opt.Mode.Upper(),
 		"ACCTEST_PARALLELISM":        strconv.Itoa(accTestParallelism),
 		"GOOGLE_CREDENTIALS":         vt.env["SA_KEY"],
 		"GOOGLE_TEST_DIRECTORY":      strings.Join(opt.TestDirs, " "),
@@ -298,10 +309,6 @@ func (vt *Tester) Run(opt RunOptions) (Result, error) {
 		"TF_ACC_REFRESH_AFTER_APPLY": "1",
 		"TF_SCHEMA_PANIC_ON_ERROR":   "1",
 	}
-	if opt.Mode != Direct {
-		env["VCR_PATH"] = cassettePath
-		env["VCR_MODE"] = opt.Mode.Upper()
-	}
 	if vt.saKeyPath != "" {
 		env["GOOGLE_APPLICATION_CREDENTIALS"] = filepath.Join(vt.baseDir, vt.saKeyPath)
 	}
@@ -312,25 +319,19 @@ func (vt *Tester) Run(opt RunOptions) (Result, error) {
 		delete(env, "VCR_PATH")
 		delete(env, "VCR_MODE")
 	}
-	var printedEnv string
-	for ev, val := range env {
-		if !safeToLog[ev] {
-			val = "{hidden}"
-		}
-		printedEnv += fmt.Sprintf("%s=%s\n", ev, val)
-	}
 	fmt.Printf(`Running go:
 	env:
 %v
 	args:
 %s
-`, printedEnv, strings.Join(args, " "))
+`, formatSanitizedEnv(env), strings.Join(args, " "))
 	output, testErr := vt.rnr.Run("go", args, env)
 	if testErr != nil {
 		// Use error as output for log.
 		output = fmt.Sprintf("Error %s tests:\n%v", opt.Mode.Lower(), testErr)
 	}
 	// Leave repo directory.
+	popped = true
 	if err := vt.rnr.PopDir(); err != nil {
 		return Result{}, err
 	}
@@ -364,6 +365,12 @@ func (vt *Tester) RunParallel(opt RunOptions) (Result, error) {
 	if err := vt.rnr.PushDir(repoPath); err != nil {
 		return Result{}, err
 	}
+	popped := false
+	defer func() {
+		if !popped {
+			_ = vt.rnr.PopDir()
+		}
+	}()
 
 	type testJob struct {
 		testDir string
@@ -371,12 +378,7 @@ func (vt *Tester) RunParallel(opt RunOptions) (Result, error) {
 	}
 	var jobs []testJob
 	if len(opt.TestsByDir) > 0 {
-		dirs := make([]string, 0, len(opt.TestsByDir))
-		for dir := range opt.TestsByDir {
-			dirs = append(dirs, dir)
-		}
-		sort.Strings(dirs)
-		for _, dir := range dirs {
+		for _, dir := range slices.Sorted(maps.Keys(opt.TestsByDir)) {
 			for _, test := range opt.TestsByDir[dir] {
 				jobs = append(jobs, testJob{testDir: dir, test: test})
 			}
@@ -386,7 +388,6 @@ func (vt *Tester) RunParallel(opt RunOptions) (Result, error) {
 			var err error
 			opt.TestDirs, err = vt.googleTestDirectory(opt.Version)
 			if err != nil {
-				_ = vt.rnr.PopDir()
 				return Result{}, err
 			}
 		}
@@ -402,17 +403,14 @@ func (vt *Tester) RunParallel(opt RunOptions) (Result, error) {
 	case Replaying:
 		cassettePath, ok = vt.cassettePaths[opt.Version]
 		if !ok {
-			_ = vt.rnr.PopDir()
 			return Result{}, fmt.Errorf("cassettes not fetched for version %s", opt.Version)
 		}
 	case Recording:
 		cassettePath = filepath.Join(vt.baseDir, "cassettes", opt.Version.String())
 		if err := vt.rnr.RemoveAll(cassettePath); err != nil {
-			_ = vt.rnr.PopDir()
 			return Result{}, fmt.Errorf("error removing cassettes: %v", err)
 		}
 		if err := vt.rnr.Mkdir(cassettePath); err != nil {
-			_ = vt.rnr.PopDir()
 			return Result{}, fmt.Errorf("error creating cassette dir: %v", err)
 		}
 		vt.cassettePaths[opt.Version] = cassettePath
@@ -420,12 +418,10 @@ func (vt *Tester) RunParallel(opt RunOptions) (Result, error) {
 		if vt.enableAsyncUploadCassettes {
 			w, err := fsnotify.NewWatcher()
 			if err != nil {
-				_ = vt.rnr.PopDir()
 				return Result{}, fmt.Errorf("failed to create watcher")
 			}
 			defer w.Close()
 			if err := w.Add(cassettePath); err != nil {
-				_ = vt.rnr.PopDir()
 				return Result{}, fmt.Errorf("failed to add cassette path into watcher")
 			}
 			vt.watcher = w
@@ -435,14 +431,56 @@ func (vt *Tester) RunParallel(opt RunOptions) (Result, error) {
 		// Direct API mode runs without VCR cassettes.
 	}
 
+	if opt.Mode == Direct {
+		dirSet := make(map[string]struct{}, len(jobs))
+		for _, job := range jobs {
+			dirSet[job.testDir] = struct{}{}
+		}
+		uniqueDirs := slices.Sorted(maps.Keys(dirSet))
+		sharedEnv := vt.parallelEnv(opt.Mode, strings.Join(uniqueDirs, " "), logPath, cassettePath)
+		fmt.Printf("Running %s tests in parallel (%d job(s)):\n\tenv:\n%s", opt.Mode.Lower(), len(jobs), formatSanitizedEnv(sharedEnv))
+
+		// Pre-warm compilation once across unique target dirs so parallel jobs share a warm build cache
+		// and avoid concurrent compilation storms/OOMs on a cold GOCACHE.
+		if len(jobs) > 1 {
+			warmArgs := []string{
+				"test",
+				"-p",
+				"16",
+				"-run=^$",
+				fmt.Sprintf("-ldflags=-X=%s/version.ProviderVersion=acc", opt.Version.ModulePath()),
+				"-vet=off",
+			}
+			warmArgs = append(warmArgs, uniqueDirs...)
+			warmEnv := maps.Clone(vt.env)
+			delete(warmEnv, "VCR_PATH")
+			delete(warmEnv, "VCR_MODE")
+			fmt.Printf("Pre-warming compilation for %s tests: go %s\n", opt.Mode.Lower(), strings.Join(warmArgs, " "))
+			warmOut, warmErr := vt.rnr.Run("go", warmArgs, warmEnv)
+			if warmErr != nil {
+				warmOut = formatRunErrorOutput(opt.Mode, warmOut, warmErr)
+				popped = true
+				if err := vt.rnr.PopDir(); err != nil {
+					return Result{}, err
+				}
+				logFileName := filepath.Join(vt.baseDir, "testlogs", fmt.Sprintf("%s_test.log", opt.Mode.Lower()))
+				if err := vt.rnr.WriteFile(logFileName, warmOut); err != nil {
+					return Result{}, err
+				}
+				return collectResult(warmOut), warmErr
+			}
+		}
+	}
+
 	running := make(chan struct{}, parallelJobs)
 	outputs := make(chan string, len(jobs))
 	wg := &sync.WaitGroup{}
 	wg.Add(len(jobs))
 	errs := make(chan error, len(jobs)*2)
+	logMu := &sync.Mutex{}
 	for _, job := range jobs {
 		running <- struct{}{}
-		go vt.runInParallel(opt.Mode, opt.Version, job.testDir, job.test, logPath, cassettePath, running, wg, outputs, errs)
+		go vt.runInParallel(opt.Mode, opt.Version, job.testDir, job.test, logPath, cassettePath, running, wg, logMu, outputs, errs)
 	}
 
 	wg.Wait()
@@ -451,13 +489,21 @@ func (vt *Tester) RunParallel(opt RunOptions) (Result, error) {
 	close(errs)
 
 	// Leave repo directory.
+	popped = true
 	if err := vt.rnr.PopDir(); err != nil {
 		return Result{}, err
 	}
-	var output string
+	var sb strings.Builder
 	for otpt := range outputs {
-		output += otpt
+		if otpt == "" {
+			continue
+		}
+		if sb.Len() > 0 && !strings.HasSuffix(sb.String(), "\n") {
+			sb.WriteByte('\n')
+		}
+		sb.WriteString(otpt)
 	}
+	output := sb.String()
 	logFileName := filepath.Join(vt.baseDir, "testlogs", fmt.Sprintf("%s_test.log", opt.Mode.Lower()))
 	if err := vt.rnr.WriteFile(logFileName, output); err != nil {
 		return Result{}, err
@@ -472,20 +518,10 @@ func (vt *Tester) RunParallel(opt RunOptions) (Result, error) {
 	return collectResult(output), testErr
 }
 
-func (vt *Tester) runInParallel(mode Mode, version provider.Version, testDir, test, logPath, cassettePath string, running <-chan struct{}, wg *sync.WaitGroup, outputs chan<- string, errs chan<- error) {
-	args := []string{
-		"test",
-		testDir,
-		"-parallel",
-		"1",
-		"-v",
-		"-run=" + test + "$",
-		"-timeout",
-		replayingTimeout,
-		fmt.Sprintf("-ldflags=-X=%s/version.ProviderVersion=acc", version.ModulePath()),
-		"-vet=off",
-	}
+func (vt *Tester) parallelEnv(mode Mode, testDir, logPath, cassettePath string) map[string]string {
 	env := map[string]string{
+		"VCR_PATH":                   cassettePath,
+		"VCR_MODE":                   mode.Upper(),
 		"ACCTEST_PARALLELISM":        "1",
 		"GOOGLE_CREDENTIALS":         vt.env["SA_KEY"],
 		"GOOGLE_TEST_DIRECTORY":      testDir,
@@ -497,10 +533,6 @@ func (vt *Tester) runInParallel(mode Mode, version provider.Version, testDir, te
 		"TF_ACC_REFRESH_AFTER_APPLY": "1",
 		"TF_SCHEMA_PANIC_ON_ERROR":   "1",
 	}
-	if mode != Direct {
-		env["VCR_PATH"] = cassettePath
-		env["VCR_MODE"] = mode.Upper()
-	}
 	if vt.saKeyPath != "" {
 		env["GOOGLE_APPLICATION_CREDENTIALS"] = filepath.Join(vt.baseDir, vt.saKeyPath)
 	}
@@ -511,22 +543,72 @@ func (vt *Tester) runInParallel(mode Mode, version provider.Version, testDir, te
 		delete(env, "VCR_PATH")
 		delete(env, "VCR_MODE")
 	}
+	return env
+}
+
+func formatSanitizedEnv(env map[string]string) string {
+	var sb strings.Builder
+	for _, ev := range slices.Sorted(maps.Keys(env)) {
+		val := env[ev]
+		if !safeToLog[ev] {
+			val = "{hidden}"
+		}
+		fmt.Fprintf(&sb, "%s=%s\n", ev, val)
+	}
+	return sb.String()
+}
+
+func formatRunErrorOutput(mode Mode, output string, testErr error) string {
+	errStr := testErr.Error()
+	if output != "" && !strings.Contains(errStr, output) {
+		return fmt.Sprintf("%s\nError %s tests:\n%s", strings.TrimRight(output, "\n"), mode.Lower(), errStr)
+	}
+	return fmt.Sprintf("Error %s tests:\n%s", mode.Lower(), errStr)
+}
+
+func (vt *Tester) runInParallel(mode Mode, version provider.Version, testDir, test, logPath, cassettePath string, running <-chan struct{}, wg *sync.WaitGroup, logMu *sync.Mutex, outputs chan<- string, errs chan<- error) {
+	timeout := replayingTimeout
+	if mode == Direct {
+		timeout = directTimeout
+	}
+	args := []string{
+		"test",
+		testDir,
+		"-p",
+		"4",
+		"-parallel",
+		"1",
+		"-v",
+		"-run=^" + test + "$",
+		"-timeout",
+		timeout,
+		fmt.Sprintf("-ldflags=-X=%s/version.ProviderVersion=acc", version.ModulePath()),
+		"-vet=off",
+	}
+	env := vt.parallelEnv(mode, testDir, logPath, cassettePath)
+	if mode == Direct {
+		fmt.Printf("Running go %s\n", strings.Join(args, " "))
+	}
 	output, testErr := vt.rnr.Run("go", args, env)
-	outputs <- output
 	if testErr != nil {
-		// Use error as output for log.
-		output = fmt.Sprintf("Error %s tests:\n%v", mode.Lower(), testErr)
+		// Use error as output for log (preserving stdout if not already embedded).
+		output = formatRunErrorOutput(mode, output, testErr)
 		errs <- testErr
 	}
+	outputs <- output
 	logFileName := filepath.Join(vt.baseDir, "testlogs", mode.Lower()+"_build", fmt.Sprintf("%s_%s_test.log", test, mode.Lower()))
 	// Write output (or error) to test log.
 	// Append to existing log file.
+	logMu.Lock()
 	previousLog, _ := vt.rnr.ReadFile(logFileName)
+	logOutput := output
 	if previousLog != "" {
-		output = previousLog + "\n" + output
+		logOutput = previousLog + "\n" + output
 	}
-	if err := vt.rnr.WriteFile(logFileName, output); err != nil {
-		errs <- fmt.Errorf("error writing log: %v, test output: %v", err, output)
+	writeErr := vt.rnr.WriteFile(logFileName, logOutput)
+	logMu.Unlock()
+	if writeErr != nil {
+		errs <- fmt.Errorf("error writing log: %v, test output: %v", writeErr, logOutput)
 	}
 	<-running
 	wg.Done()
@@ -587,35 +669,56 @@ func (vt *Tester) UploadLogs(opts UploadLogsOptions) error {
 		fmt.Println("gcloud output: ", out)
 	}
 	if opts.Parallel {
-		args := []string{
+		buildLogDir := filepath.Join(vt.baseDir, "testlogs", opts.Mode.Lower()+"_build")
+		if vt.hasFiles(buildLogDir) {
+			args := []string{
+				"storage",
+				"cp",
+				"--recursive",
+				"--content-type=text/plain",
+				filepath.Join(buildLogDir, "*"),
+				fmt.Sprintf("%sbuild-log/%s_build%s/", bucketPath, opts.Mode.Lower(), suffix),
+			}
+			fmt.Println("Uploading build logs:\n", "gcloud", strings.Join(args, " "))
+			if _, err := vt.rnr.Run("gcloud", args, nil); err != nil {
+				fmt.Println("Error uploading build logs: ", err)
+			}
+		} else {
+			fmt.Printf("No build logs found in %s; skipping upload\n", buildLogDir)
+		}
+	}
+	if vt.hasFiles(logPath) {
+		args = []string{
 			"storage",
 			"cp",
 			"--recursive",
 			"--content-type=text/plain",
-			filepath.Join(vt.baseDir, "testlogs", opts.Mode.Lower()+"_build", "*"),
-			fmt.Sprintf("%sbuild-log/%s_build%s/", bucketPath, opts.Mode.Lower(), suffix),
+			filepath.Join(logPath, "*"),
+			fmt.Sprintf("%s%s%s/", bucketPath, opts.Mode.Lower(), suffix),
 		}
-		fmt.Println("Uploading build logs:\n", "gcloud", strings.Join(args, " "))
-		if _, err := vt.rnr.Run("gcloud", args, nil); err != nil {
-			fmt.Println("Error uploading build logs: ", err)
+		fmt.Println("Uploading logs:\n", "gcloud", strings.Join(args, " "))
+		if out, err := vt.rnr.Run("gcloud", args, nil); err != nil {
+			fmt.Println("Error uploading logs: ", err)
+			vt.printLogs(logPath)
+		} else {
+			fmt.Println("gcloud output: ", out)
 		}
-	}
-	args = []string{
-		"storage",
-		"cp",
-		"--recursive",
-		"--content-type=text/plain",
-		filepath.Join(logPath, "*"),
-		fmt.Sprintf("%s%s%s/", bucketPath, opts.Mode.Lower(), suffix),
-	}
-	fmt.Println("Uploading logs:\n", "gcloud", strings.Join(args, " "))
-	if out, err := vt.rnr.Run("gcloud", args, nil); err != nil {
-		fmt.Println("Error uploading logs: ", err)
-		vt.printLogs(logPath)
 	} else {
-		fmt.Println("gcloud output: ", out)
+		fmt.Printf("No logs found in %s; skipping upload\n", logPath)
 	}
 	return nil
+}
+
+func (vt *Tester) hasFiles(dir string) bool {
+	found := false
+	_ = vt.rnr.Walk(dir, func(path string, info fs.FileInfo, err error) error {
+		if err != nil || info == nil || info.IsDir() {
+			return nil
+		}
+		found = true
+		return filepath.SkipAll
+	})
+	return found
 }
 
 func (vt *Tester) asyncUploadCassettes(version provider.Version, branch string, w *fsnotify.Watcher) error {
@@ -791,13 +894,15 @@ func collectResult(output string) Result {
 	results["PANIC"] = testPanicExpression.FindAllString(output, -1)
 	sort.Strings(results["PANIC"])
 
-	buildFailuresMatches := buildFailedExpression.FindAllStringSubmatch(output, -1)
-	for _, submatches := range buildFailuresMatches {
+	buildFailureSet := make(map[string]struct{})
+	for _, submatches := range buildFailedExpression.FindAllStringSubmatch(output, -1) {
 		if len(submatches) == 2 {
-			results["BUILD_FAILURE"] = append(results["BUILD_FAILURE"], filepath.Base(submatches[1]))
+			buildFailureSet[filepath.Base(submatches[1])] = struct{}{}
 		}
 	}
-	sort.Strings(results["BUILD_FAILURE"])
+	if len(buildFailureSet) > 0 {
+		results["BUILD_FAILURE"] = slices.Sorted(maps.Keys(buildFailureSet))
+	}
 
 	subtestResults := make(map[string][]string, 3)
 	for _, kind := range []string{"FAIL", "PASS", "SKIP"} {

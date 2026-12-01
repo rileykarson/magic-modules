@@ -1,5 +1,5 @@
 {{define "RecordReplayRows" -}}
-| Recording Mode | Findings | Test Name |
+| {{or .ModeColumnHeader "Recording Mode"}} | Findings | Test Name |
 | :--- | :--- | :--- |
 {{range .TestRows -}}
 | {{symbol .RecordingStatus}}{{if .RecordingErrorUrl}}&nbsp;[Error]({{.RecordingErrorUrl}}){{end}}{{if .RecordingLogUrl}}{{if .RecordingErrorUrl}}&nbsp;·&nbsp;{{else}}&nbsp;{{end}}[Log]({{.RecordingLogUrl}}){{end}} | {{findings .}} | {{if .NightlyTestUrl}}[{{.DisplayName}}]({{.NightlyTestUrl}}){{else}}{{.DisplayName}}{{end}} |
