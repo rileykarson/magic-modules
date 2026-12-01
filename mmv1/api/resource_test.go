@@ -1491,6 +1491,150 @@ func TestResourceValidateApiVersions(t *testing.T) {
 			t.Errorf("Validate() = %v, want error containing invalid provider version \"v1\"", errs)
 		}
 	})
+
+	t.Run("ibv_only valid when api_version and product interface_based_version_url are set", func(t *testing.T) {
+		t.Parallel()
+		r := baseResource(map[string]string{
+			"ga": "2026-11-01",
+		})
+		r.IBVOnly = true
+		r.ProductMetadata = &api.Product{
+			Name:                     "Compute",
+			InterfaceBasedVersionUrl: "https://compute.googleapis.com/compute/v1/",
+		}
+		if errs := r.Validate(); len(errs) != 0 {
+			t.Errorf("Validate() returned unexpected errors: %v", errs)
+		}
+	})
+
+	t.Run("ibv_only without api_version fails validation", func(t *testing.T) {
+		t.Parallel()
+		r := baseResource(nil)
+		r.IBVOnly = true
+		r.ProductMetadata = &api.Product{
+			Name:                     "Compute",
+			InterfaceBasedVersionUrl: "https://compute.googleapis.com/compute/v1/",
+		}
+		errs := r.Validate()
+		if len(errs) != 1 || !strings.Contains(errs[0].Error(), "requires `api_version` to be set") {
+			t.Errorf("Validate() = %v, want error requiring api_version", errs)
+		}
+	})
+
+	t.Run("ibv_only without product interface_based_version_url fails validation", func(t *testing.T) {
+		t.Parallel()
+		r := baseResource(map[string]string{
+			"ga": "2026-11-01",
+		})
+		r.IBVOnly = true
+		r.ProductMetadata = &api.Product{
+			Name: "Compute",
+		}
+		errs := r.Validate()
+		if len(errs) != 1 || !strings.Contains(errs[0].Error(), "requires `interface_based_version_url` to be set") {
+			t.Errorf("Validate() = %v, want error requiring interface_based_version_url", errs)
+		}
+	})
+}
+
+func TestResourceIBVOnlyUrls(t *testing.T) {
+	t.Parallel()
+
+	prod := func(verName, verUrl, ibvUrl string) *api.Product {
+		return &api.Product{
+			Name:                     "Compute",
+			InterfaceBasedVersionUrl: ibvUrl,
+			Version: &product.Version{
+				Name:    verName,
+				BaseUrl: verUrl,
+			},
+		}
+	}
+
+	cases := []struct {
+		description string
+		resource    api.Resource
+		wantUseIBV  bool
+		wantBaseUrl string
+		wantSelfUrl string
+		wantDelUrl  string
+	}{
+		{
+			description: "non-ibv_only resource with api_version uses version BaseUrl in beta",
+			resource: api.Resource{
+				BaseUrl:           "projects/{{project}}/regions/{{region}}/addresses",
+				TargetVersionName: "beta",
+				ApiVersions:       map[string]string{"ga": "2026-11-01"},
+				IBVOnly:           false,
+				ProductMetadata:   prod("beta", "https://compute.googleapis.com/compute/beta/", "https://compute.googleapis.com/compute/v1/"),
+			},
+			wantUseIBV:  false,
+			wantBaseUrl: "https://compute.googleapis.com/compute/beta/",
+			wantSelfUrl: "https://compute.googleapis.com/compute/beta/projects/{{project}}/regions/{{region}}/addresses/{{name}}",
+			wantDelUrl:  "https://compute.googleapis.com/compute/beta/projects/{{project}}/regions/{{region}}/addresses/{{name}}",
+		},
+		{
+			description: "ibv_only resource with ga api_version uses InterfaceBasedVersionUrl in beta",
+			resource: api.Resource{
+				BaseUrl:           "projects/{{project}}/regions/{{region}}/addresses",
+				TargetVersionName: "beta",
+				ApiVersions:       map[string]string{"ga": "2026-11-01"},
+				IBVOnly:           true,
+				ProductMetadata:   prod("beta", "https://compute.googleapis.com/compute/beta/", "https://compute.googleapis.com/compute/v1/"),
+			},
+			wantUseIBV:  true,
+			wantBaseUrl: "https://compute.googleapis.com/compute/v1/",
+			wantSelfUrl: "https://compute.googleapis.com/compute/v1/projects/{{project}}/regions/{{region}}/addresses/{{name}}",
+			wantDelUrl:  "https://compute.googleapis.com/compute/v1/projects/{{project}}/regions/{{region}}/addresses/{{name}}",
+		},
+		{
+			description: "ibv_only resource with ga api_version uses InterfaceBasedVersionUrl in nightly",
+			resource: api.Resource{
+				BaseUrl:           "projects/{{project}}/regions/{{region}}/addresses",
+				TargetVersionName: "nightly",
+				ApiVersions:       map[string]string{"ga": "2026-11-01"},
+				IBVOnly:           true,
+				ProductMetadata:   prod("nightly", "https://compute.googleapis.com/compute/alpha/", "https://compute.googleapis.com/compute/v1/"),
+			},
+			wantUseIBV:  true,
+			wantBaseUrl: "https://compute.googleapis.com/compute/v1/",
+			wantSelfUrl: "https://compute.googleapis.com/compute/v1/projects/{{project}}/regions/{{region}}/addresses/{{name}}",
+			wantDelUrl:  "https://compute.googleapis.com/compute/v1/projects/{{project}}/regions/{{region}}/addresses/{{name}}",
+		},
+		{
+			description: "ibv_only resource with beta-only api_version does not use InterfaceBasedVersionUrl in ga",
+			resource: api.Resource{
+				BaseUrl:           "projects/{{project}}/regions/{{region}}/addresses",
+				TargetVersionName: "ga",
+				ApiVersions:       map[string]string{"beta": "2026-11-01"},
+				IBVOnly:           true,
+				ProductMetadata:   prod("ga", "https://compute.googleapis.com/compute/v1/", "https://compute.googleapis.com/compute/v1/"),
+			},
+			wantUseIBV:  false,
+			wantBaseUrl: "https://compute.googleapis.com/compute/v1/",
+			wantSelfUrl: "https://compute.googleapis.com/compute/v1/projects/{{project}}/regions/{{region}}/addresses/{{name}}",
+			wantDelUrl:  "https://compute.googleapis.com/compute/v1/projects/{{project}}/regions/{{region}}/addresses/{{name}}",
+		},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.description, func(t *testing.T) {
+			t.Parallel()
+			if got := tc.resource.UseInterfaceBasedVersionUrl(); got != tc.wantUseIBV {
+				t.Errorf("UseInterfaceBasedVersionUrl() = %v, want %v", got, tc.wantUseIBV)
+			}
+			if got := tc.resource.ProductBaseUrl(); got != tc.wantBaseUrl {
+				t.Errorf("ProductBaseUrl() = %q, want %q", got, tc.wantBaseUrl)
+			}
+			if got := tc.resource.SelfLinkUrl(); got != tc.wantSelfUrl {
+				t.Errorf("SelfLinkUrl() = %q, want %q", got, tc.wantSelfUrl)
+			}
+			if got := tc.resource.DeleteUrlTemplate(); got != tc.wantDelUrl {
+				t.Errorf("DeleteUrlTemplate() = %q, want %q", got, tc.wantDelUrl)
+			}
+		})
+	}
 }
 
 func TestMergeApiVersions(t *testing.T) {

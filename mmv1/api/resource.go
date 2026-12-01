@@ -470,6 +470,11 @@ type Resource struct {
 	// Map of provider version (e.g. ga, beta, nightly) to the MV API version
 	// string to be attached in all request headers.
 	ApiVersions map[string]string `yaml:"api_version,omitempty"`
+
+	// If true, requests for this resource use the product's
+	// InterfaceBasedVersionUrl across all provider versions whenever
+	// ApiVersion is set, instead of the version-specific product BaseUrl.
+	IBVOnly bool `yaml:"ibv_only,omitempty"`
 }
 
 type TestConfig struct {
@@ -680,6 +685,15 @@ func (r *Resource) Validate() (es []error) {
 		}
 	}
 
+	if r.IBVOnly {
+		if len(r.ApiVersions) == 0 {
+			es = append(es, fmt.Errorf("`ibv_only: true` on resource %s requires `api_version` to be set", r.Name))
+		}
+		if r.ProductMetadata != nil && r.ProductMetadata.InterfaceBasedVersionUrl == "" {
+			es = append(es, fmt.Errorf("`ibv_only: true` on resource %s requires `interface_based_version_url` to be set on product %s", r.Name, r.ProductMetadata.Name))
+		}
+	}
+
 	for _, property := range google.Concat(r.AllProperties(), r.VirtualFields) {
 		es = append(es, property.Validate(r.Name)...)
 	}
@@ -780,6 +794,22 @@ func (r Resource) ApiVersion() string {
 		}
 	}
 	return ""
+}
+
+// UseInterfaceBasedVersionUrl reports whether this resource should send
+// requests to the product's InterfaceBasedVersionUrl instead of the
+// version-specific BaseUrl.
+func (r Resource) UseInterfaceBasedVersionUrl() bool {
+	return r.IBVOnly && r.ApiVersion() != ""
+}
+
+// ProductBaseUrl returns the product base URL for this resource, using
+// InterfaceBasedVersionUrl when UseInterfaceBasedVersionUrl is true.
+func (r Resource) ProductBaseUrl() string {
+	if r.UseInterfaceBasedVersionUrl() && r.ProductMetadata != nil && r.ProductMetadata.InterfaceBasedVersionUrl != "" {
+		return r.ProductMetadata.InterfaceBasedVersionUrl
+	}
+	return r.ProductMetadata.Version.BaseUrl
 }
 
 func extractVersionFromBaseUrl(baseUrl string) string {
@@ -1483,7 +1513,7 @@ func (r *Resource) populateMaxVersionSchema() {
 // In newer resources there is much less standardisation in terms of value.
 // Generally for them though, it's the product.base_url + resource.name
 func (r Resource) SelfLinkUrl() string {
-	s := []string{r.ProductMetadata.Version.BaseUrl, r.SelfLinkUri()}
+	s := []string{r.ProductBaseUrl(), r.SelfLinkUri()}
 	return strings.Join(s, "")
 }
 
@@ -1501,7 +1531,7 @@ func (r Resource) SelfLinkUri() string {
 }
 
 func (r Resource) CollectionUrl() string {
-	s := []string{r.ProductMetadata.Version.BaseUrl, r.collectionUri()}
+	s := []string{r.ProductBaseUrl(), r.collectionUri()}
 	return strings.Join(s, "")
 }
 
@@ -2136,7 +2166,7 @@ func (r Resource) IamImportFormat() string {
 	importFormat := r.IamImportFormatTemplate()
 
 	importFormat = iamFieldMarkerRegexp.ReplaceAllString(importFormat, "%s")
-	return strings.ReplaceAll(importFormat, r.ProductMetadata.Version.BaseUrl, "")
+	return strings.ReplaceAll(importFormat, r.ProductBaseUrl(), "")
 }
 
 func (r Resource) IamImportParams() []string {
@@ -2268,7 +2298,7 @@ func (r Resource) ListUrlTemplate() string {
 }
 
 func (r Resource) DeleteUrlTemplate() string {
-	return fmt.Sprintf("%s%s", r.ProductMetadata.Version.BaseUrl, r.DeleteUri())
+	return fmt.Sprintf("%s%s", r.ProductBaseUrl(), r.DeleteUri())
 }
 
 func (r Resource) LastNestedQueryKey() string {

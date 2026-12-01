@@ -66,12 +66,29 @@ func BaseUrl(product registry.Product, config *Config) string {
 		u = product.RepUrl
 	}
 
+	return applyBaseUrlModifiers(u, config)
+}
+
+// InterfaceBasedVersionUrl returns the interface-based versioning (IBV) base URL
+// for a product taking into account custom endpoints, mTLS, and universe domain.
+// Falls back to BaseUrl if InterfaceBasedVersionUrl is not set on the product.
+func InterfaceBasedVersionUrl(product registry.Product, config *Config) string {
+	if product.InterfaceBasedVersionUrl == "" {
+		return BaseUrl(product, config)
+	}
+	if v := config.CustomEndpoints[product.CustomEndpointField]; v != "" {
+		return v
+	}
+
+	return applyBaseUrlModifiers(product.InterfaceBasedVersionUrl, config)
+}
+
+func applyBaseUrlModifiers(u string, config *Config) string {
 	if config.IsMtls {
 		u = GetMtlsEndpoint(u)
 	}
 	if config.UniverseDomain != "" && config.UniverseDomain != "googleapis.com" {
 		u = strings.ReplaceAll(u, "googleapis.com", config.UniverseDomain)
 	}
-
 	return u
 }

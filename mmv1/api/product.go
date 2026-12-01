@@ -53,6 +53,11 @@ type Product struct {
 	// The API versions of this product
 	Versions []*product.Version
 
+	// InterfaceBasedVersionUrl is the base URL used for interface-based
+	// versioning (IBV) requests across all provider versions when a resource
+	// sets ibv_only: true and has api_version set.
+	InterfaceBasedVersionUrl string `yaml:"interface_based_version_url,omitempty"`
+
 	// The service name from CAI asset name, e.g. bigtable.googleapis.com.
 	CaiAssetService string `yaml:"cai_asset_service,omitempty"`
 
@@ -126,6 +131,12 @@ func (p *Product) Validate() {
 
 	for _, v := range p.Versions {
 		v.Validate(p.Name)
+	}
+
+	if p.InterfaceBasedVersionUrl != "" {
+		if n := len(google.ExtractTemplateVariables(p.InterfaceBasedVersionUrl)); n > 1 {
+			log.Fatalf("`interface_based_version_url` %q for product %s must contain at most one template variable (e.g. {{location}} or {{region}}), found %d", p.InterfaceBasedVersionUrl, p.Name, n)
+		}
 	}
 
 	if p.RepByDefault {
