@@ -82,8 +82,9 @@ jobs:
       # Go only refreshes a cache entry's mtime on read when it is >=1h old
       # (cmd/go/internal/cache.mtimeInterval). Backdating restored action entries
       # to 2h ago ensures every entry accessed or written during this run gets an
-      # mtime newer than the 1h-ago marker, while staying well under Go's 5-day
-      # internal Trim() cutoff.
+      # mtime newer than the 1h-ago marker, while updating trim.txt prevents Go's
+      # 5-day internal Trim() from deleting aged *-d entries mid-job (e.g. on a
+      # 5-7 day old cache) before later steps like `make lint` use them.
       - name: Backdate restored Go build cache
         if: github.event_name == 'push'
         run: |
@@ -93,7 +94,9 @@ jobs:
           touch -d "@$((NOW - 3600))" "${RUNNER_TEMP}/go-cache-marker"
           if [ -d "$GOCACHE" ]; then
             (
+              export LC_ALL=C
               cd "$GOCACHE"
+              printf '%s' "$NOW" > trim.txt
               find . -mindepth 2 -maxdepth 2 -type f -path './[0-9a-f][0-9a-f]/*-a' \
                 -exec touch -d "@$((NOW - 7200))" {} +
             )
