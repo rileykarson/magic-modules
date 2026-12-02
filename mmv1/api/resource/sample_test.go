@@ -292,3 +292,236 @@ func TestSample_PruneUnusedInheritedVars(t *testing.T) {
 		t.Errorf("expected opt_only_step0 to be pruned from step 1 TestContextVars, got %v", s.Steps[1].TestContextVars)
 	}
 }
+
+func TestSample_PruneUnusedInheritedTestEnvVars(t *testing.T) {
+	t.Parallel()
+
+	sysfs := fstest.MapFS{
+		"templates/with_org.tf.tmpl": &fstest.MapFile{
+			Data: []byte(`resource "google_pubsub_topic" "{{$.PrimaryResourceId}}" {
+  name    = "{{index $.ResourceIdVars "topic_id"}}"
+  project = "{{index $.TestEnvVars "project"}}"
+  labels = {
+    org = "{{index $.TestEnvVars "org_id"}}"
+  }
+}
+`),
+		},
+		"templates/with_org_and_billing.tf.tmpl": &fstest.MapFile{
+			Data: []byte(`resource "google_pubsub_topic" "{{$.PrimaryResourceId}}" {
+  name    = "{{index $.ResourceIdVars "topic_id"}}"
+  project = "{{index $.TestEnvVars "project"}}"
+  labels = {
+    org     = "{{index $.TestEnvVars "org_id"}}"
+    billing = "{{index $.TestEnvVars "billing_account"}}"
+  }
+}
+`),
+		},
+		"templates/project_only.tf.tmpl": &fstest.MapFile{
+			Data: []byte(`resource "google_pubsub_topic" "{{$.PrimaryResourceId}}" {
+  name    = "{{index $.ResourceIdVars "topic_id"}}"
+  project = "{{index $.TestEnvVars "project"}}"
+}
+`),
+		},
+		"templates/no_env.tf.tmpl": &fstest.MapFile{
+			Data: []byte(`resource "google_pubsub_topic" "{{$.PrimaryResourceId}}" {
+  name = "{{index $.ResourceIdVars "topic_id"}}"
+}
+`),
+		},
+	}
+
+	t.Run("prunes unused inherited env vars per step without mutating sample or siblings", func(t *testing.T) {
+		t.Parallel()
+
+		s := &resource.Sample{
+			Name:              "topic_env_prune",
+			PrimaryResourceId: "primary",
+			ConfigPath:        "templates/with_org.tf.tmpl",
+			ResourceIdVars:    map[string]string{"topic_id": "my-topic"},
+			TestEnvVars: map[string]string{
+				"project":     "PROJECT_NAME",
+				"org_id":      "ORG_ID",
+				"iam_project": "PROJECT_NAME",
+			},
+			Steps: []*resource.Step{
+				{},
+				{ConfigPath: "templates/project_only.tf.tmpl"},
+				{ConfigPath: "templates/no_env.tf.tmpl"},
+			},
+		}
+
+		for i, st := range s.Steps {
+			st.Name = s.Name
+			st.PrimaryResourceId = s.PrimaryResourceId
+			st.InheritFromSample(s)
+			st.SetHCLText(sysfs)
+			if i == 0 {
+				st.IamHCLText = `consumer_project = "%{iam_project}"`
+			}
+			st.PruneUnusedInheritedVars()
+		}
+
+		if errs := s.Validate("Topic"); len(errs) != 0 {
+			t.Fatalf("Sample.Validate() unexpected errors: %v", errs)
+		}
+
+		wantSampleEnv := map[string]string{
+			"project":     "PROJECT_NAME",
+			"org_id":      "ORG_ID",
+			"iam_project": "PROJECT_NAME",
+		}
+		if diff := cmp.Diff(wantSampleEnv, s.TestEnvVars); diff != "" {
+			t.Errorf("Sample.TestEnvVars mutated (-want +got):\n%s", diff)
+		}
+
+		wantStep0Env := map[string]string{
+			"project":     "PROJECT_NAME",
+			"org_id":      "ORG_ID",
+			"iam_project": "PROJECT_NAME",
+		}
+		if diff := cmp.Diff(wantStep0Env, s.Steps[0].TestEnvVars); diff != "" {
+			t.Errorf("step 0 TestEnvVars mismatch (-want +got):\n%s", diff)
+		}
+
+		wantStep1Env := map[string]string{
+			"project": "PROJECT_NAME",
+		}
+		if diff := cmp.Diff(wantStep1Env, s.Steps[1].TestEnvVars); diff != "" {
+			t.Errorf("step 1 TestEnvVars mismatch (-want +got):\n%s", diff)
+		}
+
+		if len(s.Steps[2].TestEnvVars) != 0 {
+			t.Errorf("step 2 TestEnvVars = %v, want empty map", s.Steps[2].TestEnvVars)
+		}
+
+		// Step 2 has no remaining TestEnvVars and must render cleanly for OiCS.
+		s.Steps[2].SetOiCSHCLText(sysfs)
+		if !strings.Contains(s.Steps[2].OicsHCLText, `name = "my-topic-${local.name_suffix}"`) {
+			t.Errorf("step 2 OicsHCLText unexpected:\n%s", s.Steps[2].OicsHCLText)
+		}
+	})
+
+	t.Run("explicit step-level unused test_env_vars are preserved for Step.Validate", func(t *testing.T) {
+		t.Parallel()
+
+		s := &resource.Sample{
+			Name:              "topic_explicit_env",
+			PrimaryResourceId: "primary",
+			ConfigPath:        "templates/with_org_and_billing.tf.tmpl",
+			ResourceIdVars:    map[string]string{"topic_id": "my-topic"},
+			TestEnvVars: map[string]string{
+				"project":         "PROJECT_NAME",
+				"org_id":          "ORG_ID",
+				"billing_account": "BILLING_ACCT",
+			},
+			Steps: []*resource.Step{
+				{},
+				{
+					Name:       "topic_explicit_env_step1",
+					ConfigPath: "templates/project_only.tf.tmpl",
+					TestEnvVars: map[string]string{
+						"org_id":            "ORG_TARGET",
+						"step_only_billing": "BILLING_ACCT",
+					},
+				},
+			},
+		}
+
+		for _, st := range s.Steps {
+			if st.Name == "" {
+				st.Name = s.Name
+			}
+			st.PrimaryResourceId = s.PrimaryResourceId
+			st.InheritFromSample(s)
+			st.SetHCLText(sysfs)
+			st.PruneUnusedInheritedVars()
+		}
+
+		wantStep1Env := map[string]string{
+			"project":           "PROJECT_NAME",
+			"org_id":            "ORG_TARGET",
+			"step_only_billing": "BILLING_ACCT",
+		}
+		if diff := cmp.Diff(wantStep1Env, s.Steps[1].TestEnvVars); diff != "" {
+			t.Errorf("step 1 TestEnvVars mismatch (-want +got):\n%s", diff)
+		}
+
+		errs := s.Validate("Topic")
+		got := make([]string, len(errs))
+		for i, err := range errs {
+			got[i] = err.Error()
+		}
+		want := []string{
+			`unused variable "org_id" in 'test_env_vars' for step "topic_explicit_env_step1" in sample "topic_explicit_env" of resource "Topic"`,
+			`unused variable "step_only_billing" in 'test_env_vars' for step "topic_explicit_env_step1" in sample "topic_explicit_env" of resource "Topic"`,
+		}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("Sample.Validate() errors mismatch (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("unused sample-level test_env_vars still fail Sample.Validate after pruning", func(t *testing.T) {
+		t.Parallel()
+
+		s := &resource.Sample{
+			Name:              "topic_unused_sample_env",
+			PrimaryResourceId: "primary",
+			ConfigPath:        "templates/project_only.tf.tmpl",
+			ResourceIdVars:    map[string]string{"topic_id": "my-topic"},
+			TestEnvVars: map[string]string{
+				"project":        "PROJECT_NAME",
+				"never_used_env": "ORG_ID",
+			},
+			Steps: []*resource.Step{
+				{},
+				{ConfigPath: "templates/no_env.tf.tmpl"},
+			},
+		}
+
+		for _, st := range s.Steps {
+			st.Name = s.Name
+			st.PrimaryResourceId = s.PrimaryResourceId
+			st.InheritFromSample(s)
+			st.SetHCLText(sysfs)
+			st.PruneUnusedInheritedVars()
+		}
+
+		if _, ok := s.Steps[0].TestEnvVars["never_used_env"]; ok {
+			t.Errorf("expected never_used_env to be pruned from step 0 TestEnvVars, got %v", s.Steps[0].TestEnvVars)
+		}
+		if len(s.Steps[1].TestEnvVars) != 0 {
+			t.Errorf("expected step 1 TestEnvVars to be empty, got %v", s.Steps[1].TestEnvVars)
+		}
+		if _, ok := s.TestEnvVars["never_used_env"]; !ok {
+			t.Errorf("expected Sample.TestEnvVars to retain never_used_env, got %v", s.TestEnvVars)
+		}
+
+		errs := s.Validate("Topic")
+		if len(errs) != 1 || !strings.Contains(errs[0].Error(), `unused variable "never_used_env" in 'test_env_vars' for sample "topic_unused_sample_env"`) {
+			t.Errorf("Sample.Validate() = %v, want single unused never_used_env sample error", errs)
+		}
+	})
+
+	t.Run("unloaded step does not prune inherited test_env_vars", func(t *testing.T) {
+		t.Parallel()
+
+		s := &resource.Sample{
+			Name:              "topic_unloaded",
+			PrimaryResourceId: "primary",
+			TestEnvVars:       map[string]string{"org_id": "ORG_ID"},
+			Steps:             []*resource.Step{{Name: "beta_step", MinVersion: "beta"}},
+		}
+
+		st := s.Steps[0]
+		st.InheritFromSample(s)
+		st.PruneUnusedInheritedVars()
+
+		wantEnv := map[string]string{"org_id": "ORG_ID"}
+		if diff := cmp.Diff(wantEnv, st.TestEnvVars); diff != "" {
+			t.Errorf("unloaded step TestEnvVars mismatch (-want +got):\n%s", diff)
+		}
+	})
+}

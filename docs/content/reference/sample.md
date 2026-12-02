@@ -33,7 +33,7 @@ These attributes are defined once for an entire sample.
 
 You can also specify `config_path`, `resource_id_vars`, `vars`, `test_env_vars`, `test_vars_overrides`, `oics_vars_overrides`, and `ignore_read_extra` at the top `sample` level. Steps inherit these defaults and override any keys they specify (`ignore_read_extra` merges without duplicates).
 
-* Sample-inherited variables in `vars`, `resource_id_vars`, and `test_vars_overrides` that are not referenced by a particular step's rendered test HCL are automatically pruned from that step's generated `context` map (so multi-step samples with different `.tf.tmpl` files do not fail per-step unused-variable checks). Sample validation still fails if a sample-level variable is unused across every loaded step.
+* Sample-inherited variables in `vars`, `resource_id_vars`, `test_env_vars`, and `test_vars_overrides` that are not referenced by a particular step's rendered test HCL are automatically pruned from that step's generated `context` map (so multi-step samples with different `.tf.tmpl` files do not fail per-step unused-variable checks). Sample validation still fails if a sample-level variable is unused across every loaded step.
 
 ---
 

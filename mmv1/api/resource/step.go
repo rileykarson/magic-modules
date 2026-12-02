@@ -299,8 +299,8 @@ func (s *Step) InheritFromSample(sample *Sample) {
 }
 
 // PruneUnusedInheritedVars drops sample-inherited variables that did not
-// survive into s.TestHCLText or s.IamHCLText from s.TestContextVars so steps
-// with omitted branches do not emit dead context entries.
+// survive into s.TestHCLText or s.IamHCLText from s.TestContextVars and
+// s.TestEnvVars so steps with omitted branches do not emit dead context entries.
 func (s *Step) PruneUnusedInheritedVars() {
 	if !s.hclLoaded {
 		return
@@ -323,6 +323,11 @@ func (s *Step) PruneUnusedInheritedVars() {
 	for k := range s.inheritedTestVarsOverrides {
 		if !used[k] {
 			delete(s.TestContextVars, k)
+		}
+	}
+	for k := range s.inheritedTestEnvVars {
+		if !used[k] {
+			delete(s.TestEnvVars, k)
 		}
 	}
 }
