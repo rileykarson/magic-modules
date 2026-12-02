@@ -112,7 +112,7 @@ type fakeVCRRunner struct {
 	mu          sync.Mutex
 	goListOut   string
 	replayOut   string
-	noTestsDirs map[string]bool
+	dirOutputs  map[string]string
 	goTestCalls []string
 }
 
@@ -145,11 +145,11 @@ func (f *fakeVCRRunner) Run(name string, args []string, env map[string]string) (
 			}
 		}
 		if runFlag == "-run=TestAcc" {
-			return "", fmt.Errorf("exit status 1:\n%s", f.replayOut)
+			return f.replayOut, fmt.Errorf("error running go: exit status 1\nstdout:\n%sstderr:\n", f.replayOut)
 		}
 		f.goTestCalls = append(f.goTestCalls, args[1]+" "+runFlag)
-		if f.noTestsDirs[args[1]] {
-			return fmt.Sprintf("testing: warning: no tests to run\nPASS\nok  \t%s\t0.01s [no tests to run]\n", args[1]), nil
+		if out, ok := f.dirOutputs[args[1]]; ok {
+			return out, nil
 		}
 		testName := strings.TrimSuffix(strings.TrimPrefix(runFlag, "-run="), "$")
 		return fmt.Sprintf("--- PASS: %s (1.00s)\nok  \t%s\t1.00s\n", testName, args[1]), nil
@@ -191,6 +191,16 @@ ok  	github.com/hashicorp/terraform-provider-google-beta/google-beta/services/st
 	}
 
 	replayRes, _ := vt.Run(RunOptions{Mode: Replaying, Version: provider.Beta})
+	wantDirs := map[testDirKey]string{
+		{provider.Beta, "TestAccAlloydbBackup_basic"}:    "github.com/hashicorp/terraform-provider-google-beta/google-beta/services/alloydb",
+		{provider.Beta, "TestAccAlloydbInstance_update"}: "github.com/hashicorp/terraform-provider-google-beta/google-beta/services/alloydb",
+		{provider.Beta, "TestAccComputeInstance_basic"}:  "github.com/hashicorp/terraform-provider-google-beta/google-beta/services/compute",
+		{provider.Beta, "TestAccStorageBucket_basic"}:    "github.com/hashicorp/terraform-provider-google-beta/google-beta/services/storage",
+	}
+	if diff := cmp.Diff(wantDirs, vt.testDirs); diff != "" {
+		t.Errorf("recorded testDirs diff (-want +got):\n%s", diff)
+	}
+
 	recordRes, err := vt.RunParallel(RunOptions{
 		Mode:    Recording,
 		Version: provider.Beta,
@@ -218,7 +228,14 @@ ok  	github.com/hashicorp/terraform-provider-google-beta/google-beta/services/st
 
 func TestRunParallel_FallbackWhenTestDirNotRecorded(t *testing.T) {
 	rnr := &fakeVCRRunner{
-		noTestsDirs: map[string]bool{"./google-beta/services/servicetwo": true},
+		dirOutputs: map[string]string{
+			// Omit trailing newlines across invocations and include a truncated
+			// output with no package summary to verify per-invocation isolation
+			// and newline guarding.
+			"./google-beta/services/serviceone":   "--- PASS: TestAccUnmatched_basic (1.00s)\nok  \t./google-beta/services/serviceone\t1.00s",
+			"./google-beta/services/servicetwo":   "testing: warning: no tests to run\nPASS\nok  \t./google-beta/services/servicetwo\t0.01s [no tests to run]",
+			"./google-beta/services/servicethree": "--- FAIL: TestAccTruncated_basic (1.00s)",
+		},
 	}
 	vt, err := NewTester(nil, "ci-vcr-cassettes", "ci-vcr-logs", rnr, false)
 	if err != nil {
@@ -226,10 +243,10 @@ func TestRunParallel_FallbackWhenTestDirNotRecorded(t *testing.T) {
 	}
 	vt.SetRepoPath(provider.Beta, "tpgb")
 
-	_, err = vt.RunParallel(RunOptions{
+	res, err := vt.RunParallel(RunOptions{
 		Mode:     Recording,
 		Version:  provider.Beta,
-		TestDirs: []string{"./google-beta/services/serviceone", "./google-beta/services/servicetwo"},
+		TestDirs: []string{"./google-beta/services/serviceone", "./google-beta/services/servicetwo", "./google-beta/services/servicethree"},
 		Tests:    []string{"TestAccUnmatched_basic"},
 	})
 	if err != nil {
@@ -239,10 +256,24 @@ func TestRunParallel_FallbackWhenTestDirNotRecorded(t *testing.T) {
 	sort.Strings(rnr.goTestCalls)
 	wantFallbackCalls := []string{
 		"./google-beta/services/serviceone -run=TestAccUnmatched_basic$",
+		"./google-beta/services/servicethree -run=TestAccUnmatched_basic$",
 		"./google-beta/services/servicetwo -run=TestAccUnmatched_basic$",
 	}
 	if diff := cmp.Diff(wantFallbackCalls, rnr.goTestCalls); diff != "" {
 		t.Errorf("RunParallel fallback calls diff (-want +got):\n%s", diff)
+	}
+	wantResult := Result{
+		PassedTests: []string{"TestAccUnmatched_basic"},
+		FailedTests: []string{"TestAccTruncated_basic"},
+	}
+	if diff := cmp.Diff(wantResult, res); diff != "" {
+		t.Errorf("RunParallel Result diff (-want +got):\n%s", diff)
+	}
+	wantDirs := map[testDirKey]string{
+		{provider.Beta, "TestAccUnmatched_basic"}: "./google-beta/services/serviceone",
+	}
+	if diff := cmp.Diff(wantDirs, vt.testDirs); diff != "" {
+		t.Errorf("recorded testDirs diff (-want +got):\n%s", diff)
 	}
 
 	rnr.goTestCalls = nil

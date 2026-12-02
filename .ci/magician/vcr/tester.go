@@ -55,18 +55,23 @@ type logKey struct {
 	version provider.Version
 }
 
+type testDirKey struct {
+	version provider.Version
+	test    string
+}
+
 type Tester struct {
-	env            map[string]string                      // shared environment variables for running tests
-	rnr            ExecRunner                             // for running commands and manipulating files
-	cassetteBucket string                                 // name of GCS bucket to store cassettes
-	logBucket      string                                 // name of GCS bucket to store logs
-	baseDir        string                                 // the directory in which this tester was created
-	saKeyPath      string                                 // where sa_key.json is relative to baseDir
-	cassettePaths  map[provider.Version]string            // where cassettes are relative to baseDir by version
-	logPaths       map[logKey]string                      // where logs are relative to baseDir by version and mode
-	repoPaths      map[provider.Version]string            // relative paths of already cloned repos by version
-	testDirs       map[provider.Version]map[string]string // package path by test name recorded from Run output by version
-	logMu          sync.Mutex                             // protects concurrent read/write to per-test build logs
+	env            map[string]string           // shared environment variables for running tests
+	rnr            ExecRunner                  // for running commands and manipulating files
+	cassetteBucket string                      // name of GCS bucket to store cassettes
+	logBucket      string                      // name of GCS bucket to store logs
+	baseDir        string                      // the directory in which this tester was created
+	saKeyPath      string                      // where sa_key.json is relative to baseDir
+	cassettePaths  map[provider.Version]string // where cassettes are relative to baseDir by version
+	logPaths       map[logKey]string           // where logs are relative to baseDir by version and mode
+	repoPaths      map[provider.Version]string // relative paths of already cloned repos by version
+	testDirs       map[testDirKey]string       // package path by version and test name recorded from test output
+	logMu          sync.Mutex                  // protects concurrent read/write to per-test build logs
 
 	// the following are for async upload cassettes
 	enableAsyncUploadCassettes bool
@@ -150,7 +155,7 @@ func NewTester(env map[string]string, cassetteBucket, logBucket string, rnr Exec
 		cassettePaths:  make(map[provider.Version]string, provider.NumVersions),
 		logPaths:       make(map[logKey]string, provider.NumVersions*numModes),
 		repoPaths:      make(map[provider.Version]string, provider.NumVersions),
-		testDirs:       make(map[provider.Version]map[string]string, provider.NumVersions),
+		testDirs:       make(map[testDirKey]string),
 	}
 
 	if enableAsyncUpload {
@@ -236,15 +241,11 @@ func (vt *Tester) Run(opt RunOptions) (Result, error) {
 	if !ok {
 		return Result{}, fmt.Errorf("no repo cloned for version %s in %v", opt.Version, vt.repoPaths)
 	}
-	if err := vt.rnr.PushDir(repoPath); err != nil {
+	popDir, err := vt.pushDir(repoPath)
+	if err != nil {
 		return Result{}, err
 	}
-	poppedDir := false
-	defer func() {
-		if !poppedDir {
-			_ = vt.rnr.PopDir()
-		}
-	}()
+	defer popDir()
 	if len(opt.TestDirs) == 0 {
 		var err error
 		opt.TestDirs, err = vt.googleTestDirectory()
@@ -326,8 +327,7 @@ func (vt *Tester) Run(opt RunOptions) (Result, error) {
 		output = fmt.Sprintf("Error %s tests:\n%v", opt.Mode.Lower(), testErr)
 	}
 	// Leave repo directory.
-	poppedDir = true
-	if err := vt.rnr.PopDir(); err != nil {
+	if err := popDir(); err != nil {
 		return Result{}, err
 	}
 
@@ -358,15 +358,11 @@ func (vt *Tester) RunParallel(opt RunOptions) (Result, error) {
 	if !ok {
 		return Result{}, fmt.Errorf("no repo cloned for version %s in %v", opt.Version, vt.repoPaths)
 	}
-	if err := vt.rnr.PushDir(repoPath); err != nil {
+	popDir, err := vt.pushDir(repoPath)
+	if err != nil {
 		return Result{}, err
 	}
-	poppedDir := false
-	defer func() {
-		if !poppedDir {
-			_ = vt.rnr.PopDir()
-		}
-	}()
+	defer popDir()
 	targets, err := vt.resolveTestTargets(opt)
 	if err != nil {
 		return Result{}, err
@@ -418,14 +414,18 @@ func (vt *Tester) RunParallel(opt RunOptions) (Result, error) {
 	close(errs)
 
 	// Leave repo directory.
-	poppedDir = true
-	if err := vt.rnr.PopDir(); err != nil {
+	if err := popDir(); err != nil {
 		return Result{}, err
 	}
-	var output string
+	var sb strings.Builder
 	for otpt := range outputs {
-		output += otpt
+		vt.recordTestDirs(opt.Version, otpt)
+		sb.WriteString(otpt)
+		if otpt != "" && !strings.HasSuffix(otpt, "\n") {
+			sb.WriteByte('\n')
+		}
 	}
+	output := sb.String()
 	logFileName := filepath.Join(vt.baseDir, "testlogs", fmt.Sprintf("%s_test.log", opt.Mode.Lower()))
 	if err := vt.rnr.WriteFile(logFileName, output); err != nil {
 		return Result{}, err
@@ -437,7 +437,6 @@ func (vt *Tester) RunParallel(opt RunOptions) (Result, error) {
 			break
 		}
 	}
-	vt.recordTestDirs(opt.Version, output)
 	return collectResult(output), testErr
 }
 
@@ -706,33 +705,41 @@ func (vt *Tester) googleTestDirectory() ([]string, error) {
 	return testDirs, nil
 }
 
+func (vt *Tester) pushDir(dir string) (func() error, error) {
+	if err := vt.rnr.PushDir(dir); err != nil {
+		return nil, err
+	}
+	var popped bool
+	return func() error {
+		if popped {
+			return nil
+		}
+		popped = true
+		return vt.rnr.PopDir()
+	}, nil
+}
+
 type testRunTarget struct{ testDir, test string }
 
 func (vt *Tester) recordTestDirs(version provider.Version, output string) {
-	if vt.testDirs == nil {
-		vt.testDirs = make(map[provider.Version]map[string]string)
-	}
-	if vt.testDirs[version] == nil {
-		vt.testDirs[version] = make(map[string]string)
-	}
 	var pendingTests []string
-	for _, line := range strings.Split(output, "\n") {
+	for line := range strings.SplitSeq(output, "\n") {
 		if m := testResultsExpression.FindStringSubmatch(line); len(m) == 3 {
 			pendingTests = append(pendingTests, m[2])
 		} else if m := pkgSummaryExpression.FindStringSubmatch(line); len(m) == 2 {
 			for _, test := range pendingTests {
-				vt.testDirs[version][test] = m[1]
+				vt.testDirs[testDirKey{version, test}] = m[1]
 			}
-			pendingTests = nil
+			pendingTests = pendingTests[:0]
 		}
 	}
 }
 
 func (vt *Tester) resolveTestTargets(opt RunOptions) ([]testRunTarget, error) {
 	testDirs := opt.TestDirs
-	var targets []testRunTarget
+	targets := make([]testRunTarget, 0, len(opt.Tests))
 	for _, test := range opt.Tests {
-		if dir, ok := vt.testDirs[opt.Version][test]; ok {
+		if dir, ok := vt.testDirs[testDirKey{opt.Version, test}]; ok {
 			targets = append(targets, testRunTarget{testDir: dir, test: test})
 			continue
 		}
