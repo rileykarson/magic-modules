@@ -16,6 +16,8 @@ jobs:
   compile-and-unit-tests:
     name: unit-test-${{ inputs.repo }}
     runs-on: ubuntu-26.04
+    env:
+      RUNNER_IMAGE: ubuntu-26.04
     steps:
       - name: Download built artifacts
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -25,10 +27,11 @@ jobs:
 
       - name: Unzip the artifacts and delete the zip
         run: |
-          unzip artifacts/output.zip -d ./
+          unzip -q artifacts/output.zip -d ./
           rm artifacts/output.zip
 
       - name: Set up Go
+        id: setup-go
         uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
         with:
           go-version: '1.26.10'
@@ -40,29 +43,61 @@ jobs:
           terraform_version: '1.14.3'
           terraform_wrapper: false
 
-      - name: Restore Go cache
+      - name: Restore Go module cache
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         if: github.event_name != 'push'
         with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: ${{ runner.os }}-go-${{ inputs.repo }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
+          path: ~/go/pkg/mod
+          key: ${{ env.RUNNER_IMAGE }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ inputs.repo }}--mod-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: |
-            ${{ runner.os }}-go-${{ inputs.repo }}-${{ hashFiles('go.mod', 'go.sum') }}-
-            ${{ runner.os }}-go-${{ inputs.repo }}-
+            ${{ env.RUNNER_IMAGE }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ inputs.repo }}--mod-
 
-      - name: Cache Go on main
+      - name: Cache Go module cache on push
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         if: github.event_name == 'push'
         with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: ${{ runner.os }}-go-${{ inputs.repo }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
+          path: ~/go/pkg/mod
+          key: ${{ env.RUNNER_IMAGE }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ inputs.repo }}--mod-${{ hashFiles('go.mod', 'go.sum') }}
+
+      - name: Restore Go build cache
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        if: github.event_name != 'push'
+        with:
+          path: ~/.cache/go-build
+          key: ${{ env.RUNNER_IMAGE }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ inputs.repo }}--build-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
           restore-keys: |
-            ${{ runner.os }}-go-${{ inputs.repo }}-${{ hashFiles('go.mod', 'go.sum') }}-
-            ${{ runner.os }}-go-${{ inputs.repo }}-
+            ${{ env.RUNNER_IMAGE }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ inputs.repo }}--build-${{ hashFiles('go.mod', 'go.sum') }}-
+            ${{ env.RUNNER_IMAGE }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ inputs.repo }}--build-
+
+      - name: Cache Go build cache on push
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        if: github.event_name == 'push'
+        with:
+          path: ~/.cache/go-build
+          key: ${{ env.RUNNER_IMAGE }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ inputs.repo }}--build-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ env.RUNNER_IMAGE }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ inputs.repo }}--build-${{ hashFiles('go.mod', 'go.sum') }}-
+            ${{ env.RUNNER_IMAGE }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ inputs.repo }}--build-
+
+      # Go only refreshes a cache entry's mtime on read when it is >=1h old
+      # (cmd/go/internal/cache.mtimeInterval). Backdating restored action entries
+      # to 2h ago ensures every entry accessed or written during this run gets an
+      # mtime newer than the 1h-ago marker, while staying well under Go's 5-day
+      # internal Trim() cutoff.
+      - name: Backdate restored Go build cache
+        if: github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          GOCACHE="$(go env GOCACHE)"
+          NOW="$(date +%s)"
+          touch -d "@$((NOW - 3600))" "${RUNNER_TEMP}/go-cache-marker"
+          if [ -d "$GOCACHE" ]; then
+            (
+              cd "$GOCACHE"
+              find . -mindepth 2 -maxdepth 2 -type f -path './[0-9a-f][0-9a-f]/*-a' \
+                -exec touch -d "@$((NOW - 7200))" {} +
+            )
+          fi
 
       - name: Get dependencies
         run: |
@@ -83,3 +118,34 @@ jobs:
       - name: Documentation Check
         run: |
           make docscheck
+
+      # Delete unused action entries and sweep unreferenced data entries before
+      # Post Cache uploads ~/.cache/go-build. Sweeping *-d by reachability from
+      # surviving *-a entries preserves outputs deduplicated by cache.copyFile
+      # (which skips Chtimes) and handles cached executable *-d directories.
+      - name: Prune Go build cache
+        if: github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          GOCACHE="$(go env GOCACHE)"
+          MARKER="${RUNNER_TEMP}/go-cache-marker"
+          [ -d "$GOCACHE" ] || exit 0
+
+          echo "Go build cache before prune: $(du -sh "$GOCACHE" | cut -f1)"
+          LIVE_OUTS="${RUNNER_TEMP}/go-cache-live-outs.txt"
+          (
+            export LC_ALL=C
+            cd "$GOCACHE"
+            find . -mindepth 2 -maxdepth 2 -type f -path './[0-9a-f][0-9a-f]/*-a' ! -newer "$MARKER" -delete
+            find . -mindepth 2 -maxdepth 2 -type f -path './[0-9a-f][0-9a-f]/*-a' \
+              -exec awk '$1 == "v1" && length($3) == 64 && $3 ~ /^[0-9a-f]+$/ { print "./" substr($3, 1, 2) "/" $3 "-d" }' {} + \
+              | sort -u > "$LIVE_OUTS"
+            find . -mindepth 2 -maxdepth 2 -path './[0-9a-f][0-9a-f]/*-d' \
+              | sort \
+              | comm -23 - "$LIVE_OUTS" \
+              | xargs -r -d '\n' rm -rf --
+            find . -mindepth 2 -maxdepth 2 -path './[0-9a-f][0-9a-f]/*-d' ! -newer "$MARKER" \
+              -exec touch -c {} +
+          )
+          rm -f "$MARKER" "$LIVE_OUTS"
+          echo "Go build cache after prune: $(du -sh "$GOCACHE" | cut -f1)"
