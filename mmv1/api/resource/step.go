@@ -27,6 +27,7 @@ import (
 	"strconv"
 	"strings"
 	"text/template" // NOLINT
+	"text/template/parse"
 
 	"github.com/GoogleCloudPlatform/magic-modules/mmv1/google"
 
@@ -153,7 +154,7 @@ type Step struct {
 	inheritedTestEnvVars       map[string]bool `yaml:"-"`
 	inheritedTestVarsOverrides map[string]bool `yaml:"-"`
 	inheritedOicsVarsOverrides map[string]bool `yaml:"-"`
-	rawTemplateContent         string          `yaml:"-"`
+	templateRefKeys            map[string]bool `yaml:"-"`
 	templateErrs               []error         `yaml:"-"`
 	hclLoaded                  bool
 }
@@ -328,10 +329,196 @@ func (s *Step) PruneUnusedInheritedVars() {
 }
 
 func (s *Step) templateRefsVarKey(k string) bool {
-	if s.rawTemplateContent == "" {
+	return s.templateRefKeys[k]
+}
+
+func isVarMapField(name string) bool {
+	switch name {
+	case "Vars", "ResourceIdVars", "TestEnvVars", "TestVarsOverrides", "OicsVarsOverrides":
+		return true
+	default:
 		return false
 	}
-	return strings.Contains(s.rawTemplateContent, `"`+k+`"`) || strings.Contains(s.rawTemplateContent, `.`+k)
+}
+
+// collectTemplateVarKeys walks the parsed Go template AST (ignoring plain HCL
+// text and template comments) and returns variable keys referenced via map
+// indexing or field access on Step's variable maps.
+func collectTemplateVarKeys(tmpl *template.Template) map[string]bool {
+	if tmpl == nil {
+		return nil
+	}
+	keys := make(map[string]bool)
+	rootName := tmpl.Name()
+	for _, t := range tmpl.Templates() {
+		if t.Tree == nil || t.Tree.Root == nil {
+			continue
+		}
+		isRoot := t.Name() == rootName
+		walkTemplateNode(t.Tree.Root, keys, isRoot, isRoot)
+	}
+	return keys
+}
+
+func unwrapSingleArgPipe(node parse.Node) parse.Node {
+	for {
+		p, ok := node.(*parse.PipeNode)
+		if !ok || p == nil || len(p.Cmds) != 1 || p.Cmds[0] == nil || len(p.Cmds[0].Args) != 1 {
+			return node
+		}
+		node = p.Cmds[0].Args[0]
+	}
+}
+
+func unwrapStringNode(node parse.Node) (*parse.StringNode, bool) {
+	s, ok := unwrapSingleArgPipe(node).(*parse.StringNode)
+	return s, ok && s != nil
+}
+
+func isPotentialVarMapTarget(node parse.Node, dotIsRoot, isRootTemplate bool) bool {
+	switch n := unwrapSingleArgPipe(node).(type) {
+	case *parse.VariableNode:
+		if n == nil || len(n.Ident) == 0 {
+			return false
+		}
+		if n.Ident[0] == "$" {
+			return (len(n.Ident) == 2 && isVarMapField(n.Ident[1])) || (!isRootTemplate && len(n.Ident) == 1)
+		}
+		return len(n.Ident) == 1 || (len(n.Ident) == 2 && isVarMapField(n.Ident[1]))
+	case *parse.FieldNode:
+		if n == nil {
+			return false
+		}
+		return len(n.Ident) == 1 && isVarMapField(n.Ident[0])
+	case *parse.DotNode:
+		return !dotIsRoot
+	case *parse.ChainNode:
+		if n == nil {
+			return false
+		}
+		return len(n.Field) == 1 && isVarMapField(n.Field[0])
+	default:
+		return false
+	}
+}
+
+func isRootStepPipe(pipe *parse.PipeNode, dotIsRoot, isRootTemplate bool) bool {
+	switch n := unwrapSingleArgPipe(pipe).(type) {
+	case *parse.DotNode:
+		return dotIsRoot
+	case *parse.VariableNode:
+		return n != nil && isRootTemplate && len(n.Ident) == 1 && n.Ident[0] == "$"
+	default:
+		return false
+	}
+}
+
+func walkTemplateNode(node parse.Node, keys map[string]bool, dotIsRoot, isRootTemplate bool) {
+	switch n := node.(type) {
+	case *parse.ListNode:
+		if n == nil {
+			return
+		}
+		for _, child := range n.Nodes {
+			walkTemplateNode(child, keys, dotIsRoot, isRootTemplate)
+		}
+	case *parse.ActionNode:
+		if n == nil {
+			return
+		}
+		walkTemplateNode(n.Pipe, keys, dotIsRoot, isRootTemplate)
+	case *parse.IfNode:
+		if n == nil {
+			return
+		}
+		walkTemplateNode(n.Pipe, keys, dotIsRoot, isRootTemplate)
+		walkTemplateNode(n.List, keys, dotIsRoot, isRootTemplate)
+		walkTemplateNode(n.ElseList, keys, dotIsRoot, isRootTemplate)
+	case *parse.WithNode:
+		if n == nil {
+			return
+		}
+		walkTemplateNode(n.Pipe, keys, dotIsRoot, isRootTemplate)
+		innerDotIsRoot := isRootStepPipe(n.Pipe, dotIsRoot, isRootTemplate)
+		walkTemplateNode(n.List, keys, innerDotIsRoot, isRootTemplate)
+		walkTemplateNode(n.ElseList, keys, dotIsRoot, isRootTemplate)
+	case *parse.RangeNode:
+		if n == nil {
+			return
+		}
+		walkTemplateNode(n.Pipe, keys, dotIsRoot, isRootTemplate)
+		walkTemplateNode(n.List, keys, false, isRootTemplate)
+		walkTemplateNode(n.ElseList, keys, dotIsRoot, isRootTemplate)
+	case *parse.TemplateNode:
+		if n == nil {
+			return
+		}
+		walkTemplateNode(n.Pipe, keys, dotIsRoot, isRootTemplate)
+	case *parse.PipeNode:
+		if n == nil {
+			return
+		}
+		for i, cmd := range n.Cmds {
+			if i > 0 && cmd != nil && n.Cmds[i-1] != nil && len(cmd.Args) == 2 {
+				if id, ok := cmd.Args[0].(*parse.IdentifierNode); ok && id.Ident == "index" && isPotentialVarMapTarget(cmd.Args[1], dotIsRoot, isRootTemplate) {
+					if len(n.Cmds[i-1].Args) == 1 {
+						if s, ok := unwrapStringNode(n.Cmds[i-1].Args[0]); ok {
+							keys[s.Text] = true
+						}
+					}
+				}
+			}
+			walkTemplateNode(cmd, keys, dotIsRoot, isRootTemplate)
+		}
+	case *parse.CommandNode:
+		if n == nil {
+			return
+		}
+		if len(n.Args) >= 3 {
+			if id, ok := n.Args[0].(*parse.IdentifierNode); ok && id.Ident == "index" && isPotentialVarMapTarget(n.Args[1], dotIsRoot, isRootTemplate) {
+				if s, ok := unwrapStringNode(n.Args[2]); ok {
+					keys[s.Text] = true
+				}
+			}
+		}
+		for _, arg := range n.Args {
+			walkTemplateNode(arg, keys, dotIsRoot, isRootTemplate)
+		}
+	case *parse.VariableNode:
+		if n == nil || len(n.Ident) == 0 {
+			return
+		}
+		if n.Ident[0] == "$" {
+			if len(n.Ident) >= 3 && isVarMapField(n.Ident[1]) {
+				keys[n.Ident[2]] = true
+			} else if !isRootTemplate && len(n.Ident) == 2 {
+				keys[n.Ident[1]] = true
+			}
+		} else if len(n.Ident) >= 3 && isVarMapField(n.Ident[1]) {
+			keys[n.Ident[2]] = true
+		} else if len(n.Ident) >= 2 {
+			keys[n.Ident[1]] = true
+		}
+	case *parse.FieldNode:
+		if n == nil {
+			return
+		}
+		if len(n.Ident) >= 2 && isVarMapField(n.Ident[0]) {
+			keys[n.Ident[1]] = true
+		} else if !dotIsRoot && len(n.Ident) == 1 {
+			keys[n.Ident[0]] = true
+		}
+	case *parse.ChainNode:
+		if n == nil {
+			return
+		}
+		walkTemplateNode(n.Node, keys, dotIsRoot, isRootTemplate)
+		if len(n.Field) >= 2 && isVarMapField(n.Field[0]) {
+			keys[n.Field[1]] = true
+		} else if len(n.Field) >= 1 && isPotentialVarMapTarget(n.Node, dotIsRoot, isRootTemplate) {
+			keys[n.Field[0]] = true
+		}
+	}
 }
 
 func (s *Step) usedPlaceholders() map[string]bool {
@@ -632,13 +819,13 @@ func strictIndex(item reflect.Value, indexes ...reflect.Value) (reflect.Value, e
 }
 
 func (s *Step) ExecuteTemplate(sysfs fs.FS) (string, error) {
+	s.templateRefKeys = nil
 	templateContent, err := fs.ReadFile(sysfs, s.ConfigPath)
 	if err != nil {
 		return "", err
 	}
 
 	fileContentString := string(templateContent)
-	s.rawTemplateContent = fileContentString
 	templateFileName := filepath.Base(s.ConfigPath)
 
 	funcs := google.TemplateFunctions(sysfs)
@@ -648,6 +835,7 @@ func (s *Step) ExecuteTemplate(sysfs fs.FS) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("parsing sample template %s: %w", s.ConfigPath, err)
 	}
+	s.templateRefKeys = collectTemplateVarKeys(tmpl)
 
 	contents := bytes.Buffer{}
 	if err = tmpl.ExecuteTemplate(&contents, templateFileName, s); err != nil {
