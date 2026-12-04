@@ -123,4 +123,30 @@ jobs:
         run: |
           cd repo/mmv1
           go test ./...
+      - name: Check for submodules
+        if: ${{ !cancelled() && steps.setup-go.outcome == 'success' && github.event_name == 'pull_request' }}
+        run: |
+          cd repo
+          output=$(git submodule status --recursive 2>&1)
+          if [ -n "$output" ]; then
+            echo "$output"
+            echo "Submodules are not allowed"
+            exit 1
+          else
+            echo "No submodules found"
+          fi
+      - name: Check gofmt
+        if: ${{ !cancelled() && steps.base-ref.outcome == 'success' && github.event_name == 'pull_request' }}
+        env:
+          BASE_REF: ${{ steps.base-ref.outputs.ref }}
+        run: |
+          cd repo
+          if [ -n "$(git diff --name-only --diff-filter=d "$BASE_REF" -- '*.go')" ]; then
+            GOFMT_OUTPUT="$(gofmt -l .)"
+            if [ -n "$GOFMT_OUTPUT" ]; then
+              echo "The following files are not formatted properly:" >&2
+              echo "$GOFMT_OUTPUT" >&2
+              exit 1
+            fi
+          fi
 
