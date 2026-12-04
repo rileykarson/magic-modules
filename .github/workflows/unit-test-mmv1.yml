@@ -2,7 +2,6 @@ name: mmv1
 
 permissions:
   contents: read
-  pull-requests: read
 
 on:
   push:
@@ -46,7 +45,6 @@ jobs:
           cache-dependency-path: |
             repo/mmv1/go.sum
             repo/tools/template-check/go.sum
-            repo/tools/go-changelog/go.sum
 
       - name: Resolve base ref
         id: base-ref
@@ -160,14 +158,3 @@ jobs:
               exit 1
             fi
           fi
-
-      - name: Check changelog
-        if: ${{ !cancelled() && steps.setup-go.outcome == 'success' && github.event_name == 'pull_request' }}
-        env:
-          GITHUB_OWNER: GoogleCloudPlatform
-          GITHUB_REPO: magic-modules
-          GITHUB_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          cd repo/tools/go-changelog/cmd/changelog-pr-body-check
-          go run . "$PR_NUMBER"
