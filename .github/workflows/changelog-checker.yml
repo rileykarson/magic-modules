@@ -2,9 +2,15 @@ name: changelog-checker
 
 permissions: read-all
 
+# opened/synchronize/reopened are checked in unit-test-mmv1.yml; this workflow
+# only re-checks when the PR description itself is edited.
 on:
   pull_request:
-    types: [opened, edited, synchronize]
+    types: [edited]
+
+concurrency:
+  group: changelog-checker-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
   check:
