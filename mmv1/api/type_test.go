@@ -475,6 +475,17 @@ func TestApiLineage(t *testing.T) {
 				ApiName: "bazbaz",
 				Type:    "String",
 			},
+			{
+				Name: "availability",
+				Type: "NestedObject",
+				Properties: []*Type{
+					{
+						Name:             "enabled",
+						Type:             "Boolean",
+						MetadataApiField: "root.availability",
+					},
+				},
+			},
 		},
 	}
 	root.SetDefault(&Resource{})
@@ -540,6 +551,11 @@ func TestApiLineage(t *testing.T) {
 			description: "with api name",
 			obj:         *root.Properties[1],
 			expected:    "root.bazbaz",
+		},
+		{
+			description: "with metadata api field override",
+			obj:         *root.Properties[2].Properties[0],
+			expected:    "root.availability",
 		},
 		{
 			description: "fine-grained root type",
@@ -2368,6 +2384,96 @@ func TestTypeValidateRequiredConstraints(t *testing.T) {
 					t.Errorf("expected error containing %q, got: %v", want, errs)
 				}
 			}
+		})
+	}
+}
+
+func TestTypeValidateMetadataApiField(t *testing.T) {
+	t.Parallel()
+
+	p := &Product{
+		Name: "TestProduct",
+		Versions: []*product.Version{
+			{Name: "ga", BaseUrl: "https://example.com/"},
+		},
+	}
+
+	cases := []struct {
+		description string
+		prop        *Type
+		wantErr     string
+	}{
+		{
+			description: "valid metadata_api_field on non-provider-only property",
+			prop: &Type{
+				Name:             "enabled",
+				Type:             "Boolean",
+				MetadataApiField: "parent.availability",
+			},
+		},
+		{
+			description: "metadata_api_field combined with client_side fails validation",
+			prop: &Type{
+				Name:             "enabled",
+				Type:             "Boolean",
+				ClientSide:       true,
+				MetadataApiField: "parent.availability",
+			},
+			wantErr: "cannot set metadata_api_field when provider-only",
+		},
+		{
+			description: "metadata_api_field combined with url_param_only fails validation",
+			prop: &Type{
+				Name:             "enabled",
+				Type:             "Boolean",
+				UrlParamOnly:     true,
+				MetadataApiField: "parent.availability",
+			},
+			wantErr: "cannot set metadata_api_field when provider-only",
+		},
+		{
+			description: "metadata_api_field with empty segment fails validation",
+			prop: &Type{
+				Name:             "enabled",
+				Type:             "Boolean",
+				MetadataApiField: "parent..availability",
+			},
+			wantErr: "invalid metadata_api_field",
+		},
+		{
+			description: "metadata_api_field with surrounding whitespace fails validation",
+			prop: &Type{
+				Name:             "enabled",
+				Type:             "Boolean",
+				MetadataApiField: " parent.availability ",
+			},
+			wantErr: "invalid metadata_api_field",
+		},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.description, func(t *testing.T) {
+			t.Parallel()
+			res := &Resource{
+				Name:       "TestResource",
+				Properties: []*Type{tc.prop},
+			}
+			res.SetDefault(p)
+
+			errs := tc.prop.Validate(res.Name)
+			if tc.wantErr == "" {
+				if len(errs) > 0 {
+					t.Fatalf("expected no errors, got: %v", errs)
+				}
+				return
+			}
+			for _, err := range errs {
+				if strings.Contains(err.Error(), tc.wantErr) {
+					return
+				}
+			}
+			t.Errorf("expected error containing %q, got: %v", tc.wantErr, errs)
 		})
 	}
 }

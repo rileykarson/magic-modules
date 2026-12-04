@@ -53,6 +53,12 @@ type Type struct {
 	// same as :name if not overridden in provider
 	ApiName string `yaml:"api_name,omitempty"`
 
+	// Overrides the `api_field` path emitted in generated resource metadata
+	// (resource_*_generated_meta.yaml) without affecting request/response code generation.
+	// Useful when a Terraform-only leaf attribute (such as a dummy `enabled` boolean inside
+	// an empty API object) maps to its parent API object path.
+	MetadataApiField string `yaml:"metadata_api_field,omitempty"`
+
 	// TODO rewrite: improve the parsing of properties based on type in resource yaml files.
 	Type string `yaml:"type"`
 
@@ -574,6 +580,15 @@ func (t *Type) Validate(rName string) (es []error) {
 		es = append(es, fmt.Errorf("property %s cannot be write_only and sensitive at the same time in resource %s", fullFieldPath, rName))
 	}
 
+	if t.MetadataApiField != "" {
+		if t.ProviderOnly() {
+			es = append(es, fmt.Errorf("property %s cannot set metadata_api_field when provider-only in resource %s", fullFieldPath, rName))
+		}
+		if strings.TrimSpace(t.MetadataApiField) != t.MetadataApiField || slices.Contains(strings.Split(t.MetadataApiField, "."), "") {
+			es = append(es, fmt.Errorf("property %s has invalid metadata_api_field %q in resource %s", fullFieldPath, t.MetadataApiField, rName))
+		}
+	}
+
 	// TODO: Property-level internal Google reference validation is temporarily
 	// disabled while an alternative approach is worked out. Re-enable together
 	// with TestTypeValidateInternalRefs.
@@ -734,8 +749,13 @@ func (t Type) Lineage() []string {
 
 // Returns a slice of API field names representing where the field is nested within the parent resource.
 // For example, []string{"parentField", "meta", "label", "fooBar"}. For fine-grained resources, this will
-// include the field on the API resource that the fine-grained resource manages.
+// include the field on the API resource that the fine-grained resource manages. If MetadataApiField is
+// set, it overrides the computed API lineage.
 func (t Type) ApiLineage() []string {
+	if t.MetadataApiField != "" {
+		return strings.Split(t.MetadataApiField, ".")
+	}
+
 	if t.ParentMetadata == nil {
 		// The special value "." indicates that the resource's shouldn't be considered "nested"
 		// even if it has NestedQuery set.

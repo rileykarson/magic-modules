@@ -350,6 +350,19 @@ understand how the resource maps to the underlying API.
   api_name: otherFieldName
 ```
 
+### `metadata_api_field`
+Overrides the `api_field` path emitted in generated resource metadata
+(`resource_*_generated_meta.yaml`) without changing request/response code
+generation. This is useful when a Terraform-only leaf attribute (for example, a
+legacy dummy `enabled` boolean inside an empty API object) maps to its parent
+API object path.
+
+```yaml
+- name: enabled
+  type: Boolean
+  metadata_api_field: parentObject.emptyField
+```
+
 ### `url_param_only`
 If true, the field is not sent in the resource body, and the provider does
 not read the field value from the API response. If unset or false, the field

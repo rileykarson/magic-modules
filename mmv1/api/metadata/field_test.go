@@ -169,6 +169,34 @@ func TestFromProperties(t *testing.T) {
 				},
 			},
 		},
+		{
+			name: "metadata api field override",
+			properties: []*api.Type{
+				{
+					Name: "basicSli",
+					Type: "NestedObject",
+					Properties: []*api.Type{
+						{
+							Name: "availability",
+							Type: "NestedObject",
+							Properties: []*api.Type{
+								{
+									Name:             "enabled",
+									Type:             "Boolean",
+									MetadataApiField: "serviceLevelIndicator.basicSli.availability",
+								},
+							},
+						},
+					},
+				},
+			},
+			wantFields: []Field{
+				{
+					ApiField: "serviceLevelIndicator.basicSli.availability",
+					Field:    "basic_sli.availability.enabled",
+				},
+			},
+		},
 	}
 
 	for _, tc := range cases {

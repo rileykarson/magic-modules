@@ -245,6 +245,7 @@ properties:
                 type: Boolean
                 description: |
                   Whether an availability SLI is enabled or not. Must be set to true. Defaults to `true`.
+                metadata_api_field: serviceLevelIndicator.basicSli.availability
                 validation:
                   function: validateAvailabilitySli
                 default_value: true
@@ -636,6 +637,7 @@ properties:
                         type: Boolean
                         description: |
                           Whether an availability SLI is enabled or not. Must be set to `true. Defaults to `true`.
+                        metadata_api_field: serviceLevelIndicator.windowsBased.goodTotalRatioThreshold.basicSliPerformance.availability
                         validation:
                           function: validateAvailabilitySli
                         default_value: true
