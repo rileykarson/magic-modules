@@ -1,10 +1,13 @@
 package reader
 
 import (
+	"bytes"
 	"fmt"
 	"go/ast"
 	"go/parser"
+	"go/printer"
 	"go/token"
+	"hash/fnv"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -188,7 +191,7 @@ func readTestFunc(testFunc *ast.FuncDecl, funcDecls map[string]*ast.FuncDecl, va
 							vars[ident.Name] = rhsCompLit
 						} else if isConfigPlanChecksCompLit(rhsCompLit) {
 							planCheckVars[ident.Name] = parseConfigPlanChecksCompLit(rhsCompLit, varDecls, localStringVars)
-						} else if ctxMap := parseContextMapCompLit(rhsCompLit); len(ctxMap) > 0 {
+						} else if ctxMap := parseContextMapCompLit(rhsCompLit, varDecls, localStringVars); len(ctxMap) > 0 {
 							contextVars[ident.Name] = ctxMap
 						}
 					}
@@ -248,7 +251,7 @@ type contextValue struct {
 }
 
 // Extract key-value pairs from a composite literal of type map[string]interface{} or map[string]any.
-func parseContextMapCompLit(compLit *ast.CompositeLit) map[string]contextValue {
+func parseContextMapCompLit(compLit *ast.CompositeLit, varDecls map[string]*ast.BasicLit, localStringVars map[string]string) map[string]contextValue {
 	mapType, ok := compLit.Type.(*ast.MapType)
 	if !ok {
 		return nil
@@ -274,14 +277,235 @@ func parseContextMapCompLit(compLit *ast.CompositeLit) map[string]contextValue {
 		if err != nil {
 			continue
 		}
-		if val, ok := extractLiteralContextValue(kv.Value); ok {
+		if val, ok := extractContextValue(kv.Value, varDecls, localStringVars); ok {
 			result[keyStr] = val
 		}
 	}
 	return result
 }
 
-func extractLiteralContextValue(expr ast.Expr) (contextValue, bool) {
+func unwrapParens(expr ast.Expr) ast.Expr {
+	for {
+		paren, ok := expr.(*ast.ParenExpr)
+		if !ok {
+			return expr
+		}
+		expr = paren.X
+	}
+}
+
+func resolveKnownStringVar(name string, varDecls map[string]*ast.BasicLit, localStringVars map[string]string) (string, bool) {
+	if localStringVars != nil {
+		if s, ok := localStringVars[name]; ok {
+			return s, true
+		}
+	}
+	if varDecls != nil {
+		if lit, ok := varDecls[name]; ok && lit.Kind == token.STRING {
+			if s, err := strconv.Unquote(lit.Value); err == nil {
+				return s, true
+			}
+		}
+	}
+	return "", false
+}
+
+func isFmtSprintfCall(call *ast.CallExpr) bool {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "Sprintf" {
+		return false
+	}
+	pkgIdent, ok := sel.X.(*ast.Ident)
+	return ok && pkgIdent.Name == "fmt" && len(call.Args) >= 1
+}
+
+// isStringConcatExpr reports whether expr is a string concatenation '+' tree.
+// Numeric additions (e.g. 120 + acctest.RandIntRange(...)) return false so they
+// are not treated as string expressions.
+func isStringConcatExpr(expr ast.Expr, varDecls map[string]*ast.BasicLit, localStringVars map[string]string) bool {
+	expr = unwrapParens(expr)
+	bin, ok := expr.(*ast.BinaryExpr)
+	if !ok || bin.Op != token.ADD {
+		return false
+	}
+	return containsStringOperand(bin, varDecls, localStringVars) && !containsNumericLiteral(bin)
+}
+
+func containsStringOperand(expr ast.Expr, varDecls map[string]*ast.BasicLit, localStringVars map[string]string) bool {
+	expr = unwrapParens(expr)
+	switch v := expr.(type) {
+	case *ast.BasicLit:
+		return v.Kind == token.STRING
+	case *ast.Ident:
+		_, ok := resolveKnownStringVar(v.Name, varDecls, localStringVars)
+		return ok
+	case *ast.CallExpr:
+		if isFmtSprintfCall(v) {
+			return true
+		}
+		if sel, ok := v.Fun.(*ast.SelectorExpr); ok {
+			if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "acctest" && sel.Sel.Name == "RandString" {
+				return true
+			}
+		}
+	case *ast.BinaryExpr:
+		if v.Op == token.ADD {
+			return containsStringOperand(v.X, varDecls, localStringVars) || containsStringOperand(v.Y, varDecls, localStringVars)
+		}
+	}
+	return false
+}
+
+func containsNumericLiteral(expr ast.Expr) bool {
+	expr = unwrapParens(expr)
+	switch v := expr.(type) {
+	case *ast.BasicLit:
+		return v.Kind == token.INT || v.Kind == token.FLOAT
+	case *ast.UnaryExpr:
+		return containsNumericLiteral(v.X)
+	case *ast.BinaryExpr:
+		if v.Op == token.ADD {
+			return containsNumericLiteral(v.X) || containsNumericLiteral(v.Y)
+		}
+	}
+	return false
+}
+
+func formatExprPlaceholder(expr ast.Expr) string {
+	expr = unwrapParens(expr)
+	if ident, ok := expr.(*ast.Ident); ok {
+		return "__expr_ident_" + ident.Name + "__"
+	}
+	var buf bytes.Buffer
+	fset := token.NewFileSet()
+	if err := printer.Fprint(&buf, fset, expr); err != nil {
+		return "__expr_unknown__"
+	}
+	raw := buf.String()
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(raw))
+	sum := h.Sum32()
+
+	var sanitized strings.Builder
+	prevUnderscore := false
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+			sanitized.WriteByte(c)
+			prevUnderscore = false
+		} else if !prevUnderscore && sanitized.Len() > 0 {
+			sanitized.WriteByte('_')
+			prevUnderscore = true
+		}
+		if sanitized.Len() >= 24 {
+			break
+		}
+	}
+	label := strings.Trim(sanitized.String(), "_")
+	if label == "" {
+		return fmt.Sprintf("__expr_%08x__", sum)
+	}
+	return fmt.Sprintf("__expr_%s_%08x__", label, sum)
+}
+
+var fmtVerbPattern = regexp.MustCompile(`%(?:[+\-# 0]*(?:\d+|\*)?(?:\.(?:\d+|\*))?[vTtbcdoqxXUeEfFgGsp]|%)`)
+
+func evalFmtSprintf(call *ast.CallExpr, varDecls map[string]*ast.BasicLit, localStringVars map[string]string) string {
+	if len(call.Args) == 0 {
+		return formatExprPlaceholder(call)
+	}
+	fmtStr, ok := evalExactStringLiteral(call.Args[0], varDecls, localStringVars)
+	if !ok {
+		return formatExprPlaceholder(call)
+	}
+	args := call.Args[1:]
+	argIdx := 0
+	var out strings.Builder
+	lastEnd := 0
+	// Scan for '%' to catch any unsupported verb forms (like explicit indices %[1]s)
+	// or dynamic '*' arguments so we fall back cleanly instead of mis-aligning args.
+	matches := fmtVerbPattern.FindAllStringIndex(fmtStr, -1)
+	for _, m := range matches {
+		start, end := m[0], m[1]
+		// Ensure no unconsumed '%' sits between lastEnd and start.
+		if strings.ContainsRune(fmtStr[lastEnd:start], '%') {
+			return formatExprPlaceholder(call)
+		}
+		out.WriteString(fmtStr[lastEnd:start])
+		verb := fmtStr[start:end]
+		if verb == "%%" {
+			out.WriteByte('%')
+			lastEnd = end
+			continue
+		}
+		if strings.ContainsRune(verb, '*') || argIdx >= len(args) {
+			return formatExprPlaceholder(call)
+		}
+		if val, ok := extractContextValue(args[argIdx], varDecls, localStringVars); ok && !val.isNull {
+			out.WriteString(val.raw)
+		} else {
+			out.WriteString(formatExprPlaceholder(args[argIdx]))
+		}
+		argIdx++
+		lastEnd = end
+	}
+	if strings.ContainsRune(fmtStr[lastEnd:], '%') || argIdx != len(args) {
+		return formatExprPlaceholder(call)
+	}
+	out.WriteString(fmtStr[lastEnd:])
+	return out.String()
+}
+
+func evalExactStringLiteral(expr ast.Expr, varDecls map[string]*ast.BasicLit, localStringVars map[string]string) (string, bool) {
+	expr = unwrapParens(expr)
+	switch v := expr.(type) {
+	case *ast.BasicLit:
+		if v.Kind == token.STRING {
+			s, err := strconv.Unquote(v.Value)
+			return s, err == nil
+		}
+	case *ast.Ident:
+		return resolveKnownStringVar(v.Name, varDecls, localStringVars)
+	case *ast.BinaryExpr:
+		if v.Op == token.ADD {
+			x, xOk := evalExactStringLiteral(v.X, varDecls, localStringVars)
+			y, yOk := evalExactStringLiteral(v.Y, varDecls, localStringVars)
+			if xOk && yOk {
+				return x + y, true
+			}
+		}
+	}
+	return "", false
+}
+
+func evalStringExpr(expr ast.Expr, varDecls map[string]*ast.BasicLit, localStringVars map[string]string) string {
+	expr = unwrapParens(expr)
+	switch v := expr.(type) {
+	case *ast.BasicLit:
+		if v.Kind == token.STRING {
+			if unquoted, err := strconv.Unquote(v.Value); err == nil {
+				return unquoted
+			}
+		}
+	case *ast.Ident:
+		if s, ok := resolveKnownStringVar(v.Name, varDecls, localStringVars); ok {
+			return s
+		}
+		return formatExprPlaceholder(v)
+	case *ast.BinaryExpr:
+		if v.Op == token.ADD {
+			return evalStringExpr(v.X, varDecls, localStringVars) + evalStringExpr(v.Y, varDecls, localStringVars)
+		}
+	case *ast.CallExpr:
+		if isFmtSprintfCall(v) {
+			return evalFmtSprintf(v, varDecls, localStringVars)
+		}
+	}
+	return formatExprPlaceholder(expr)
+}
+
+func extractContextValue(expr ast.Expr, varDecls map[string]*ast.BasicLit, localStringVars map[string]string) (contextValue, bool) {
+	expr = unwrapParens(expr)
 	switch v := expr.(type) {
 	case *ast.BasicLit:
 		switch v.Kind {
@@ -301,24 +525,35 @@ func extractLiteralContextValue(expr ast.Expr) (contextValue, bool) {
 		if v.Name == "nil" {
 			return contextValue{raw: "null", isNull: true}, true
 		}
+		if s, ok := resolveKnownStringVar(v.Name, varDecls, localStringVars); ok {
+			return contextValue{raw: s, isString: true}, true
+		}
 	case *ast.UnaryExpr:
 		if v.Op == token.SUB {
-			if basicLit, ok := v.X.(*ast.BasicLit); ok && (basicLit.Kind == token.INT || basicLit.Kind == token.FLOAT) {
+			if basicLit, ok := unwrapParens(v.X).(*ast.BasicLit); ok && (basicLit.Kind == token.INT || basicLit.Kind == token.FLOAT) {
 				return contextValue{raw: "-" + basicLit.Value, isString: false}, true
 			}
+		}
+	case *ast.BinaryExpr:
+		if isStringConcatExpr(v, varDecls, localStringVars) {
+			return contextValue{raw: evalStringExpr(v, varDecls, localStringVars), isString: true}, true
+		}
+	case *ast.CallExpr:
+		if isFmtSprintfCall(v) {
+			return contextValue{raw: evalFmtSprintf(v, varDecls, localStringVars), isString: true}, true
 		}
 	}
 	return contextValue{}, false
 }
 
-func extractContextMapFromExpr(expr ast.Expr, contextVars map[string]map[string]contextValue) map[string]contextValue {
+func extractContextMapFromExpr(expr ast.Expr, contextVars map[string]map[string]contextValue, varDecls map[string]*ast.BasicLit) map[string]contextValue {
 	switch v := expr.(type) {
 	case *ast.Ident:
 		if contextVars != nil {
 			return contextVars[v.Name]
 		}
 	case *ast.CompositeLit:
-		return parseContextMapCompLit(v)
+		return parseContextMapCompLit(v, varDecls, nil)
 	}
 	return nil
 }
@@ -588,7 +823,7 @@ func readConfigCallExpr(configCallExpr *ast.CallExpr, funcDecls map[string]*ast.
 		}
 		// Nprintf only replaces %{key}, so "%%" is not an escape there.
 		if len(configCallExpr.Args) >= 2 {
-			if ctxMap := extractContextMapFromExpr(configCallExpr.Args[1], contextVars); len(ctxMap) > 0 {
+			if ctxMap := extractContextMapFromExpr(configCallExpr.Args[1], contextVars, varDecls); len(ctxMap) > 0 {
 				configStr = applyContextMap(configStr, ctxMap)
 			}
 		}
@@ -616,7 +851,7 @@ func readConfigFunc(configFunc *ast.FuncDecl, callArgs []ast.Expr, funcDecls map
 		for _, field := range configFunc.Type.Params.List {
 			for _, nameIdent := range field.Names {
 				if argIdx < len(callArgs) {
-					if ctxMap := extractContextMapFromExpr(callArgs[argIdx], callerContextVars); len(ctxMap) > 0 {
+					if ctxMap := extractContextMapFromExpr(callArgs[argIdx], callerContextVars, varDecls); len(ctxMap) > 0 {
 						calleeContextVars[nameIdent.Name] = ctxMap
 					}
 				}
@@ -629,7 +864,7 @@ func readConfigFunc(configFunc *ast.FuncDecl, callArgs []ast.Expr, funcDecls map
 			if len(assignStmt.Lhs) == 1 && len(assignStmt.Rhs) == 1 {
 				if ident, ok := assignStmt.Lhs[0].(*ast.Ident); ok {
 					if rhsCompLit, ok := assignStmt.Rhs[0].(*ast.CompositeLit); ok {
-						if ctxMap := parseContextMapCompLit(rhsCompLit); len(ctxMap) > 0 {
+						if ctxMap := parseContextMapCompLit(rhsCompLit, varDecls, nil); len(ctxMap) > 0 {
 							calleeContextVars[ident.Name] = ctxMap
 						}
 					}

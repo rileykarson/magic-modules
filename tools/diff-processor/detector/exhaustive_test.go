@@ -638,6 +638,8 @@ func TestDetectExhaustiveMissingTests_PlanCheckRequiredForInPlaceUpdates(t *test
 	src := `package service_test
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -1861,6 +1863,194 @@ func TestDetectExhaustiveMissingTests_EmptySingleItemBlock(t *testing.T) {
 		}
 		if gotMod := info.Fields["non_empty_block"].Modify; gotMod.Status != StatusMissing {
 			t.Errorf("non_empty_block.Modify = %+v, want MISSING", gotMod)
+		}
+	})
+}
+
+func TestDetectExhaustiveMissingTests_ResourceIdVarsStringConcat(t *testing.T) {
+	schemaDiff := diff.SchemaDiff{
+		"google_vmmigration_target_project": {
+			Fields: map[string]diff.FieldDiff{
+				"target_project": {
+					New: &schema.Schema{Type: schema.TypeString, Optional: true},
+				},
+				"description": {
+					New: &schema.Schema{Type: schema.TypeString, Optional: true},
+				},
+			},
+		},
+	}
+
+	readTestsFromSrc := func(t *testing.T, src string) []*reader.Test {
+		t.Helper()
+		testFile := filepath.Join(t.TempDir(), "target_project_test.go")
+		if err := os.WriteFile(testFile, []byte(src), 0o600); err != nil {
+			t.Fatalf("error writing temp test file: %v", err)
+		}
+		tests, errs := reader.ReadTestFiles([]string{testFile})
+		if len(errs) > 0 {
+			t.Fatalf("unexpected ReadTestFiles errors: %v", errs)
+		}
+		return tests
+	}
+
+	t.Run("distinct binary string concat and sprintf values cover MODIFY", func(t *testing.T) {
+		src := `package vmmigration_test
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+	"github.com/hashicorp/terraform-provider-google/google/acctest"
+)
+
+func TestAccVmmigrationTargetProject_update(t *testing.T) {
+	randomSuffix := acctest.RandString(t, 10)
+
+	context := map[string]interface{}{
+		"target_project": "tf-test-my-target" + randomSuffix,
+		"description":    fmt.Sprintf("tf-test-desc-a-%s", randomSuffix),
+		"random_suffix":  randomSuffix,
+	}
+
+	context_1 := map[string]interface{}{
+		"target_project": "tf-test-my-dest" + randomSuffix,
+		"description":    fmt.Sprintf("tf-test-desc-b-%s", randomSuffix),
+		"random_suffix":  randomSuffix,
+	}
+
+	context_2 := map[string]interface{}{
+		"target_project": nil,
+		"description":    nil,
+		"random_suffix":  randomSuffix,
+	}
+
+	acctest.VcrTest(t, resource.TestCase{
+		Steps: []resource.TestStep{
+			{
+				Config: testAccVmmigrationTargetProject_config(context),
+			},
+			{
+				Config: testAccVmmigrationTargetProject_config(context_1),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("google_vmmigration_target_project.default", plancheck.ResourceActionUpdate),
+					},
+				},
+			},
+			{
+				Config: testAccVmmigrationTargetProject_config(context_2),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("google_vmmigration_target_project.default", plancheck.ResourceActionUpdate),
+					},
+				},
+			},
+		},
+	})
+}
+
+func testAccVmmigrationTargetProject_config(context map[string]interface{}) string {
+	return acctest.Nprintf(` + "`" + `
+resource "google_vmmigration_target_project" "default" {
+  target_project = "%{target_project}"
+  description    = "%{description}"
+}
+` + "`" + `, context)
+}
+`
+		tests := readTestsFromSrc(t, src)
+		got, err := DetectExhaustiveMissingTests(schemaDiff, nil, tests, false)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(got) != 0 {
+			t.Errorf("expected 0 incomplete fields, got:\n%s", FormatExhaustiveMarkdown(got))
+		}
+	})
+
+	t.Run("identical binary string concat across steps does not falsely cover MODIFY", func(t *testing.T) {
+		src := `package vmmigration_test
+
+import (
+	"testing"
+
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+	"github.com/hashicorp/terraform-provider-google/google/acctest"
+)
+
+func TestAccVmmigrationTargetProject_unchanged(t *testing.T) {
+	randomSuffix := acctest.RandString(t, 10)
+
+	context := map[string]interface{}{
+		"target_project": "tf-test-my-target" + randomSuffix,
+		"description":    "desc-one",
+		"random_suffix":  randomSuffix,
+	}
+
+	context_1 := map[string]interface{}{
+		"target_project": "tf-test-my-target" + randomSuffix,
+		"description":    "desc-two",
+		"random_suffix":  randomSuffix,
+	}
+
+	context_2 := map[string]interface{}{
+		"target_project": nil,
+		"description":    nil,
+		"random_suffix":  randomSuffix,
+	}
+
+	acctest.VcrTest(t, resource.TestCase{
+		Steps: []resource.TestStep{
+			{
+				Config: testAccVmmigrationTargetProject_unchangedConfig(context),
+			},
+			{
+				Config: testAccVmmigrationTargetProject_unchangedConfig(context_1),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("google_vmmigration_target_project.default", plancheck.ResourceActionUpdate),
+					},
+				},
+			},
+			{
+				Config: testAccVmmigrationTargetProject_unchangedConfig(context_2),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("google_vmmigration_target_project.default", plancheck.ResourceActionUpdate),
+					},
+				},
+			},
+		},
+	})
+}
+
+func testAccVmmigrationTargetProject_unchangedConfig(context map[string]interface{}) string {
+	return acctest.Nprintf(` + "`" + `
+resource "google_vmmigration_target_project" "default" {
+  target_project = "%{target_project}"
+  description    = "%{description}"
+}
+` + "`" + `, context)
+}
+`
+		tests := readTestsFromSrc(t, src)
+		got, err := DetectExhaustiveMissingTests(schemaDiff, nil, tests, false)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		info := got["google_vmmigration_target_project"]
+		if info == nil {
+			t.Fatalf("expected target_project MODIFY to be missing")
+		}
+		if diffStr := cmp.Diff([]string{"target_project"}, info.IncompleteFields); diffStr != "" {
+			t.Errorf("IncompleteFields mismatch (-want +got):\n%s", diffStr)
+		}
+		if info.Fields["target_project"].Modify.Status != StatusMissing {
+			t.Errorf("target_project.Modify = %+v, want MISSING", info.Fields["target_project"].Modify)
 		}
 	})
 }

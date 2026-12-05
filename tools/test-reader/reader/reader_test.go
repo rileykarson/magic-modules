@@ -872,3 +872,139 @@ func TestAccConfigPlanChecks(t *testing.T) {
 		t.Errorf("PlanChecks = %#v, want %#v", tests[0].PlanChecks, wantPlanChecks)
 	}
 }
+
+func TestReadContextMapStringExpressions(t *testing.T) {
+	testFile := filepath.Join(t.TempDir(), "context_expr_test.go")
+	src := `package service_test
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-provider-google-beta/google-beta/acctest"
+)
+
+const pkgPrefix = "pkg-"
+
+func TestAccContextStringExprSteps(t *testing.T) {
+	randomSuffix := acctest.RandString(t, 10)
+	localPrefix := "local-"
+
+	context := map[string]interface{}{
+		"target_project": "tf-test-my-target" + randomSuffix,
+		"suffixed":       randomSuffix + "-one",
+		"chained":        "pfx-" + randomSuffix + "-one",
+		"lit_concat":     "tf-test-" + "target",
+		"var_concat":     localPrefix + randomSuffix,
+		"pkg_concat":     pkgPrefix + randomSuffix,
+		"paren_concat":   ("paren-" + randomSuffix),
+		"sprintf_val":    fmt.Sprintf("tf-test-a-%s", randomSuffix),
+		"sprintf_pct":    fmt.Sprintf("100%%-%s", randomSuffix),
+		"sprintf_call":   fmt.Sprintf("136.124.3.%d/32", 120+acctest.RandIntRange(t, 0, 7)),
+		"sprintf_pos":    fmt.Sprintf("%[1]s-a", randomSuffix),
+		"call_concat":    "pfx-" + helperFunc("arg1"),
+		"num_add":        120 + acctest.RandIntRange(t, 0, 7),
+	}
+
+	context_1 := map[string]interface{}{
+		"target_project": "tf-test-my-dest" + randomSuffix,
+		"suffixed":       randomSuffix + "-two",
+		"chained":        "pfx-" + randomSuffix + "-two",
+		"lit_concat":     "tf-test-target",
+		"var_concat":     localPrefix + randomSuffix,
+		"pkg_concat":     pkgPrefix + otherSuffix,
+		"paren_concat":   ("paren-" + otherSuffix),
+		"sprintf_val":    fmt.Sprintf("tf-test-b-%s", randomSuffix),
+		"sprintf_pct":    fmt.Sprintf("100%%-%s", randomSuffix),
+		"sprintf_call":   fmt.Sprintf("136.124.3.%d/32", 120+acctest.RandIntRange(t, 1, 8)),
+		"sprintf_pos":    fmt.Sprintf("%[1]s-b", randomSuffix),
+		"call_concat":    "pfx-" + helperFunc("arg2"),
+		"num_add":        120 + acctest.RandIntRange(t, 0, 7),
+	}
+
+	acctest.VcrTest(t, resource.TestCase{
+		Steps: []resource.TestStep{
+			{
+				Config: testAccContextStringExprConfig(context),
+			},
+			{
+				Config: testAccContextStringExprConfig(context_1),
+			},
+		},
+	})
+}
+
+func testAccContextStringExprConfig(context map[string]interface{}) string {
+	return acctest.Nprintf(` + "`" + `
+resource "my_resource" "primary" {
+  target_project   = "%{target_project}"
+  unquoted_target  = %{target_project}
+  suffixed         = "%{suffixed}"
+  chained          = "%{chained}"
+  lit_concat       = "%{lit_concat}"
+  var_concat       = "%{var_concat}"
+  pkg_concat       = "%{pkg_concat}"
+  paren_concat     = "%{paren_concat}"
+  sprintf_val      = "%{sprintf_val}"
+  sprintf_pct      = "%{sprintf_pct}"
+  sprintf_call     = "%{sprintf_call}"
+  sprintf_pos      = "%{sprintf_pos}"
+  call_concat      = "%{call_concat}"
+  num_add          = %{num_add}
+}
+` + "`" + `, context)
+}
+`
+	if err := os.WriteFile(testFile, []byte(src), 0o600); err != nil {
+		t.Fatalf("error writing temp test file: %v", err)
+	}
+	tests, errs := ReadTestFiles([]string{testFile})
+	if len(errs) > 0 {
+		t.Fatalf("unexpected errors reading string expr test file: %v", errs)
+	}
+	if len(tests) != 1 || len(tests[0].Steps) != 2 {
+		t.Fatalf("expected 1 test with 2 steps, got %#v", tests)
+	}
+
+	b0 := tests[0].Steps[0][ResourceBlock]["my_resource"]["primary"]
+	b1 := tests[0].Steps[1][ResourceBlock]["my_resource"]["primary"]
+
+	// Distinct expressions must compare unequal and must not collapse to "\"true\"".
+	for _, field := range []string{
+		"target_project",
+		"unquoted_target",
+		"suffixed",
+		"chained",
+		"pkg_concat",
+		"paren_concat",
+		"sprintf_val",
+		"sprintf_call",
+		"sprintf_pos",
+		"call_concat",
+	} {
+		if b0[field] == "\"true\"" || b1[field] == "\"true\"" {
+			t.Errorf("field %s collapsed to placeholder \"true\": step0=%q step1=%q", field, b0[field], b1[field])
+		}
+		if b0[field] == b1[field] {
+			t.Errorf("expected field %s to differ between step 0 and step 1, both got %q", field, b0[field])
+		}
+	}
+
+	// Semantically equivalent expressions must compare equal.
+	if b0["lit_concat"] != "\"tf-test-target\"" || b1["lit_concat"] != "\"tf-test-target\"" {
+		t.Errorf("lit_concat mismatch: step0=%q step1=%q", b0["lit_concat"], b1["lit_concat"])
+	}
+	for _, field := range []string{"var_concat", "sprintf_pct"} {
+		if b0[field] != b1[field] {
+			t.Errorf("expected unchanged field %s to be equal across steps, step0=%q step1=%q", field, b0[field], b1[field])
+		}
+	}
+	if s, ok := b0["sprintf_pct"].(string); !ok || !strings.HasPrefix(s, "\"100%-") {
+		t.Errorf("expected sprintf_pct to preserve literal %% from %%%%: got %q", b0["sprintf_pct"])
+	}
+	// Numeric addition is not treated as a string expression.
+	if b0["num_add"] != "true" || b1["num_add"] != "true" {
+		t.Errorf("expected numeric addition num_add to stay unquoted \"true\", got step0=%q step1=%q", b0["num_add"], b1["num_add"])
+	}
+}
