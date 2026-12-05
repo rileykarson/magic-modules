@@ -892,16 +892,20 @@ func TestAccContextStringExprSteps(t *testing.T) {
 		"target_project": "tf-test-my-target" + randomSuffix,
 		"suffixed":       randomSuffix + "-one",
 		"chained":        "pfx-" + randomSuffix + "-one",
+		"left_idents":    prefixA + randomSuffix + "-end",
 		"unchanged":      "tf-test-same" + randomSuffix,
-		"sprintf_val":    fmt.Sprintf("tf-test-a-%s", randomSuffix),
+		"sprintf_val":    fmt.Sprintf("tf-test-%s", "one"),
+		"sprintf_block":  fmt.Sprintf("nested {\n  n = %d\n}", 1),
 		"num_add":        120 + acctest.RandIntRange(t, 0, 7),
 	}
 	context_1 := map[string]interface{}{
 		"target_project": "tf-test-my-dest" + randomSuffix,
 		"suffixed":       randomSuffix + "-two",
 		"chained":        "pfx-" + randomSuffix + "-two",
+		"left_idents":    prefixB + randomSuffix + "-end",
 		"unchanged":      "tf-test-same" + randomSuffix,
-		"sprintf_val":    fmt.Sprintf("tf-test-b-%s", randomSuffix),
+		"sprintf_val":    fmt.Sprintf("tf-test-%s", "two"),
+		"sprintf_block":  fmt.Sprintf("nested {\n  n = %d\n}", 2),
 		"num_add":        120 + acctest.RandIntRange(t, 0, 7),
 	}
 
@@ -919,9 +923,11 @@ resource "my_resource" "primary" {
   target_project = "%{target_project}"
   suffixed       = "%{suffixed}"
   chained        = "%{chained}"
+  left_idents    = "%{left_idents}"
   unchanged      = "%{unchanged}"
   sprintf_val    = "%{sprintf_val}"
   num_add        = %{num_add}
+  %{sprintf_block}
 }
 ` + "`" + `, context)
 }
@@ -936,7 +942,7 @@ resource "my_resource" "primary" {
 	b0 := tests[0].Steps[0][ResourceBlock]["my_resource"]["primary"]
 	b1 := tests[0].Steps[1][ResourceBlock]["my_resource"]["primary"]
 
-	for _, field := range []string{"target_project", "suffixed", "chained", "sprintf_val"} {
+	for _, field := range []string{"target_project", "suffixed", "chained", "left_idents", "sprintf_val", "nested.n"} {
 		if b0[field] == `"true"` || b1[field] == `"true"` || b0[field] == b1[field] {
 			t.Errorf("field %s expected distinct non-true values, got step0=%v step1=%v", field, b0[field], b1[field])
 		}

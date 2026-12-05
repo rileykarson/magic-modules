@@ -326,25 +326,24 @@ func extractStringConcat(bin *ast.BinaryExpr) (string, bool) {
 	if bin.Op != token.ADD {
 		return "", false
 	}
-	left, leftStr := stringConcatOperand(bin.X)
-	right, rightStr := stringConcatOperand(bin.Y)
-	if !leftStr && !rightStr {
-		return "", false
-	}
-	return left + right, true
+	return evalStringConcat(bin)
 }
 
-func stringConcatOperand(expr ast.Expr) (string, bool) {
+func evalStringConcat(expr ast.Expr) (string, bool) {
 	switch v := expr.(type) {
 	case *ast.ParenExpr:
-		return stringConcatOperand(v.X)
+		return evalStringConcat(v.X)
 	case *ast.BasicLit:
 		if v.Kind == token.STRING {
 			s, err := strconv.Unquote(v.Value)
 			return s, err == nil
 		}
 	case *ast.BinaryExpr:
-		return extractStringConcat(v)
+		if v.Op == token.ADD {
+			left, leftStr := evalStringConcat(v.X)
+			right, rightStr := evalStringConcat(v.Y)
+			return left + right, leftStr || rightStr
+		}
 	case *ast.Ident:
 		return v.Name, false
 	case *ast.CallExpr:
@@ -354,6 +353,8 @@ func stringConcatOperand(expr ast.Expr) (string, bool) {
 	}
 	return "true", false
 }
+
+var sprintfVerbPattern = regexp.MustCompile(`%%|%[+\-# 0.\d*\[\]]*[vTtbcdoqxXUeEfFgGsp]`)
 
 func extractFmtSprintf(call *ast.CallExpr) (string, bool) {
 	sel, ok := call.Fun.(*ast.SelectorExpr)
@@ -368,8 +369,30 @@ func extractFmtSprintf(call *ast.CallExpr) (string, bool) {
 	if !ok || fmtLit.Kind != token.STRING {
 		return "", false
 	}
-	s, err := strconv.Unquote(fmtLit.Value)
-	return s, err == nil
+	fmtStr, err := strconv.Unquote(fmtLit.Value)
+	if err != nil {
+		return "", false
+	}
+	args := call.Args[1:]
+	argIdx := 0
+	out := sprintfVerbPattern.ReplaceAllStringFunc(fmtStr, func(verb string) string {
+		if verb == "%%" {
+			return "%"
+		}
+		if strings.ContainsAny(verb, "*[") || argIdx >= len(args) {
+			return "true"
+		}
+		arg := args[argIdx]
+		argIdx++
+		if val, ok := extractLiteralContextValue(arg); ok {
+			return val.raw
+		}
+		if ident, ok := arg.(*ast.Ident); ok {
+			return ident.Name
+		}
+		return "true"
+	})
+	return out, true
 }
 
 func extractContextMapFromExpr(expr ast.Expr, contextVars map[string]map[string]contextValue) map[string]contextValue {
