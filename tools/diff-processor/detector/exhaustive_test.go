@@ -1864,3 +1864,300 @@ func TestDetectExhaustiveMissingTests_EmptySingleItemBlock(t *testing.T) {
 		}
 	})
 }
+
+func TestDetectExhaustiveMissingTests_ExactlyOneOfOmissionUnset(t *testing.T) {
+	t.Run("top-level ExactlyOneOf blocks with CustomizeDiff ForceNew", func(t *testing.T) {
+		oneOfKeys := []string{"vmware", "aws"}
+		schemaDiff := diff.SchemaDiff{
+			"google_vmmigration_source": {
+				Fields: map[string]diff.FieldDiff{
+					"vmware": {
+						New: &schema.Schema{
+							Type:         schema.TypeList,
+							Optional:     true,
+							MaxItems:     1,
+							ExactlyOneOf: oneOfKeys,
+							Elem:         &schema.Resource{},
+						},
+					},
+					"vmware.vcenter_ip": {
+						New: &schema.Schema{Type: schema.TypeString, Required: true},
+					},
+					"vmware.thumbprint": {
+						New: &schema.Schema{Type: schema.TypeString, Optional: true},
+					},
+					"aws": {
+						New: &schema.Schema{
+							Type:         schema.TypeList,
+							Optional:     true,
+							MaxItems:     1,
+							ExactlyOneOf: oneOfKeys,
+							Elem:         &schema.Resource{},
+						},
+					},
+					"aws.aws_region": {
+						New: &schema.Schema{Type: schema.TypeString, Required: true},
+					},
+					"aws.access_key_id": {
+						New: &schema.Schema{Type: schema.TypeString, Optional: true},
+					},
+				},
+			},
+		}
+
+		updatePlanCheck := reader.StepPlanChecks{
+			ResourceActions: map[string]string{
+				"google_vmmigration_source.default": "ResourceActionUpdate",
+			},
+		}
+
+		vmwareTests := &reader.Test{
+			Name: "TestAccVmmigrationSource_vmware",
+			Steps: []reader.Step{
+				{
+					reader.ResourceBlock: {
+						"google_vmmigration_source": {
+							"default": {
+								"vmware.vcenter_ip": `"10.0.0.1"`,
+								"vmware.thumbprint": `"fp1"`,
+							},
+						},
+					},
+				},
+				{
+					reader.ResourceBlock: {
+						"google_vmmigration_source": {
+							"default": {
+								"vmware.vcenter_ip": `"10.0.0.2"`,
+								"vmware.thumbprint": `"fp2"`,
+							},
+						},
+					},
+				},
+				{
+					reader.ResourceBlock: {
+						"google_vmmigration_source": {
+							"default": {
+								"vmware.vcenter_ip": `"10.0.0.2"`,
+							},
+						},
+					},
+				},
+			},
+			PlanChecks: []reader.StepPlanChecks{{}, updatePlanCheck, updatePlanCheck},
+		}
+
+		awsTests := &reader.Test{
+			Name: "TestAccVmmigrationSource_aws",
+			Steps: []reader.Step{
+				{
+					reader.ResourceBlock: {
+						"google_vmmigration_source": {
+							"default": {
+								"aws.aws_region":    `"us-east-1"`,
+								"aws.access_key_id": `"ak1"`,
+							},
+						},
+					},
+				},
+				{
+					reader.ResourceBlock: {
+						"google_vmmigration_source": {
+							"default": {
+								"aws.aws_region":    `"us-east-2"`,
+								"aws.access_key_id": `"ak2"`,
+							},
+						},
+					},
+				},
+				{
+					reader.ResourceBlock: {
+						"google_vmmigration_source": {
+							"default": {
+								"aws.aws_region": `"us-east-2"`,
+							},
+						},
+					},
+				},
+			},
+			PlanChecks: []reader.StepPlanChecks{{}, updatePlanCheck, updatePlanCheck},
+		}
+
+		// When both branches have full in-place tests for their subfields, each
+		// omits the other branch so UNSET is satisfied without an impossible
+		// in-place branch switch.
+		gotComplete, err := DetectExhaustiveMissingTests(schemaDiff, nil, []*reader.Test{vmwareTests, awsTests}, false)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(gotComplete) != 0 {
+			t.Errorf("expected 0 incomplete fields when both ExactlyOneOf branches are covered, got:\n%s", FormatExhaustiveMarkdown(gotComplete))
+		}
+
+		// Genuine UNSET checks on mutable child fields inside an ExactlyOneOf
+		// block must NOT be weakened.
+		vmwareNoChildUnset := &reader.Test{
+			Name:       "TestAccVmmigrationSource_vmwareNoChildUnset",
+			Steps:      vmwareTests.Steps[:2],
+			PlanChecks: vmwareTests.PlanChecks[:2],
+		}
+		gotChildMissing, err := DetectExhaustiveMissingTests(schemaDiff, nil, []*reader.Test{vmwareNoChildUnset, awsTests}, false)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		infoChildMissing := gotChildMissing["google_vmmigration_source"]
+		if infoChildMissing == nil {
+			t.Fatalf("expected vmware.thumbprint to remain incomplete without in-place UNSET")
+		}
+		if diffStr := cmp.Diff([]string{"vmware.thumbprint"}, infoChildMissing.IncompleteFields); diffStr != "" {
+			t.Errorf("IncompleteFields mismatch (-want +got):\n%s", diffStr)
+		}
+
+		// If only one ExactlyOneOf branch is ever tested, that branch is never
+		// omitted so its UNSET remains MISSING (along with the untested sibling).
+		gotSingleBranch, err := DetectExhaustiveMissingTests(schemaDiff, nil, []*reader.Test{vmwareTests}, false)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		infoSingle := gotSingleBranch["google_vmmigration_source"]
+		if infoSingle == nil {
+			t.Fatalf("expected untested aws fields and un-omitted vmware UNSET to be missing")
+		}
+		if infoSingle.Fields["vmware"].Unset.Status != StatusMissing {
+			t.Errorf("expected vmware.Unset to be MISSING when vmware is never omitted, got %+v", infoSingle.Fields["vmware"].Unset)
+		}
+	})
+
+	t.Run("nested ExactlyOneOf blocks require parent present when omitted", func(t *testing.T) {
+		oneOfKeys := []string{"type_params.0.api_key", "type_params.0.oauth"}
+		schemaDiff := diff.SchemaDiff{
+			"google_agent_identity_auth_provider": {
+				Fields: map[string]diff.FieldDiff{
+					"type_params": {
+						New: &schema.Schema{
+							Type:     schema.TypeList,
+							Optional: true,
+							MaxItems: 1,
+							Elem:     &schema.Resource{},
+						},
+					},
+					"type_params.api_key": {
+						New: &schema.Schema{
+							Type:         schema.TypeList,
+							Optional:     true,
+							MaxItems:     1,
+							ExactlyOneOf: oneOfKeys,
+							Elem:         &schema.Resource{},
+						},
+					},
+					"type_params.api_key.secret": {
+						New: &schema.Schema{Type: schema.TypeString, Optional: true},
+					},
+					"type_params.oauth": {
+						New: &schema.Schema{
+							Type:         schema.TypeList,
+							Optional:     true,
+							MaxItems:     1,
+							ExactlyOneOf: oneOfKeys,
+							Elem:         &schema.Resource{},
+						},
+					},
+					"type_params.oauth.client_id": {
+						New: &schema.Schema{Type: schema.TypeString, Optional: true},
+					},
+				},
+			},
+		}
+
+		updatePlanCheck := reader.StepPlanChecks{
+			ResourceActions: map[string]string{
+				"google_agent_identity_auth_provider.default": "ResourceActionUpdate",
+			},
+		}
+
+		// Omitting the optional parent type_params completely must NOT satisfy
+		// omission UNSET for type_params.api_key or type_params.oauth.
+		tests := []*reader.Test{
+			{
+				Name: "TestAccAuthProvider_apiKey",
+				Steps: []reader.Step{
+					{
+						reader.ResourceBlock: {
+							"google_agent_identity_auth_provider": {
+								"default": {"type_params.api_key.secret": `"s1"`},
+							},
+						},
+					},
+					{
+						reader.ResourceBlock: {
+							"google_agent_identity_auth_provider": {
+								"default": {"type_params.api_key.secret": `"s2"`},
+							},
+						},
+					},
+					{
+						reader.ResourceBlock: {
+							"google_agent_identity_auth_provider": {
+								"default": {"type_params.api_key": "{}"},
+							},
+						},
+					},
+					{
+						reader.ResourceBlock: {
+							"google_agent_identity_auth_provider": {
+								"default": {},
+							},
+						},
+					},
+				},
+				PlanChecks: []reader.StepPlanChecks{{}, updatePlanCheck, updatePlanCheck, updatePlanCheck},
+			},
+		}
+
+		gotParentOmitted, err := DetectExhaustiveMissingTests(schemaDiff, nil, tests, false)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		info := gotParentOmitted["google_agent_identity_auth_provider"]
+		if info == nil || info.Fields["type_params.api_key"].Unset.Status != StatusMissing {
+			t.Errorf("expected type_params.api_key.Unset to remain MISSING when parent type_params was omitted, got %+v", info)
+		}
+
+		// Adding a step/test with type_params.oauth present satisfies omission
+		// UNSET for type_params.api_key (and vice versa).
+		oauthTest := &reader.Test{
+			Name: "TestAccAuthProvider_oauth",
+			Steps: []reader.Step{
+				{
+					reader.ResourceBlock: {
+						"google_agent_identity_auth_provider": {
+							"default": {"type_params.oauth.client_id": `"c1"`},
+						},
+					},
+				},
+				{
+					reader.ResourceBlock: {
+						"google_agent_identity_auth_provider": {
+							"default": {"type_params.oauth.client_id": `"c2"`},
+						},
+					},
+				},
+				{
+					reader.ResourceBlock: {
+						"google_agent_identity_auth_provider": {
+							"default": {"type_params.oauth": "{}"},
+						},
+					},
+				},
+			},
+			PlanChecks: []reader.StepPlanChecks{{}, updatePlanCheck, updatePlanCheck},
+		}
+		gotComplete, err := DetectExhaustiveMissingTests(schemaDiff, nil, append(tests, oauthTest), false)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(gotComplete) != 0 {
+			t.Errorf("expected 0 incomplete fields when both nested ExactlyOneOf branches are covered, got:\n%s", FormatExhaustiveMarkdown(gotComplete))
+		}
+	})
+}

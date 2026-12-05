@@ -53,13 +53,15 @@ func initialUnsetStatus(fieldPath string, field *schema.Schema) TransitionResult
 }
 
 // usesOmissionUnset returns true when a field or block cannot be unset via an in-place
-// update step (e.g. non-updatable resource or ForceNew field) and therefore satisfies
-// UNSET by being omitted in at least one valid apply step where its parent is present.
+// update step (e.g. non-updatable resource, ForceNew field, or an ExactlyOneOf
+// alternative that cannot be removed in isolation and commonly enforces branch
+// immutability via CustomizeDiff ForceNew) and therefore satisfies UNSET by being
+// omitted in at least one valid apply step where its parent is present.
 func usesOmissionUnset(field *schema.Schema, hasUpdate bool) bool {
 	if !hasUpdate {
 		return true
 	}
-	if field != nil && field.ForceNew {
+	if field != nil && (field.ForceNew || len(field.ExactlyOneOf) > 0) {
 		return true
 	}
 	return false
