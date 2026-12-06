@@ -707,6 +707,15 @@ func (r *Resource) Validate() (es []error) {
 		es = append(es, fmt.Errorf("resource %s: post_*_failure hooks only run when an async operation fails; use post_*_request_failure for resources without async", r.Name))
 	}
 
+	if !r.Exclude && r.GenerateListResource {
+		if r.ExcludeIdentityGeneration {
+			es = append(es, fmt.Errorf("resource %s: generate_list_resource requires identity support; remove exclude_identity_generation or disable generate_list_resource", r.Name))
+		}
+		if r.ExcludeRead {
+			es = append(es, fmt.Errorf("resource %s: generate_list_resource requires read support; remove exclude_read or disable generate_list_resource", r.Name))
+		}
+	}
+
 	return es
 }
 

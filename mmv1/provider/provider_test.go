@@ -240,3 +240,19 @@ func TestTerraformOiCS_GatesOnShouldGenerateDoc(t *testing.T) {
 		}
 	}
 }
+
+func TestThirdPartyGoModModulePath(t *testing.T) {
+	goModPath := filepath.Join("..", "third_party", "terraform", "go.mod")
+	raw, err := os.ReadFile(goModPath)
+	if errors.Is(err, os.ErrNotExist) {
+		t.Skipf("third_party/terraform/go.mod not present at %s", goModPath)
+	}
+	if err != nil {
+		t.Fatalf("reading %s: %v", goModPath, err)
+	}
+	firstLine, _, _ := strings.Cut(strings.TrimSpace(string(raw)), "\n")
+	const want = "module github.com/hashicorp/terraform-provider-google"
+	if strings.TrimSpace(firstLine) != want {
+		t.Errorf("%s line 1 = %q, want %q (never copy terraform-provider-google-beta go.mod without rewriting module line)", goModPath, firstLine, want)
+	}
+}
