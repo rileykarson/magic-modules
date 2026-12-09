@@ -15,12 +15,14 @@ var (
 )
 
 // CheckProductYAML checks added lines in MMv1 product YAML files.
-func CheckProductYAML(files []diff.FileDiff, _ string) []Finding {
+func CheckProductYAML(files []diff.FileDiff, repoDir string) []Finding {
 	var findings []Finding
+	yamlCache := make(map[string]*parsedYAMLFile)
 	for _, f := range files {
 		if !isProductYAMLFile(f.Path) {
 			continue
 		}
+		findings = append(findings, checkIgnoreRead(f, repoDir, yamlCache)...)
 		for _, h := range f.Hunks {
 			for i, dl := range h.Lines {
 				if !dl.Added {

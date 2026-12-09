@@ -1,6 +1,11 @@
 package rules
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
 
 func TestCheckGoTests(t *testing.T) {
 	tests := []struct {
@@ -125,11 +130,196 @@ func TestCheckGoTests(t *testing.T) {
 `,
 			wantRules: nil,
 		},
+		{
+			name: "unjustified ImportStateVerifyIgnore fails on non-routine field",
+			diff: `diff --git a/mmv1/third_party/terraform/services/foo/resource_foo_bar_test.go b/mmv1/third_party/terraform/services/foo/resource_foo_bar_test.go
++++ b/mmv1/third_party/terraform/services/foo/resource_foo_bar_test.go
+@@ -20,2 +20,6 @@
++				ImportStateVerifyIgnore: []string{"labels", "terraform_labels", "custom_field"},
+`,
+			wantRules: []string{"unjustified-import-ignore"},
+		},
+		{
+			name: "ImportStateVerifyIgnore with comment, routine fields, write-only, or removed-line field passes",
+			diff: `diff --git a/mmv1/third_party/terraform/services/foo/resource_foo_bar_test.go b/mmv1/third_party/terraform/services/foo/resource_foo_bar_test.go
++++ b/mmv1/third_party/terraform/services/foo/resource_foo_bar_test.go
+@@ -20,3 +20,16 @@
+-				ImportStateVerifyIgnore: []string{"legacy_field"},
++				ImportStateVerifyIgnore: []string{"labels", "legacy_field", "terraform_labels"},
++				ImportStateVerifyIgnore: []string{"region", "etag", "update_time", "auth.0.password_wo", "auth.0.password_wo_version"},
++				// API omits custom_field on GET after create
++				ImportStateVerifyIgnore: []string{"custom_field"},
++				ImportStateVerifyIgnore: []string{
++					"labels",
++					"another_field", // write-only on create
++				},
+`,
+			wantRules: nil,
+		},
+		{
+			name: "ImportStateVerifyIgnore justified by test func doc comment passes",
+			diff: `diff --git a/mmv1/third_party/terraform/services/foo/resource_foo_bar_test.go b/mmv1/third_party/terraform/services/foo/resource_foo_bar_test.go
++++ b/mmv1/third_party/terraform/services/foo/resource_foo_bar_test.go
+@@ -1,2 +1,12 @@
++// Standard resources omit special_flag on GET (requiring ImportStateVerifyIgnore).
++func TestAccFooBar_specialFlag(t *testing.T) {
++	acctest.VcrTest(t, resource.TestCase{
++		Steps: []resource.TestStep{
++			{
++				ImportState:             true,
++				ImportStateVerify:       true,
++				ImportStateVerifyIgnore: []string{"special_flag"},
++			},
++		},
++	})
++}
+`,
+			wantRules: nil,
+		},
+		{
+			name: "ImportStateVerifyIgnore referencing ignore_read field added in same diff passes",
+			diff: `diff --git a/mmv1/products/foo/Bar.yaml b/mmv1/products/foo/Bar.yaml
++++ b/mmv1/products/foo/Bar.yaml
+@@ -10,2 +10,7 @@
+ properties:
++  - name: 'customToken'
++    type: String
++    sensitive: true
++    ignore_read: true
+diff --git a/mmv1/third_party/terraform/services/foo/resource_foo_bar_test.go b/mmv1/third_party/terraform/services/foo/resource_foo_bar_test.go
++++ b/mmv1/third_party/terraform/services/foo/resource_foo_bar_test.go
+@@ -20,2 +20,4 @@
++				ImportStateVerifyIgnore: []string{"custom_token"},
+`,
+			wantRules: nil,
+		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			assertRules(t, CheckGoTests, tc.diff, tc.wantRules)
 		})
+	}
+}
+
+func TestCheckGoTests_ImportIgnoreWithRepoDir(t *testing.T) {
+	dir := t.TempDir()
+
+	// Product whose directory name differs from Go service name (saasservicemgmt -> saasruntime),
+	// plus a second resource to verify TestStep ResourceName matching.
+	prodDir := filepath.Join(dir, "mmv1", "products", "saasservicemgmt")
+	if err := os.MkdirAll(prodDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(prodDir, "product.yaml"), []byte("name: SaasRuntime\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	unitYAML := `name: Unit
+parameters:
+  - name: 'unitId'
+    type: String
+properties:
+  - name: 'oidc'
+    type: NestedObject
+    properties:
+      - name: 'clientSecret'
+        type: NestedObject
+        sensitive: true
+        properties:
+          - name: 'plainText'
+            type: String
+  - name: 'normalField'
+    type: String
+`
+	if err := os.WriteFile(filepath.Join(prodDir, "Unit.yaml"), []byte(unitYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	versionYAML := `name: UnitVersion
+parameters:
+  - name: 'unit'
+    type: String
+  - name: 'unitVersionId'
+    type: String
+`
+	if err := os.WriteFile(filepath.Join(prodDir, "UnitVersion.yaml"), []byte(versionYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	testFileRel := "mmv1/third_party/terraform/services/saasruntime/resource_saas_runtime_unit_test.go"
+	testFilePath := filepath.Join(dir, testFileRel)
+	if err := os.MkdirAll(filepath.Dir(testFilePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	testContent := `package saasruntime_test
+
+func TestAccSaasRuntimeUnit_basic(t *testing.T) {
+	acctest.VcrTest(t, resource.TestCase{
+		Steps: []resource.TestStep{
+			{
+				ResourceName:            "google_saas_runtime_unit.example",
+				ImportState:             true,
+				ImportStateVerify:       true,
+				ImportStateVerifyIgnore: []string{"preexisting_field"},
+			},
+			{
+				ResourceName:            "google_saas_runtime_unit.example",
+				ImportState:             true,
+				ImportStateVerify:       true,
+				ImportStateVerifyIgnore: []string{"unit_id", "oidc.0.client_secret.0.plain_text", "preexisting_field"},
+			},
+			{
+				ResourceName:            "google_saas_runtime_unit_version.ver",
+				ImportState:             true,
+				ImportStateVerify:       true,
+				ImportStateVerifyIgnore: []string{"unit", "unit_version_id"},
+			},
+			{
+				ResourceName:      "google_saas_runtime_unit.example",
+				ImportState:       true,
+				ImportStateVerify: true,
+				ImportStateVerifyIgnore: []string{
+					"unit_id",
+					"normal_field",
+				},
+			},
+		},
+	})
+}
+`
+	if err := os.WriteFile(testFilePath, []byte(testContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Step 2 (unit_id, nested sensitive child, pre-existing field) and Step 3 (sub-resource ResourceName) pass.
+	passDiff := `diff --git a/` + testFileRel + ` b/` + testFileRel + `
++++ b/` + testFileRel + `
+@@ -12,2 +12,12 @@
++			{
++				ResourceName:            "google_saas_runtime_unit.example",
++				ImportState:             true,
++				ImportStateVerify:       true,
++				ImportStateVerifyIgnore: []string{"unit_id", "oidc.0.client_secret.0.plain_text", "preexisting_field"},
++			},
++			{
++				ResourceName:            "google_saas_runtime_unit_version.ver",
++				ImportState:             true,
++				ImportStateVerify:       true,
++				ImportStateVerifyIgnore: []string{"unit", "unit_version_id"},
++			},
+`
+	assertRulesInDir(t, CheckGoTests, passDiff, dir, nil)
+
+	// Appending normal_field inside an existing multi-line ImportStateVerifyIgnore block fails and names normal_field.
+	appendDiff := `diff --git a/` + testFileRel + ` b/` + testFileRel + `
++++ b/` + testFileRel + `
+@@ -28,3 +28,4 @@
+ 				ImportStateVerifyIgnore: []string{
+ 					"unit_id",
++					"normal_field",
+ 				},
+`
+	findings := assertRulesInDir(t, CheckGoTests, appendDiff, dir, []string{"unjustified-import-ignore"})
+	if !strings.Contains(findings[0].Message, "`normal_field`") {
+		t.Errorf("expected finding message to mention `normal_field`, got %q", findings[0].Message)
 	}
 }

@@ -98,6 +98,7 @@ func CheckGoTests(files []diff.FileDiff, repoDir string) []Finding {
 	}
 
 	findings = append(findings, checkTestFuncNaming(addedFuncs, repoDir)...)
+	findings = append(findings, checkImportStateVerifyIgnore(files, repoDir)...)
 	return findings
 }
 

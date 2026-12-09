@@ -9,11 +9,16 @@ import (
 
 func assertRules(t *testing.T, rule Rule, rawDiff string, wantRules []string) {
 	t.Helper()
+	assertRulesInDir(t, rule, rawDiff, "", wantRules)
+}
+
+func assertRulesInDir(t *testing.T, rule Rule, rawDiff, repoDir string, wantRules []string) []Finding {
+	t.Helper()
 	files, err := diff.ParseUnifiedDiff(strings.NewReader(rawDiff))
 	if err != nil {
 		t.Fatalf("ParseUnifiedDiff error: %v", err)
 	}
-	got := rule(files, "")
+	got := rule(files, repoDir)
 	if len(got) != len(wantRules) {
 		t.Fatalf("got %d findings (%+v), want %d (%v)", len(got), got, len(wantRules), wantRules)
 	}
@@ -22,4 +27,5 @@ func assertRules(t *testing.T, rule Rule, rawDiff string, wantRules []string) {
 			t.Errorf("finding[%d].Rule = %q, want %q (%+v)", i, got[i].Rule, want, got[i])
 		}
 	}
+	return got
 }

@@ -4,18 +4,25 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"regexp"
+	"strconv"
 	"strings"
 )
 
+var hunkHeaderRe = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@`)
+
 // Line is a context or added line in the post-change file of a unified diff hunk.
 type Line struct {
-	Added bool
-	Text  string
+	Added   bool
+	LineNum int // 1-based line number in the post-change file, or 0 if unavailable
+	Text    string
 }
 
-// Hunk holds the post-change lines of one unified diff hunk.
+// Hunk holds the post-change lines of one unified diff hunk, along with any
+// removed lines from the same hunk.
 type Hunk struct {
-	Lines []Line
+	Lines        []Line
+	RemovedLines []string
 }
 
 // FileDiff holds all parsed hunks for a single file in a unified diff.
@@ -30,12 +37,14 @@ func ParseUnifiedDiff(r io.Reader) ([]FileDiff, error) {
 	var files []FileDiff
 	var curFile *FileDiff
 	var curHunk *Hunk
+	curLineNum := 0
 
 	flushHunk := func() {
 		if curFile != nil && curHunk != nil && len(curHunk.Lines) > 0 {
 			curFile.Hunks = append(curFile.Hunks, *curHunk)
 		}
 		curHunk = nil
+		curLineNum = 0
 	}
 	flushFile := func() {
 		flushHunk()
@@ -74,10 +83,24 @@ func ParseUnifiedDiff(r io.Reader) ([]FileDiff, error) {
 			flushHunk()
 			if curFile != nil {
 				curHunk = &Hunk{}
+				if m := hunkHeaderRe.FindStringSubmatch(line); m != nil {
+					if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
+						curLineNum = n
+					}
+				}
 			}
 			continue
 		}
-		if strings.HasPrefix(line, "+++") || strings.HasPrefix(line, "---") || strings.HasPrefix(line, "-") {
+		if strings.HasPrefix(line, "+++") || strings.HasPrefix(line, "---") {
+			continue
+		}
+		if strings.HasPrefix(line, "-") {
+			if curFile != nil {
+				if curHunk == nil {
+					curHunk = &Hunk{}
+				}
+				curHunk.RemovedLines = append(curHunk.RemovedLines, line[1:])
+			}
 			continue
 		}
 
@@ -91,9 +114,14 @@ func ParseUnifiedDiff(r io.Reader) ([]FileDiff, error) {
 		if curHunk == nil {
 			curHunk = &Hunk{}
 		}
+		ln := curLineNum
+		if curLineNum > 0 {
+			curLineNum++
+		}
 		curHunk.Lines = append(curHunk.Lines, Line{
-			Added: isAdded,
-			Text:  line[1:],
+			Added:   isAdded,
+			LineNum: ln,
+			Text:    line[1:],
 		})
 	}
 

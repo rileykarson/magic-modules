@@ -7,8 +7,8 @@ Diff-scoped lint checks for Magic Modules product YAMLs, Go template fragments, 
 - `mmv1lint.go` — public entry point (`Pathspecs`, `CheckDiff`)
 - `internal/diff/` — unified diff parser (`FileDiff`, `Hunk`, `DiffLine`)
 - `rules/` — independent lint rules grouped by target domain:
-  - `yaml.go` — product YAML checks (`unjustified-skip`, `unspecified-enum`)
-  - `tests.go` — handwritten Go test checks (`unjustified-skip`, `unguarded-beta-test`, `time-sleep-in-test`, `test-func-naming`)
+  - `yaml.go`, `yaml_ignore_read.go`, `yaml_fields.go` — product YAML checks (`unjustified-skip`, `unspecified-enum`, `unjustified-ignore-read`)
+  - `tests.go`, `tests_import_ignore.go` — handwritten Go test checks (`unjustified-skip`, `unjustified-import-ignore`, `unguarded-beta-test`, `time-sleep-in-test`, `test-func-naming`)
   - `templates.go` — template fragment checks (`fragment-package-decl`, `duplicate-constant-func`)
 
 ## Adding a rule

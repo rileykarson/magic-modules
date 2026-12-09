@@ -32,4 +32,12 @@ index 1111111..2222222 100644
 	if files[0].Hunks[0].Lines[0].Added || !files[0].Hunks[0].Lines[1].Added || files[0].Hunks[0].Lines[2].Added {
 		t.Errorf("unexpected Added flags: %+v", files[0].Hunks[0].Lines)
 	}
+	for i, wantLine := range []int{1, 2, 3} {
+		if files[0].Hunks[0].Lines[i].LineNum != wantLine {
+			t.Errorf("Lines[%d].LineNum = %d, want %d", i, files[0].Hunks[0].Lines[i].LineNum, wantLine)
+		}
+	}
+	if len(files[0].Hunks[0].RemovedLines) != 1 || files[0].Hunks[0].RemovedLines[0] != "old: 1" {
+		t.Errorf("RemovedLines = %v, want [\"old: 1\"]", files[0].Hunks[0].RemovedLines)
+	}
 }
