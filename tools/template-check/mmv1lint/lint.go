@@ -26,6 +26,7 @@ type Rule struct {
 var allRules = []Rule{
 	unjustifiedSkipRule,
 	unspecifiedEnumRule,
+	unguardedBetaTestRule,
 }
 
 // Pathspecs returns the deduplicated git pathspecs required by all registered rules.
