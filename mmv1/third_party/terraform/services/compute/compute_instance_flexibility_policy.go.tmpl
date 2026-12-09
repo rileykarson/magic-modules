@@ -1,0 +1,1149 @@
+package compute
+
+import (
+	"context"
+	"fmt"
+	"reflect"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/hashicorp/go-cty/cty"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
+	"github.com/hashicorp/terraform-provider-google/google/tpgresource"
+	transport_tpg "github.com/hashicorp/terraform-provider-google/google/transport"
+)
+
+func computeInstanceFlexibilityKmsKeySchema(desc string) *schema.Schema {
+	return &schema.Schema{
+		Type:        schema.TypeList,
+		Optional:    true,
+		MaxItems:    1,
+		ForceNew:    true,
+		Description: desc,
+		Elem: &schema.Resource{
+			Schema: map[string]*schema.Schema{
+				"kms_key_self_link": {
+					Type:             schema.TypeString,
+					Required:         true,
+					ForceNew:         true,
+					DiffSuppressFunc: tpgresource.CompareCryptoKeyVersions,
+					Description:      `The self link of the encryption key stored in Google Cloud KMS.`,
+				},
+				"kms_key_service_account": {
+					Type:        schema.TypeString,
+					Optional:    true,
+					ForceNew:    true,
+					Description: `The service account used for the encryption request for the given KMS key. If absent, the Compute Engine default service account is used.`,
+				},
+			},
+		},
+	}
+}
+
+func computeInstanceFlexibilityPolicySchema() *schema.Schema {
+	return &schema.Schema{
+		Type:          schema.TypeList,
+		Optional:      true,
+		ForceNew:      true,
+		MaxItems:      1,
+		ExactlyOneOf:  []string{"machine_type", "instance_flexibility_policy"},
+		ConflictsWith: []string{"instance_encryption_key"},
+		Description:   `The flexibility policy for this instance. When set, the instance is created using the regional bulkInsert API restricted to the configured zone, allowing Compute Engine to select from multiple ranked machine types and optional per-selection CPU platform and disk overrides. Changing this forces a new resource to be created.`,
+		Elem: &schema.Resource{
+			Schema: map[string]*schema.Schema{
+				"instance_selections": {
+					Type:        schema.TypeSet,
+					Required:    true,
+					MinItems:    1,
+					ForceNew:    true,
+					Description: `Named instance selections configuring properties that Compute Engine can use when creating the instance.`,
+					Elem: &schema.Resource{
+						Schema: map[string]*schema.Schema{
+							"name": {
+								Type:         schema.TypeString,
+								Required:     true,
+								ForceNew:     true,
+								ValidateFunc: validation.StringIsNotEmpty,
+								Description:  `Instance selection name. Must be unique within instance_flexibility_policy.`,
+							},
+							"rank": {
+								Type:        schema.TypeInt,
+								Optional:    true,
+								ForceNew:    true,
+								Description: `Preference of this instance selection. Lower number means higher preference. Compute Engine first tries to create the VM using the selection with the lowest rank and falls back to the next rank based on availability. Selections with the same rank have the same preference. Defaults to 0.`,
+							},
+							"machine_types": {
+								Type:        schema.TypeSet,
+								Required:    true,
+								MinItems:    1,
+								ForceNew:    true,
+								Description: `Alternative machine type names to use for this instance selection, e.g. "n4-standard-2".`,
+								Elem: &schema.Schema{
+									Type:         schema.TypeString,
+									ValidateFunc: validation.StringIsNotEmpty,
+								},
+							},
+							"min_cpu_platform": {
+								Type:        schema.TypeString,
+								Optional:    true,
+								ForceNew:    true,
+								Description: `Name of the minimum CPU platform to be used by this instance selection, e.g. "Intel Sapphire Rapids" or "AUTOMATIC".`,
+							},
+							"disks": {
+								Type:        schema.TypeList,
+								Optional:    true,
+								ForceNew:    true,
+								Description: `Disks to attach to or override for instances created from this selection. A disk with boot = true and device_name matching boot_disk.device_name replaces boot_disk in full. Overriding top-level attached_disk or scratch_disk entries by device_name is not supported; non-boot disks must use distinct device_name values (or omit device_name) and are appended.`,
+								Elem: &schema.Resource{
+									Schema: map[string]*schema.Schema{
+										"auto_delete": {
+											Type:        schema.TypeBool,
+											Optional:    true,
+											ForceNew:    true,
+											Description: `Whether the disk will be auto-deleted when the instance is deleted. Defaults to false when attaching an existing disk via source, and true otherwise.`,
+										},
+										"boot": {
+											Type:        schema.TypeBool,
+											Optional:    true,
+											Default:     false,
+											ForceNew:    true,
+											Description: `Indicates that this is a boot disk. Defaults to false.`,
+										},
+										"device_name": {
+											Type:        schema.TypeString,
+											Optional:    true,
+											ForceNew:    true,
+											Description: `A unique device name reflected under /dev/disk/by-id/. When overriding a top-level boot_disk, both boot_disk.device_name and this field must be set and match. Cannot match a top-level attached_disk or scratch_disk device_name.`,
+										},
+										"architecture": {
+											Type:         schema.TypeString,
+											Optional:     true,
+											ForceNew:     true,
+											ValidateFunc: validation.StringInSlice([]string{"X86_64", "ARM64"}, false),
+											Description:  `The architecture of the disk. One of "X86_64" or "ARM64".`,
+										},
+										"disk_size_gb": {
+											Type:         schema.TypeInt,
+											Optional:     true,
+											ForceNew:     true,
+											ValidateFunc: validation.IntAtLeast(1),
+											Description:  `The size of the disk in gigabytes. For SCRATCH disks, the size must be one of 375 or 3000 GB.`,
+										},
+										"disk_type": {
+											Type:        schema.TypeString,
+											Optional:    true,
+											ForceNew:    true,
+											Description: `The Google Compute Engine disk type, such as "hyperdisk-balanced", "pd-balanced", "pd-ssd", "pd-standard", or "local-ssd".`,
+										},
+										"labels": {
+											Type:        schema.TypeMap,
+											Optional:    true,
+											ForceNew:    true,
+											Elem:        &schema.Schema{Type: schema.TypeString},
+											Description: `A set of key/value label pairs to assign to the disk.`,
+										},
+										"provisioned_iops": {
+											Type:        schema.TypeInt,
+											Optional:    true,
+											ForceNew:    true,
+											Description: `Indicates how many IOPS to provision for the disk.`,
+										},
+										"provisioned_throughput": {
+											Type:        schema.TypeInt,
+											Optional:    true,
+											ForceNew:    true,
+											Description: `Indicates how much throughput to provision for the disk, in MB/s.`,
+										},
+										"resource_manager_tags": {
+											Type:        schema.TypeMap,
+											Optional:    true,
+											ForceNew:    true,
+											Elem:        &schema.Schema{Type: schema.TypeString},
+											Description: `A map of resource manager tags to bind to the disk. Keys must be in the format tagKeys/{tag_key_id} and values in the format tagValues/{tag_value_id}.`,
+										},
+										"guest_os_features": {
+											Type:        schema.TypeList,
+											Optional:    true,
+											ForceNew:    true,
+											Description: `A list of features to enable on the guest operating system. Applicable only for bootable images.`,
+											Elem:        &schema.Schema{Type: schema.TypeString},
+										},
+										"source_image": {
+											Type:        schema.TypeString,
+											Optional:    true,
+											ForceNew:    true,
+											Description: `The image from which to initialize this disk. Supports the same image formats as boot_disk.initialize_params.image.`,
+										},
+										"source_image_encryption_key":    computeInstanceFlexibilityKmsKeySchema(`The Cloud KMS encryption key used to decrypt the source image.`),
+										"source_snapshot":                {Type: schema.TypeString, Optional: true, ForceNew: true, Description: `The source snapshot from which to initialize this disk.`},
+										"source_snapshot_encryption_key": computeInstanceFlexibilityKmsKeySchema(`The Cloud KMS encryption key used to decrypt the source snapshot.`),
+										"interface": {
+											Type:         schema.TypeString,
+											Optional:     true,
+											ForceNew:     true,
+											ValidateFunc: validation.StringInSlice([]string{"SCSI", "NVME"}, false),
+											Description:  `The disk interface used for attaching this disk. One of "SCSI" or "NVME".`,
+										},
+										"mode": {
+											Type:         schema.TypeString,
+											Optional:     true,
+											ForceNew:     true,
+											ValidateFunc: validation.StringInSlice([]string{"READ_WRITE", "READ_ONLY"}, false),
+											Description:  `Read/write mode for the disk. One of "READ_ONLY" or "READ_WRITE".`,
+										},
+										"source": {
+											Type:        schema.TypeString,
+											Optional:    true,
+											ForceNew:    true,
+											Description: `The name or self_link of an existing disk to attach. Compute Engine bulkInsert requires mode = "READ_ONLY" for attached existing disks.`,
+										},
+										"type": {
+											Type:         schema.TypeString,
+											Optional:     true,
+											ForceNew:     true,
+											ValidateFunc: validation.StringInSlice([]string{"SCRATCH", "PERSISTENT"}, false),
+											Description:  `The type of Google Compute Engine disk. One of "SCRATCH" or "PERSISTENT".`,
+										},
+										"disk_encryption_key": computeInstanceFlexibilityKmsKeySchema(`The Cloud KMS encryption key used to encrypt this disk.`),
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+}
+
+func rawAttr(obj cty.Value, name string) cty.Value {
+	if obj == cty.NilVal || obj.IsNull() || !obj.IsKnown() || !obj.Type().IsObjectType() || !obj.Type().HasAttribute(name) {
+		return cty.NullVal(cty.DynamicPseudoType)
+	}
+	return obj.GetAttr(name)
+}
+
+func collectRawDiskDeviceNames(rawConfig cty.Value, attr string) map[string]bool {
+	names := make(map[string]bool)
+	rawList := rawAttr(rawConfig, attr)
+	if !rawList.IsKnown() || rawList.IsNull() {
+		return names
+	}
+	for it := rawList.ElementIterator(); it.Next(); {
+		_, elem := it.Element()
+		if dev := rawAttr(elem, "device_name"); dev.IsKnown() && !dev.IsNull() && dev.AsString() != "" {
+			names[dev.AsString()] = true
+		}
+	}
+	return names
+}
+
+func validateInstanceFlexibilityPolicy(_ context.Context, d *schema.ResourceDiff, _ interface{}) error {
+	return validateInstanceFlexibilityPolicyDiff(d)
+}
+
+func validateInstanceFlexibilityPolicyDiff(d tpgresource.TerraformResourceDiff) error {
+	rawConfig := d.GetRawConfig()
+	rawFlex := rawAttr(rawConfig, "instance_flexibility_policy")
+	if !rawFlex.IsKnown() || rawFlex.IsNull() || rawFlex.LengthInt() == 0 {
+		return nil
+	}
+
+{{- if ne $.TargetVersionName "ga" }}
+	if v, ok := d.Get("erase_windows_vss_signature").(bool); ok && v {
+		return fmt.Errorf("erase_windows_vss_signature is not supported when instance_flexibility_policy is set")
+	}
+{{- end }}
+{{- if eq $.TargetVersionName "ga" }}
+	if v, ok := d.Get("enable_display").(bool); ok && v {
+		return fmt.Errorf("enable_display is not supported with instance_flexibility_policy in the GA provider; use the google-beta provider instead")
+	}
+{{- end }}
+
+	rawSelections := rawAttr(rawFlex.Index(cty.NumberIntVal(0)), "instance_selections")
+	if !rawSelections.IsKnown() || rawSelections.IsNull() {
+		return nil
+	}
+
+	rawBootDisk := rawAttr(rawConfig, "boot_disk")
+	bootDiskKnown := rawBootDisk.IsKnown()
+	hasTopLevelBootDisk := bootDiskKnown && !rawBootDisk.IsNull() && rawBootDisk.LengthInt() > 0
+	topLevelBootDiskDeviceName := ""
+	bootDiskDeviceNameKnown := true
+	if hasTopLevelBootDisk {
+		rawBootDisk0 := rawBootDisk.Index(cty.NumberIntVal(0))
+		if !rawBootDisk0.IsKnown() {
+			bootDiskDeviceNameKnown = false
+		} else if !rawBootDisk0.IsNull() {
+			if rawDev := rawAttr(rawBootDisk0, "device_name"); !rawDev.IsKnown() {
+				bootDiskDeviceNameKnown = false
+			} else if !rawDev.IsNull() {
+				topLevelBootDiskDeviceName = rawDev.AsString()
+			}
+		}
+	}
+
+	attachedDeviceNames := collectRawDiskDeviceNames(rawConfig, "attached_disk")
+	scratchDeviceNames := collectRawDiskDeviceNames(rawConfig, "scratch_disk")
+
+	seenSelectionNames := make(map[string]bool)
+	for selIt := rawSelections.ElementIterator(); selIt.Next(); {
+		_, rawSel := selIt.Element()
+		if !rawSel.IsKnown() || rawSel.IsNull() {
+			continue
+		}
+
+		selName := ""
+		if rawName := rawAttr(rawSel, "name"); rawName.IsKnown() && !rawName.IsNull() {
+			selName = rawName.AsString()
+			if seenSelectionNames[selName] {
+				return fmt.Errorf("duplicate instance_selections name %q in instance_flexibility_policy", selName)
+			}
+			seenSelectionNames[selName] = true
+		}
+
+		rawDisks := rawAttr(rawSel, "disks")
+		if !rawDisks.IsKnown() {
+			continue
+		}
+
+		hasBootDisk, hasUnknownBoot := false, false
+		if !rawDisks.IsNull() {
+			for diskIt := rawDisks.ElementIterator(); diskIt.Next(); {
+				_, rawDisk := diskIt.Element()
+				if !rawDisk.IsKnown() || rawDisk.IsNull() {
+					hasUnknownBoot = true
+					continue
+				}
+
+				rawBoot := rawAttr(rawDisk, "boot")
+				bootKnown := rawBoot.IsKnown()
+				isBoot := false
+				if !bootKnown {
+					hasUnknownBoot = true
+				} else if !rawBoot.IsNull() && rawBoot.True() {
+					isBoot, hasBootDisk = true, true
+				}
+
+				rawDev := rawAttr(rawDisk, "device_name")
+				devKnown := rawDev.IsKnown()
+				devName := ""
+				if devKnown && !rawDev.IsNull() {
+					devName = rawDev.AsString()
+				}
+
+				if devName != "" {
+					if attachedDeviceNames[devName] {
+						return fmt.Errorf("disk in instance_flexibility_policy.instance_selections %q cannot reuse attached_disk device_name %q; overriding attached_disk is not supported", selName, devName)
+					}
+					if scratchDeviceNames[devName] {
+						return fmt.Errorf("disk in instance_flexibility_policy.instance_selections %q cannot reuse scratch_disk device_name %q; overriding scratch_disk is not supported", selName, devName)
+					}
+				}
+
+				if bootDiskKnown && hasTopLevelBootDisk && bootKnown && devKnown && bootDiskDeviceNameKnown {
+					if isBoot {
+						if topLevelBootDiskDeviceName == "" {
+							return fmt.Errorf("when both boot_disk and a boot disk override in instance_flexibility_policy.instance_selections (%q) are set, boot_disk.0.device_name and the selection disk's device_name must both be set and match", selName)
+						}
+						if devName != topLevelBootDiskDeviceName {
+							return fmt.Errorf("boot disk override in instance_flexibility_policy.instance_selections %q has device_name %q, which must match boot_disk.0.device_name %q", selName, devName, topLevelBootDiskDeviceName)
+						}
+					} else if topLevelBootDiskDeviceName != "" && devName == topLevelBootDiskDeviceName {
+						return fmt.Errorf("non-boot disk in instance_flexibility_policy.instance_selections %q cannot reuse boot_disk.0.device_name %q", selName, devName)
+					}
+				}
+			}
+		}
+
+		if bootDiskKnown && !hasTopLevelBootDisk && !hasBootDisk && !hasUnknownBoot {
+			return fmt.Errorf("boot_disk must be specified unless every instance_flexibility_policy.instance_selections entry defines a disk with boot = true (missing boot disk in selection %q)", selName)
+		}
+	}
+
+	return nil
+}
+
+func flexibilityPolicySelectionsSet(flexRaw interface{}) *schema.Set {
+	flexList, ok := flexRaw.([]interface{})
+	if !ok || len(flexList) == 0 || flexList[0] == nil {
+		return nil
+	}
+	flexMap, ok := flexList[0].(map[string]interface{})
+	if !ok {
+		return nil
+	}
+	set, _ := flexMap["instance_selections"].(*schema.Set)
+	return set
+}
+
+func expandComputeInstanceFlexibilityPolicy(d *schema.ResourceData, config *transport_tpg.Config, project, zone, userAgent string) (map[string]interface{}, error) {
+	flexRaw, ok := d.GetOk("instance_flexibility_policy")
+	if !ok {
+		return nil, nil
+	}
+	selectionsSet := flexibilityPolicySelectionsSet(flexRaw)
+	if selectionsSet == nil || selectionsSet.Len() == 0 {
+		return nil, fmt.Errorf("instance_flexibility_policy requires at least one instance_selections block")
+	}
+
+	instanceSelections := make(map[string]interface{}, selectionsSet.Len())
+	for _, rawSel := range selectionsSet.List() {
+		sel, ok := rawSel.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		selName, _ := sel["name"].(string)
+		if selName == "" {
+			return nil, fmt.Errorf("instance_flexibility_policy.instance_selections.name cannot be empty")
+		}
+		if _, dup := instanceSelections[selName]; dup {
+			return nil, fmt.Errorf("duplicate instance_selections name %q in instance_flexibility_policy", selName)
+		}
+
+		rawMachineTypes := tpgresource.ConvertStringSet(sel["machine_types"].(*schema.Set))
+		machineTypes := make([]string, len(rawMachineTypes))
+		for i, mt := range rawMachineTypes {
+			machineTypes[i] = tpgresource.GetResourceNameFromSelfLink(mt)
+		}
+
+		selectionObj := map[string]interface{}{"machineTypes": machineTypes}
+		if rank, _ := sel["rank"].(int); rank != 0 {
+			selectionObj["rank"] = int64(rank)
+		}
+		if mcp, _ := sel["min_cpu_platform"].(string); mcp != "" {
+			selectionObj["minCpuPlatform"] = mcp
+		}
+		if disksRaw, _ := sel["disks"].([]interface{}); len(disksRaw) > 0 {
+			disks, err := expandComputeInstanceFlexibilitySelectionDisks(selName, disksRaw, d, config, project, zone, userAgent)
+			if err != nil {
+				return nil, fmt.Errorf("error expanding disks for instance_selections %q: %w", selName, err)
+			}
+			if len(disks) > 0 {
+				selectionObj["disks"] = disks
+			}
+		}
+
+		instanceSelections[selName] = selectionObj
+	}
+
+	return map[string]interface{}{"instanceSelections": instanceSelections}, nil
+}
+
+func expandComputeInstanceFlexibilityKmsKey(v interface{}) map[string]interface{} {
+	keys, ok := v.([]interface{})
+	if !ok || len(keys) == 0 || keys[0] == nil {
+		return nil
+	}
+	keyData, ok := keys[0].(map[string]interface{})
+	if !ok {
+		return nil
+	}
+	encKey := map[string]interface{}{}
+	if k, _ := keyData["kms_key_self_link"].(string); k != "" {
+		encKey["kmsKeyName"] = k
+	}
+	if k, _ := keyData["kms_key_service_account"].(string); k != "" {
+		encKey["kmsKeyServiceAccount"] = k
+	}
+	if len(encKey) == 0 {
+		return nil
+	}
+	return encKey
+}
+
+func addDiskDeviceNames(dst map[string]bool, raw interface{}) {
+	items, ok := raw.([]interface{})
+	if !ok {
+		return
+	}
+	for _, item := range items {
+		if m, ok := item.(map[string]interface{}); ok {
+			if dn, _ := m["device_name"].(string); dn != "" {
+				dst[dn] = true
+			}
+		}
+	}
+}
+
+// computeFlexibilitySelectionDiskDeviceNames returns deterministic, non-colliding
+// device names for each disk in disksRaw. GCE regional bulkInsert can apply flexibility
+// disk overrides twice when instanceProperties.machineType is omitted, which duplicates
+// any selection disk with an empty deviceName. Dedicated "flex-*" prefixes avoid colliding
+// with GCE's auto-generated "persistent-disk-N" / "local-ssd-N" names and stay invariant
+// between Create and subsequent Reads.
+func computeFlexibilitySelectionDiskDeviceNames(d *schema.ResourceData, disksRaw []interface{}) []string {
+	used := make(map[string]bool)
+	if dn, _ := d.Get("boot_disk.0.device_name").(string); dn != "" {
+		used[dn] = true
+	}
+	addDiskDeviceNames(used, d.Get("attached_disk"))
+	addDiskDeviceNames(used, d.Get("scratch_disk"))
+	addDiskDeviceNames(used, disksRaw)
+
+	nextDeviceName := func(prefix string) string {
+		for idx := 0; ; idx++ {
+			candidate := fmt.Sprintf("%s-%d", prefix, idx)
+			if !used[candidate] {
+				used[candidate] = true
+				return candidate
+			}
+		}
+	}
+
+	names := make([]string, len(disksRaw))
+	for i, rawDisk := range disksRaw {
+		diskData, ok := rawDisk.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		if dn, _ := diskData["device_name"].(string); dn != "" {
+			names[i] = dn
+		} else if isBoot, _ := diskData["boot"].(bool); isBoot {
+			names[i] = nextDeviceName("flex-boot")
+		} else if cat, _ := diskData["type"].(string); cat == "SCRATCH" {
+			names[i] = nextDeviceName("flex-local-ssd")
+		} else {
+			names[i] = nextDeviceName("flex-disk")
+		}
+	}
+	return names
+}
+
+// resolveFlexibilityDiskAutoDelete resolves the effective autoDelete value for a selection
+// disk. Explicit HCL values always win; when omitted in HCL, existing source disks default
+// to false (avoiding accidental data loss) while newly created and SCRATCH disks default to true.
+func resolveFlexibilityDiskAutoDelete(rawConfig cty.Value, selName string, diskIdx int, diskData map[string]interface{}) (bool, bool) {
+	src, _ := diskData["source"].(string)
+	rawFlex := rawAttr(rawConfig, "instance_flexibility_policy")
+	if rawFlex.IsKnown() && !rawFlex.IsNull() && rawFlex.LengthInt() > 0 {
+		if rawSelections := rawAttr(rawFlex.Index(cty.NumberIntVal(0)), "instance_selections"); rawSelections.IsKnown() && !rawSelections.IsNull() {
+			for it := rawSelections.ElementIterator(); it.Next(); {
+				_, rawSel := it.Element()
+				rawName := rawAttr(rawSel, "name")
+				if !rawName.IsKnown() || rawName.IsNull() || rawName.AsString() != selName {
+					continue
+				}
+				rawDisks := rawAttr(rawSel, "disks")
+				if !rawDisks.IsKnown() || rawDisks.IsNull() || diskIdx >= rawDisks.LengthInt() {
+					break
+				}
+				rawDisk := rawDisks.Index(cty.NumberIntVal(int64(diskIdx)))
+				if !rawDisk.IsKnown() || rawDisk.IsNull() {
+					return false, false
+				}
+				rawAD := rawAttr(rawDisk, "auto_delete")
+				if !rawAD.IsKnown() {
+					return false, false
+				}
+				if !rawAD.IsNull() {
+					return rawAD.True(), true
+				}
+				return src == "", true
+			}
+		}
+	}
+	if v, ok := diskData["auto_delete"].(bool); ok {
+		return v, true
+	}
+	return src == "", true
+}
+
+func expandComputeInstanceFlexibilitySelectionDisks(selName string, disksRaw []interface{}, d *schema.ResourceData, config *transport_tpg.Config, project, zone, userAgent string) ([]interface{}, error) {
+	attachedDevices := make(map[string]bool)
+	scratchDevices := make(map[string]bool)
+	addDiskDeviceNames(attachedDevices, d.Get("attached_disk"))
+	addDiskDeviceNames(scratchDevices, d.Get("scratch_disk"))
+	deviceNames := computeFlexibilitySelectionDiskDeviceNames(d, disksRaw)
+	rawConfig := d.GetRawConfig()
+	zoneName := tpgresource.GetResourceNameFromSelfLink(zone)
+
+	attachedDisks := make([]interface{}, 0, len(disksRaw))
+	for i, rawDisk := range disksRaw {
+		diskData, ok := rawDisk.(map[string]interface{})
+		if !ok {
+			continue
+		}
+
+		if devName, _ := diskData["device_name"].(string); devName != "" {
+			if attachedDevices[devName] {
+				return nil, fmt.Errorf("disk cannot reuse attached_disk device_name %q; overriding attached_disk is not supported", devName)
+			}
+			if scratchDevices[devName] {
+				return nil, fmt.Errorf("disk cannot reuse scratch_disk device_name %q; overriding scratch_disk is not supported", devName)
+			}
+		}
+
+		diskCategory, _ := diskData["type"].(string)
+		autoDelete, _ := resolveFlexibilityDiskAutoDelete(rawConfig, selName, i, diskData)
+		disk := map[string]interface{}{
+			"autoDelete": autoDelete,
+			"deviceName": deviceNames[i],
+		}
+		if v, _ := diskData["boot"].(bool); v {
+			disk["boot"] = true
+		}
+		if v, _ := diskData["interface"].(string); v != "" {
+			disk["interface"] = v
+		}
+		if v, _ := diskData["mode"].(string); v != "" {
+			disk["mode"] = v
+		}
+		if diskCategory != "" {
+			disk["type"] = diskCategory
+		}
+		if v, _ := diskData["guest_os_features"].([]interface{}); len(v) > 0 {
+			disk["guestOsFeatures"] = expandComputeInstanceGuestOsFeatures(v)
+		}
+		if encKey := expandComputeInstanceFlexibilityKmsKey(diskData["disk_encryption_key"]); encKey != nil {
+			disk["diskEncryptionKey"] = encKey
+		}
+
+		if src, _ := diskData["source"].(string); src != "" {
+			for _, field := range []string{
+				"disk_size_gb", "disk_type", "provisioned_iops", "provisioned_throughput",
+				"source_image", "source_snapshot", "labels", "resource_manager_tags",
+				"architecture", "source_image_encryption_key", "source_snapshot_encryption_key",
+			} {
+				if !tpgresource.IsEmptyValue(reflect.ValueOf(diskData[field])) {
+					return nil, fmt.Errorf("cannot set %q when source is specified", field)
+				}
+			}
+			if strings.Contains(src, "regions/") {
+				source, err := tpgresource.ParseRegionDiskFieldValue(src, d, config)
+				if err != nil {
+					return nil, err
+				}
+				disk["source"] = source.RelativeLink()
+			} else {
+				// Regional bulkInsert requires short disk names for zonal disks; URLs
+				// are only accepted for regional disks.
+				source, err := tpgresource.ParseDiskFieldValue(src, d, config)
+				if err != nil {
+					return nil, err
+				}
+				if source.Project != project || tpgresource.GetResourceNameFromSelfLink(source.Zone) != zoneName {
+					return nil, fmt.Errorf("zonal disk source %q must be in the instance's project %q and zone %q when using instance_flexibility_policy", src, project, zoneName)
+				}
+				disk["source"] = source.Name
+			}
+		} else {
+			initializeParams := map[string]interface{}{}
+			if dt, _ := diskData["disk_type"].(string); dt != "" {
+				initializeParams["diskType"] = tpgresource.GetResourceNameFromSelfLink(dt)
+			} else if diskCategory == "SCRATCH" {
+				initializeParams["diskType"] = "local-ssd"
+			}
+
+			if diskCategory == "SCRATCH" {
+				if v, _ := diskData["disk_size_gb"].(int); v > 0 {
+					disk["diskSizeGb"] = strconv.Itoa(v)
+				}
+			} else {
+				if v, _ := diskData["disk_size_gb"].(int); v > 0 {
+					initializeParams["diskSizeGb"] = strconv.Itoa(v)
+				}
+				if v, _ := diskData["provisioned_iops"].(int); v > 0 {
+					initializeParams["provisionedIops"] = strconv.Itoa(v)
+				}
+				if v, _ := diskData["provisioned_throughput"].(int); v > 0 {
+					initializeParams["provisionedThroughput"] = strconv.Itoa(v)
+				}
+				if v, _ := diskData["architecture"].(string); v != "" {
+					initializeParams["architecture"] = v
+				}
+				if v, ok := diskData["labels"].(map[string]interface{}); ok && len(v) > 0 {
+					initializeParams["labels"] = tpgresource.ConvertStringMap(v)
+				}
+				if v, ok := diskData["resource_manager_tags"].(map[string]interface{}); ok && len(v) > 0 {
+					initializeParams["resourceManagerTags"] = tpgresource.ConvertStringMap(v)
+				}
+				if v, _ := diskData["source_image"].(string); v != "" {
+					imageUrl, err := ResolveImage(config, project, v, userAgent)
+					if err != nil {
+						return nil, fmt.Errorf("error resolving image name %q: %w", v, err)
+					}
+					initializeParams["sourceImage"] = imageUrl
+				}
+				if encKey := expandComputeInstanceFlexibilityKmsKey(diskData["source_image_encryption_key"]); encKey != nil {
+					initializeParams["sourceImageEncryptionKey"] = encKey
+				}
+				if v, _ := diskData["source_snapshot"].(string); v != "" {
+					snapshotRef, err := tpgresource.ParseSnapshotFieldValue(v, d, config)
+					if err != nil {
+						return nil, fmt.Errorf("error resolving snapshot name %q: %w", v, err)
+					}
+					initializeParams["sourceSnapshot"] = snapshotRef.RelativeLink()
+				}
+				if encKey := expandComputeInstanceFlexibilityKmsKey(diskData["source_snapshot_encryption_key"]); encKey != nil {
+					initializeParams["sourceSnapshotEncryptionKey"] = encKey
+				}
+			}
+
+			if len(initializeParams) > 0 {
+				disk["initializeParams"] = initializeParams
+			}
+		}
+
+		attachedDisks = append(attachedDisks, disk)
+	}
+	return attachedDisks, nil
+}
+
+var (
+	bulkInsertZonalDiskLinkRe        = regexp.MustCompile(fmt.Sprintf(tpgresource.ZonalLinkBasePattern, "disks"))
+	bulkInsertZonalDiskPartialLinkRe = regexp.MustCompile(fmt.Sprintf(tpgresource.ZonalPartialLinkBasePattern, "disks"))
+)
+
+func shortBulkInsertZonalDiskName(src, project, zoneName string) (string, error) {
+	if parts := bulkInsertZonalDiskLinkRe.FindStringSubmatch(src); parts != nil {
+		if (project != "" && parts[1] != project) || parts[2] != zoneName {
+			return "", fmt.Errorf("zonal disk source %q must be in the instance's project %q and zone %q when using instance_flexibility_policy", src, project, zoneName)
+		}
+		return parts[3], nil
+	}
+	if parts := bulkInsertZonalDiskPartialLinkRe.FindStringSubmatch(src); parts != nil {
+		if parts[1] != zoneName {
+			return "", fmt.Errorf("zonal disk source %q must be in the instance's zone %q when using instance_flexibility_policy", src, zoneName)
+		}
+		return parts[2], nil
+	}
+	return tpgresource.GetResourceNameFromSelfLink(src), nil
+}
+
+func shortenResourceNames(v interface{}) ([]string, bool) {
+	switch items := v.(type) {
+	case []string:
+		out := make([]string, len(items))
+		for i, s := range items {
+			out[i] = tpgresource.GetResourceNameFromSelfLink(s)
+		}
+		return out, true
+	case []interface{}:
+		out := make([]string, 0, len(items))
+		for _, item := range items {
+			if s, ok := item.(string); ok {
+				out = append(out, tpgresource.GetResourceNameFromSelfLink(s))
+			}
+		}
+		return out, true
+	}
+	return nil, false
+}
+
+// buildComputeInstanceBulkInsertPayload converts an Instance create body (mutated in place)
+// into a regional BulkInsertInstanceResource payload with count=1 and locationPolicy
+// restricted to zone.
+func buildComputeInstanceBulkInsertPayload(project, zone, instanceName string, instanceBody, flexPolicy map[string]interface{}) (map[string]interface{}, error) {
+	if instanceName == "" {
+		return nil, fmt.Errorf("instance name must be non-empty for bulkInsert")
+	}
+	zoneName := tpgresource.GetResourceNameFromSelfLink(zone)
+	if zoneName == "" {
+		return nil, fmt.Errorf("zone must be non-empty for bulkInsert")
+	}
+
+	perInstanceProp := map[string]interface{}{}
+	if hostname, _ := instanceBody["hostname"].(string); hostname != "" {
+		perInstanceProp["hostname"] = hostname
+	}
+
+	// Remove Instance-only fields that are not part of InstanceProperties.
+	for _, k := range []string{"name", "hostname", "deletionProtection", "machineType", "instanceEncryptionKey", "eraseWindowsVssSignature"} {
+		delete(instanceBody, k)
+	}
+{{- if eq $.TargetVersionName "ga" }}
+	delete(instanceBody, "displayDevice")
+{{- end }}
+
+	// InstanceProperties accepts resourceManagerTags directly rather than nested under params.
+	if paramsMap, ok := instanceBody["params"].(map[string]interface{}); ok {
+		if rmTags, ok := paramsMap["resourceManagerTags"].(map[string]string); ok && len(rmTags) > 0 {
+			instanceBody["resourceManagerTags"] = rmTags
+		}
+	}
+	delete(instanceBody, "params")
+
+	for _, k := range []string{"tags", "metadata"} {
+		if m, ok := instanceBody[k].(map[string]interface{}); ok && len(m) == 0 {
+			delete(instanceBody, k)
+		}
+	}
+
+	// Normalize scheduling map to remove sentinel nil placeholders and empty zero fields.
+	if schedRaw, ok := instanceBody["scheduling"].(map[string]interface{}); ok {
+		if na, ok := schedRaw["nodeAffinities"].([]interface{}); ok && len(na) == 1 && na[0] == nil {
+			delete(schedRaw, "nodeAffinities")
+		}
+		instanceBody["scheduling"] = schedulingOmitEmpty(schedRaw)
+	}
+
+	// Regional bulkInsert requires short resource names (not URLs) for resourcePolicies,
+	// guestAccelerators.acceleratorType, zonal disks.source, disks.initializeParams.diskType,
+	// and disks.initializeParams.resourcePolicies.
+	if shortened, ok := shortenResourceNames(instanceBody["resourcePolicies"]); ok {
+		instanceBody["resourcePolicies"] = shortened
+	}
+	if accelsRaw, ok := instanceBody["guestAccelerators"].([]interface{}); ok {
+		for _, raw := range accelsRaw {
+			if accel, ok := raw.(map[string]interface{}); ok {
+				if at, ok := accel["acceleratorType"].(string); ok && at != "" {
+					accel["acceleratorType"] = tpgresource.GetResourceNameFromSelfLink(at)
+				}
+			}
+		}
+	}
+	if disksRaw, ok := instanceBody["disks"].([]interface{}); ok {
+		for _, raw := range disksRaw {
+			disk, ok := raw.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			if src, ok := disk["source"].(string); ok && src != "" && !strings.Contains(src, "regions/") {
+				shortName, err := shortBulkInsertZonalDiskName(src, project, zoneName)
+				if err != nil {
+					return nil, err
+				}
+				disk["source"] = shortName
+			}
+			if ip, ok := disk["initializeParams"].(map[string]interface{}); ok {
+				if dt, ok := ip["diskType"].(string); ok && dt != "" {
+					ip["diskType"] = tpgresource.GetResourceNameFromSelfLink(dt)
+				}
+				if shortened, ok := shortenResourceNames(ip["resourcePolicies"]); ok {
+					ip["resourcePolicies"] = shortened
+				}
+			}
+		}
+	}
+
+	return map[string]interface{}{
+		"count":                 1,
+		"instanceProperties":    instanceBody,
+		"perInstanceProperties": map[string]interface{}{instanceName: perInstanceProp},
+		"locationPolicy": map[string]interface{}{
+			"zones": []interface{}{map[string]interface{}{"zone": fmt.Sprintf("zones/%s", zoneName)}},
+		},
+		"instanceFlexibilityPolicy": flexPolicy,
+	}, nil
+}
+
+func setComputeInstanceDeletionProtection(d *schema.ResourceData, config *transport_tpg.Config, project, userAgent string, enabled bool, timeout time.Duration) error {
+	url, err := tpgresource.ReplaceVars(d, config, "{{"{{"}}ComputeBasePath{{"}}"}}projects/{{"{{"}}project{{"}}"}}/zones/{{"{{"}}zone{{"}}"}}/instances/{{"{{"}}name{{"}}"}}/setDeletionProtection")
+	if err != nil {
+		return fmt.Errorf("Error generating URL: %s", err)
+	}
+	url, err = transport_tpg.AddQueryParams(url, map[string]string{
+		"deletionProtection": strconv.FormatBool(enabled),
+	})
+	if err != nil {
+		return err
+	}
+	res, err := transport_tpg.SendRequest(transport_tpg.SendRequestOptions{
+		Config:    config,
+		Method:    "POST",
+		Project:   project,
+		RawURL:    url,
+		UserAgent: userAgent,
+	})
+	if err != nil {
+		return fmt.Errorf("Error setting deletion protection flag: %s", err)
+	}
+	return ComputeOperationWaitTime(config, res, project, "deletion protection to update", userAgent, timeout)
+}
+
+func matchingFlexibilitySelections(flexRaw interface{}, machineType string) []map[string]interface{} {
+	selectionsSet := flexibilityPolicySelectionsSet(flexRaw)
+	targetMT := tpgresource.GetResourceNameFromSelfLink(machineType)
+	if selectionsSet == nil || targetMT == "" {
+		return nil
+	}
+
+	var matched []map[string]interface{}
+	for _, rawSel := range selectionsSet.List() {
+		sel, ok := rawSel.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		mtSet, ok := sel["machine_types"].(*schema.Set)
+		if !ok {
+			continue
+		}
+		for _, rawMT := range mtSet.List() {
+			if mt, ok := rawMT.(string); ok && tpgresource.GetResourceNameFromSelfLink(mt) == targetMT {
+				matched = append(matched, sel)
+				break
+			}
+		}
+	}
+	return matched
+}
+
+type flexibilityBootDiskOverride struct {
+	selName string
+	diskIdx int
+	disk    map[string]interface{}
+}
+
+func matchingFlexibilityBootDiskOverrides(flexRaw interface{}, machineType, bootDeviceName string) []flexibilityBootDiskOverride {
+	var overrides []flexibilityBootDiskOverride
+	for _, sel := range matchingFlexibilitySelections(flexRaw, machineType) {
+		selName, _ := sel["name"].(string)
+		disksRaw, _ := sel["disks"].([]interface{})
+		for i, rawDisk := range disksRaw {
+			disk, ok := rawDisk.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			if isBoot, _ := disk["boot"].(bool); !isBoot {
+				continue
+			}
+			if devName, _ := disk["device_name"].(string); devName == "" || bootDeviceName == "" || devName == bootDeviceName {
+				overrides = append(overrides, flexibilityBootDiskOverride{selName: selName, diskIdx: i, disk: disk})
+			}
+		}
+	}
+	return overrides
+}
+
+func compareFlexibilityKmsKeyLinks(a, b string) bool {
+	a = strings.Split(a, "/cryptoKeyVersions")[0]
+	b = strings.Split(b, "/cryptoKeyVersions")[0]
+	return a == b || tpgresource.CompareSelfLinkRelativePaths("", a, b, nil)
+}
+
+func intOverrideMatch(field string) func(interface{}, map[string]interface{}) bool {
+	return func(oldVal interface{}, ov map[string]interface{}) bool {
+		oldInt, _ := oldVal.(int)
+		ovInt, _ := ov[field].(int)
+		return ovInt == 0 || ovInt == oldInt
+	}
+}
+
+var flexibilityBootDiskOverrideRules = []struct {
+	key   string
+	match func(oldVal interface{}, ov map[string]interface{}) bool
+}{
+	{
+		key: "boot_disk.0.initialize_params.0.type",
+		match: func(oldVal interface{}, ov map[string]interface{}) bool {
+			oldStr, _ := oldVal.(string)
+			ovStr, _ := ov["disk_type"].(string)
+			ovType := tpgresource.GetResourceNameFromSelfLink(ovStr)
+			return ovType == "" || ovType == tpgresource.GetResourceNameFromSelfLink(oldStr)
+		},
+	},
+	{key: "boot_disk.0.initialize_params.0.size", match: intOverrideMatch("disk_size_gb")},
+	{
+		key: "boot_disk.0.initialize_params.0.image",
+		match: func(oldVal interface{}, ov map[string]interface{}) bool {
+			if src, _ := ov["source"].(string); src != "" {
+				return true
+			}
+			if snap, _ := ov["source_snapshot"].(string); snap != "" {
+				return true
+			}
+			oldImg, _ := oldVal.(string)
+			ovImg, _ := ov["source_image"].(string)
+			return (ovImg == "" && oldImg == "") || (ovImg != "" && (oldImg == ovImg || DiskImageDiffSuppress("", oldImg, ovImg, nil)))
+		},
+	},
+	{
+		key: "boot_disk.0.initialize_params.0.architecture",
+		match: func(oldVal interface{}, ov map[string]interface{}) bool {
+			oldArch, _ := oldVal.(string)
+			ovArch, _ := ov["architecture"].(string)
+			return ovArch == "" || strings.EqualFold(oldArch, ovArch)
+		},
+	},
+	{key: "boot_disk.0.initialize_params.0.provisioned_iops", match: intOverrideMatch("provisioned_iops")},
+	{key: "boot_disk.0.initialize_params.0.provisioned_throughput", match: intOverrideMatch("provisioned_throughput")},
+	{
+		key: "boot_disk.0.initialize_params.0.labels",
+		match: func(oldVal interface{}, ov map[string]interface{}) bool {
+			oldMap, _ := oldVal.(map[string]interface{})
+			ovMap, _ := ov["labels"].(map[string]interface{})
+			return reflect.DeepEqual(tpgresource.ConvertStringMap(oldMap), tpgresource.ConvertStringMap(ovMap))
+		},
+	},
+	{
+		key: "boot_disk.0.initialize_params.0.snapshot",
+		match: func(oldVal interface{}, ov map[string]interface{}) bool {
+			oldSnap, _ := oldVal.(string)
+			ovSnap, _ := ov["source_snapshot"].(string)
+			return (ovSnap == "" && oldSnap == "") || (ovSnap != "" && tpgresource.CompareSelfLinkOrResourceName("", oldSnap, ovSnap, nil))
+		},
+	},
+	{
+		key: "boot_disk.0.guest_os_features",
+		match: func(oldVal interface{}, ov map[string]interface{}) bool {
+			oldSlice, _ := oldVal.([]interface{})
+			oldSet := make(map[string]bool, len(oldSlice))
+			for _, raw := range oldSlice {
+				if s, ok := raw.(string); ok {
+					oldSet[s] = true
+				}
+			}
+			ovRaw, _ := ov["guest_os_features"].([]interface{})
+			for _, f := range ovRaw {
+				if s, ok := f.(string); ok && !oldSet[s] {
+					return false
+				}
+			}
+			return true
+		},
+	},
+	{
+		key: "boot_disk.0.kms_key_self_link",
+		match: func(oldVal interface{}, ov map[string]interface{}) bool {
+			oldKms, _ := oldVal.(string)
+			encKey := expandComputeInstanceFlexibilityKmsKey(ov["disk_encryption_key"])
+			if encKey == nil {
+				return oldKms == ""
+			}
+			ovKms, _ := encKey["kmsKeyName"].(string)
+			return ovKms != "" && compareFlexibilityKmsKeyLinks(oldKms, ovKms)
+		},
+	},
+	{
+		key: "boot_disk.0.source",
+		match: func(oldVal interface{}, ov map[string]interface{}) bool {
+			oldSrc, _ := oldVal.(string)
+			ovSrc, _ := ov["source"].(string)
+			return ovSrc == "" || tpgresource.CompareSelfLinkOrResourceName("", oldSrc, ovSrc, nil)
+		},
+	},
+}
+
+// suppressInstanceFlexibilityPolicyOverridesDiff prevents perpetual diffs on top-level
+// Computed fields (min_cpu_platform and boot_disk subfields) when the running VM was
+// created using an instance_flexibility_policy selection that overrode them.
+func suppressInstanceFlexibilityPolicyOverridesDiff(_ context.Context, d *schema.ResourceDiff, _ interface{}) error {
+	if d.Id() == "" {
+		return nil
+	}
+	// Do not use d.HasChange("instance_flexibility_policy"): in SDKv2, HasChange on a
+	// TypeList containing a TypeSet falls back to reflect.DeepEqual on *schema.Set (which
+	// holds a non-nil function pointer) and always returns true.
+	if len(d.GetChangedKeysPrefix("instance_flexibility_policy")) > 0 {
+		return nil
+	}
+	flexRaw := d.Get("instance_flexibility_policy")
+	oldMT, _ := d.GetChange("machine_type")
+	machineType, _ := oldMT.(string)
+	if machineType == "" {
+		machineType, _ = d.Get("machine_type").(string)
+	}
+	selections := matchingFlexibilitySelections(flexRaw, machineType)
+	if len(selections) == 0 {
+		return nil
+	}
+
+	if d.HasChange("min_cpu_platform") {
+		oldVal, _ := d.GetChange("min_cpu_platform")
+		oldStr, _ := oldVal.(string)
+		for _, sel := range selections {
+			if ovMCP, _ := sel["min_cpu_platform"].(string); ovMCP != "" && (ovMCP == oldStr || (oldStr == "" && strings.EqualFold(ovMCP, "AUTOMATIC"))) {
+				if err := d.Clear("min_cpu_platform"); err != nil {
+					return err
+				}
+				break
+			}
+		}
+	}
+
+	if len(d.GetChangedKeysPrefix("boot_disk")) == 0 {
+		return nil
+	}
+	bootDeviceName, _ := d.Get("boot_disk.0.device_name").(string)
+	overrides := matchingFlexibilityBootDiskOverrides(flexRaw, machineType, bootDeviceName)
+	if len(overrides) == 0 {
+		return nil
+	}
+
+	for _, rule := range flexibilityBootDiskOverrideRules {
+		if !d.HasChange(rule.key) {
+			continue
+		}
+		oldVal, _ := d.GetChange(rule.key)
+		for _, ov := range overrides {
+			if rule.match(oldVal, ov.disk) {
+				if err := d.Clear(rule.key); err != nil {
+					return err
+				}
+				break
+			}
+		}
+	}
+
+	return nil
+}
+
+// computeInstanceFlexibilityBootDiskDiffSuppress suppresses diffs on non-Computed boot_disk
+// fields (auto_delete, mode, interface) when the active instance_flexibility_policy
+// selection overrode the boot disk.
+func computeInstanceFlexibilityBootDiskDiffSuppress(k, old, new string, d *schema.ResourceData) bool {
+	if d == nil || d.Id() == "" {
+		return false
+	}
+	flexRaw, ok := d.GetOk("instance_flexibility_policy")
+	if !ok {
+		return false
+	}
+	machineType, _ := d.Get("machine_type").(string)
+	bootDeviceName, _ := d.Get("boot_disk.0.device_name").(string)
+	for _, ov := range matchingFlexibilityBootDiskOverrides(flexRaw, machineType, bootDeviceName) {
+		switch k {
+		case "boot_disk.0.auto_delete":
+			if autoDel, known := resolveFlexibilityDiskAutoDelete(d.GetRawConfig(), ov.selName, ov.diskIdx, ov.disk); known && strconv.FormatBool(autoDel) == old {
+				return true
+			}
+		case "boot_disk.0.mode":
+			mode, _ := ov.disk["mode"].(string)
+			if mode == "" {
+				mode = "READ_WRITE"
+			}
+			if mode == old {
+				return true
+			}
+		case "boot_disk.0.interface":
+			if iface, _ := ov.disk["interface"].(string); iface == "" || iface == old {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// flexibilityPolicyManagedDisksForMachineType returns the device names of non-boot disks
+// declared in the active instance_flexibility_policy selection(s) for machineType so Read
+// does not mirror them into top-level attached_disk or scratch_disk (which would cause drift).
+func flexibilityPolicyManagedDisksForMachineType(d *schema.ResourceData, machineType string) map[string]bool {
+	flexRaw, ok := d.GetOk("instance_flexibility_policy")
+	if !ok {
+		return nil
+	}
+	selections := matchingFlexibilitySelections(flexRaw, machineType)
+	if len(selections) == 0 {
+		return nil
+	}
+
+	managed := make(map[string]bool)
+	for _, sel := range selections {
+		disksRaw, _ := sel["disks"].([]interface{})
+		deviceNames := computeFlexibilitySelectionDiskDeviceNames(d, disksRaw)
+		for i, rawDisk := range disksRaw {
+			disk, ok := rawDisk.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			if isBoot, _ := disk["boot"].(bool); !isBoot && deviceNames[i] != "" {
+				managed[deviceNames[i]] = true
+			}
+		}
+	}
+	return managed
+}

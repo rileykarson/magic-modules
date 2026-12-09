@@ -13,6 +13,11 @@ func DataSourceGoogleComputeInstance() *schema.Resource {
 	// Generate datasource schema from resource
 	dsSchema := tpgresource.DatasourceSchemaFromResourceSchema(ResourceComputeInstance().Schema)
 
+	// instance_flexibility_policy is create-only via bulkInsert and is not returned by instances.get.
+	delete(dsSchema, "instance_flexibility_policy")
+	dsSchema["boot_disk"].Description = `The boot disk for the instance.`
+	dsSchema["machine_type"].Description = `The machine type to create.`
+
 	// Set 'Optional' schema elements
 	tpgresource.AddOptionalFieldsToSchema(dsSchema, "name", "self_link", "project", "zone")
 

@@ -113,14 +113,60 @@ resource "google_compute_instance" "confidential_instance" {
 }
 ```
 
+## Example Usage - Instance Flexibility Policy
+
+Example using `instance_flexibility_policy` to allow Compute Engine to select from ranked machine types and per-selection disk overrides within the configured `zone`:
+
+```hcl
+resource "google_compute_instance" "flexible_instance" {
+  name = "my-flexible-instance"
+  zone = "us-central1-a"
+
+  instance_flexibility_policy {
+    instance_selections {
+      name          = "n4-selection"
+      rank          = 1
+      machine_types = ["n4-standard-2"]
+
+      disks {
+        boot         = true
+        device_name  = "boot-disk"
+        disk_type    = "hyperdisk-balanced"
+        disk_size_gb = 20
+        source_image = "debian-cloud/debian-12"
+      }
+    }
+
+    instance_selections {
+      name          = "n2-selection"
+      rank          = 2
+      machine_types = ["n2-standard-2", "e2-standard-2"]
+
+      disks {
+        boot         = true
+        device_name  = "boot-disk"
+        disk_type    = "pd-balanced"
+        disk_size_gb = 20
+        source_image = "debian-cloud/debian-12"
+      }
+    }
+  }
+
+  network_interface {
+    network = "default"
+  }
+}
+```
+
 ## Argument Reference
 
 The following arguments are supported:
 
-* `boot_disk` - (Required) The boot disk for the instance.
+* `boot_disk` - (Optional) The boot disk for the instance. Required unless every
+    `instance_flexibility_policy.instance_selections` entry defines a disk with `boot = true`.
     Structure is [documented below](#nested_boot_disk).
 
-* `machine_type` - (Required) The machine type to create.
+* `machine_type` - (Optional) The machine type to create. Required if `instance_flexibility_policy` is not set; conflicts with `instance_flexibility_policy`. Switching an existing instance between `machine_type` and `instance_flexibility_policy` forces a new resource to be created.
 
     **Note:** If you want to update this value (resize the VM) after initial creation, you must set [`allow_stopping_for_update`](#allow_stopping_for_update) to `true`.
 
@@ -254,6 +300,10 @@ is desired, you will need to modify your state file manually using
 * `key_revocation_action_type` - (optional) Action to be taken when a customer's encryption key is revoked. Supports `STOP` and `NONE`, with `NONE` being the default.
 
 * `instance_encryption_key` - (optional) Configuration for data encryption on the instance with encryption keys. Structure is [documented below](#nested_instance_encryption_key).
+
+* `instance_flexibility_policy` - (Optional) The flexibility policy for this instance. When set, the instance is created using the Compute Engine regional `bulkInsert` API restricted to the configured `zone` (or provider default zone), allowing Compute Engine to choose from multiple ranked machine types and optional per-selection CPU platform and disk overrides. Conflicts with `machine_type` and `instance_encryption_key`. Changing this (including switching an existing instance to or from `machine_type`) forces a new resource to be created. Structure is [documented below](#nested_instance_flexibility_policy).
+
+    **Note:** The following instance-level arguments are not supported when `instance_flexibility_policy` is set: `instance_encryption_key`, `erase_windows_vss_signature` (Beta), and `enable_display` in the GA provider (use `google-beta` if virtual displays are required). In-place updates to top-level `boot_disk` fields or `min_cpu_platform` are ignored while overridden by the active instance selection; modifying `instance_flexibility_policy` itself forces replacement.
 
 * `erase_windows_vss_signature` - (optional) [Beta](../guides/provider_versions.html.markdown) Specifies whether the disks restored from source snapshots or source machine image should erase Windows specific VSS signature.
 
@@ -757,6 +807,72 @@ specified, then this instance will have no external IPv6 Internet access. Struct
 
 * `identity_certificate_enabled` - (Required) Specifies whether identity certificates are enabled.
 
+<a name="nested_instance_flexibility_policy"></a>The `instance_flexibility_policy` block supports:
+
+* `instance_selections` - (Required) Named instance selections configuring properties that Compute Engine can use when creating the instance. At least one block is required. Structure is [documented below](#nested_instance_selections).
+
+<a name="nested_instance_selections"></a>The `instance_selections` block supports:
+
+* `name` - (Required) Instance selection name. Must be unique within `instance_flexibility_policy`.
+
+* `rank` - (Optional) Preference of this instance selection. Lower number means higher preference. Compute Engine first tries to create the VM using the selection with the lowest rank and falls back to the next rank based on availability. Selections with the same rank have the same preference. Defaults to `0`.
+
+* `machine_types` - (Required) Alternative machine type names to use for this instance selection, e.g. `"n4-standard-2"`.
+
+* `min_cpu_platform` - (Optional) Name of the minimum CPU platform to be used by this instance selection, e.g. `"Intel Sapphire Rapids"` or `"AUTOMATIC"`.
+
+* `disks` - (Optional) Disks to attach to or override for instances created from this selection. A disk with `boot = true` and `device_name` matching `boot_disk.device_name` replaces the top-level `boot_disk` in full. Overriding top-level `attached_disk` or `scratch_disk` entries by `device_name` is not supported; non-boot selection disks must use distinct `device_name` values (or omit `device_name`) and are appended. Structure is [documented below](#nested_instance_selections_disks).
+
+    **Note:** When overriding a top-level `boot_disk` with a selection disk, top-level `boot_disk.initialize_params` fields that are not configurable on `instance_selections.disks` (such as `storage_pool`, `enable_confidential_compute`, `replica_zones`, and `resource_policies`) are not inherited by the override and will cause a diff if set on the top-level `boot_disk`.
+
+<a name="nested_instance_selections_disks"></a>The `disks` block supports:
+
+* `auto_delete` - (Optional) Whether the disk will be auto-deleted when the instance is deleted. Defaults to `false` when attaching an existing disk via `source`, and `true` otherwise.
+
+* `boot` - (Optional) Indicates that this is a boot disk. Defaults to `false`.
+
+* `device_name` - (Optional) A unique device name reflected under `/dev/disk/by-id/`. When overriding a top-level `boot_disk`, both `boot_disk.device_name` and this field must be set and match. Cannot match a top-level `attached_disk` or `scratch_disk` `device_name`.
+
+* `architecture` - (Optional) The architecture of the disk. One of `"X86_64"` or `"ARM64"`.
+
+* `disk_size_gb` - (Optional) The size of the disk in gigabytes. For `SCRATCH` disks, the size must be one of `375` or `3000` GB.
+
+* `disk_type` - (Optional) The Google Compute Engine disk type, such as `"hyperdisk-balanced"`, `"pd-balanced"`, `"pd-ssd"`, `"pd-standard"`, or `"local-ssd"`.
+
+* `labels` - (Optional) A map of key/value label pairs to assign to the disk.
+
+* `provisioned_iops` - (Optional) Indicates how many IOPS to provision for the disk.
+
+* `provisioned_throughput` - (Optional) Indicates how much throughput to provision for the disk, in MB/s.
+
+* `resource_manager_tags` - (Optional) A map of resource manager tags to bind to the disk. Keys must be in the format `tagKeys/{tag_key_id}` and values in the format `tagValues/{tag_value_id}`.
+
+* `guest_os_features` - (Optional) A list of features to enable on the guest operating system. Applicable only for bootable images.
+
+* `source_image` - (Optional) The image from which to initialize this disk. Supports the same image formats as `boot_disk.initialize_params.image`.
+
+* `source_image_encryption_key` - (Optional) The Cloud KMS encryption key used to decrypt the source image. Structure is [documented below](#nested_instance_selections_disks_encryption_key).
+
+* `source_snapshot` - (Optional) The source snapshot from which to initialize this disk.
+
+* `source_snapshot_encryption_key` - (Optional) The Cloud KMS encryption key used to decrypt the source snapshot. Structure is [documented below](#nested_instance_selections_disks_encryption_key).
+
+* `interface` - (Optional) The disk interface used for attaching this disk. One of `"SCSI"` or `"NVME"`.
+
+* `mode` - (Optional) Read/write mode for the disk. One of `"READ_ONLY"` or `"READ_WRITE"`.
+
+* `source` - (Optional) The name or `self_link` of an existing disk to attach. Cannot be combined with disk creation parameters (`source_image`, `source_snapshot`, `disk_type`, `disk_size_gb`, etc.). Zonal disk sources must reside in the same `project` and `zone` as the instance. Compute Engine `bulkInsert` requires `mode = "READ_ONLY"` when attaching an existing disk.
+
+* `type` - (Optional) The type of Google Compute Engine disk. One of `"SCRATCH"` or `"PERSISTENT"`.
+
+* `disk_encryption_key` - (Optional) The Cloud KMS encryption key used to encrypt this disk. Structure is [documented below](#nested_instance_selections_disks_encryption_key).
+
+<a name="nested_instance_selections_disks_encryption_key"></a>The `disk_encryption_key`, `source_image_encryption_key`, and `source_snapshot_encryption_key` blocks support:
+
+* `kms_key_self_link` - (Required) The `self_link` of the encryption key stored in Google Cloud KMS.
+
+* `kms_key_service_account` - (Optional) The service account used for the encryption request for the given KMS key. If absent, the Compute Engine default service account is used.
+
 ## Attributes Reference
 
 In addition to the arguments listed above, the following computed attributes are
@@ -831,6 +947,8 @@ This resource provides the following
 ~> **Note:** The fields `boot_disk.0.disk_encryption_raw` and `attached_disk.*.disk_encryption_key_raw` cannot be imported automatically. The API doesn't return this information. If you are setting one of these fields in your config, you will need to update your state manually after importing the resource.
 
 -> **Note:** The `desired_status` field will not be set on import. If you have it set, Terraform will update the field on the next `terraform apply`, bringing your instance to the desired status.
+
+-> **Note:** The `instance_flexibility_policy` field is create-only and is not returned by the Compute Engine API on import. Imported instances reflect the resolved `machine_type`, `boot_disk`, `attached_disk`, and `scratch_disk` attributes instead.
 
 
 Instances can be imported using any of these accepted formats:

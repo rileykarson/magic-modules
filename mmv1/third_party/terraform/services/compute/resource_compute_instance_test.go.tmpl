@@ -15308,3 +15308,477 @@ resource "google_compute_instance" "foobar" {
 `, context)
 }
 
+func TestAccComputeInstance_instanceFlexibilityPolicyBasic(t *testing.T) {
+	t.Parallel()
+
+	var instance map[string]interface{}
+	instanceName := fmt.Sprintf("tf-test-flex-%s", acctest.RandString(t, 10))
+	zone := "us-central1-a"
+
+	context := map[string]interface{}{
+		"instance_name": instanceName,
+		"zone":          zone,
+	}
+
+	acctest.VcrTest(t, resource.TestCase{
+		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
+		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckComputeInstanceDestroyProducer(t),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccComputeInstance_instanceFlexibilityPolicyBasic(context),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckComputeInstanceExists(t, "google_compute_instance.foobar", &instance),
+					resource.TestCheckResourceAttr("google_compute_instance.foobar", "zone", zone),
+					resource.TestCheckResourceAttr("google_compute_instance.foobar", "deletion_protection", "true"),
+					resource.TestCheckResourceAttr("google_compute_instance.foobar", "hostname", fmt.Sprintf("%s.example.internal", instanceName)),
+					resource.TestMatchResourceAttr("google_compute_instance.foobar", "machine_type", regexp.MustCompile("^(n2-standard-2|e2-standard-2|n2-standard-4)$")),
+				),
+			},
+			{
+				Config: testAccComputeInstance_instanceFlexibilityPolicyBasicInPlaceUpdate(context),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("google_compute_instance.foobar", plancheck.ResourceActionUpdate),
+					},
+				},
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckComputeInstanceExists(t, "google_compute_instance.foobar", &instance),
+					resource.TestCheckResourceAttr("google_compute_instance.foobar", "zone", zone),
+					resource.TestCheckResourceAttr("google_compute_instance.foobar", "deletion_protection", "false"),
+					resource.TestCheckResourceAttr("google_compute_instance.foobar", "labels.env", "flex-updated"),
+				),
+			},
+			{
+				ResourceName:      "google_compute_instance.foobar",
+				ImportState:       true,
+				ImportStateVerify: true,
+				// instance_flexibility_policy is create-only on regionInstances.bulkInsert and is not
+				// returned by instances.get; labels/terraform_labels differ due to non-authoritative label semantics.
+				ImportStateVerifyIgnore: []string{"instance_flexibility_policy", "labels", "terraform_labels"},
+			},
+		},
+	})
+}
+
+func TestAccComputeInstance_instanceFlexibilityPolicyDisks(t *testing.T) {
+	t.Parallel()
+
+	var instance map[string]interface{}
+	randomSuffix := acctest.RandString(t, 10)
+	zone := "us-central1-a"
+
+	context := map[string]interface{}{
+		"instance_name": fmt.Sprintf("tf-test-flex-disks-%s", randomSuffix),
+		"extra_disk":    fmt.Sprintf("tf-test-flex-extra-%s", randomSuffix),
+		"tag_key":       fmt.Sprintf("tf_test_flex_key_%s", randomSuffix),
+		"tag_value":     fmt.Sprintf("tf_test_flex_val_%s", randomSuffix),
+		"zone":          zone,
+	}
+
+	acctest.VcrTest(t, resource.TestCase{
+		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
+		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckComputeInstanceDestroyProducer(t),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccComputeInstance_instanceFlexibilityPolicyDisksOverride(context),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckComputeInstanceExists(t, "google_compute_instance.foobar", &instance),
+					resource.TestCheckResourceAttr("google_compute_instance.foobar", "zone", zone),
+					resource.TestCheckResourceAttr("google_compute_instance.foobar", "boot_disk.0.device_name", "boot-disk"),
+					resource.TestMatchResourceAttr("google_compute_instance.foobar", "machine_type", regexp.MustCompile("^(n4-standard-2|n2-standard-2)$")),
+					resource.TestCheckResourceAttr("google_compute_instance.foobar", "attached_disk.#", "0"),
+					resource.TestCheckResourceAttr("google_compute_instance.foobar", "scratch_disk.#", "0"),
+				),
+			},
+			{
+				Config: testAccComputeInstance_instanceFlexibilityPolicyDisksSourceAndScratch(context),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckComputeInstanceExists(t, "google_compute_instance.foobar", &instance),
+					resource.TestCheckResourceAttr("google_compute_instance.foobar", "zone", zone),
+					resource.TestCheckResourceAttr("google_compute_instance.foobar", "machine_type", "n2-standard-2"),
+					resource.TestCheckResourceAttr("google_compute_instance.foobar", "attached_disk.#", "0"),
+					resource.TestCheckResourceAttr("google_compute_instance.foobar", "scratch_disk.#", "0"),
+				),
+			},
+			{
+				ResourceName:      "google_compute_instance.foobar",
+				ImportState:       true,
+				ImportStateVerify: true,
+				// instance_flexibility_policy is create-only and not returned by instances.get, so on
+				// import policy-managed non-boot disks are populated into attached_disk and scratch_disk.
+				ImportStateVerifyIgnore: []string{"instance_flexibility_policy", "attached_disk", "scratch_disk"},
+			},
+		},
+	})
+}
+
+func TestAccComputeInstance_instanceFlexibilityPolicyDiskEncryption(t *testing.T) {
+	t.Parallel()
+
+	var instance map[string]interface{}
+	bootstrapped := kms.BootstrapKMSKey(t)
+	randomSuffix := acctest.RandString(t, 10)
+	zone := "us-central1-a"
+
+	contextWithSA := map[string]interface{}{
+		"instance_name":           fmt.Sprintf("tf-test-flex-enc-%s", randomSuffix),
+		"disk_name":               fmt.Sprintf("tf-test-flex-srcdisk-%s", randomSuffix),
+		"image_name":              fmt.Sprintf("tf-test-flex-img-%s", randomSuffix),
+		"snapshot_name":           fmt.Sprintf("tf-test-flex-snap-%s", randomSuffix),
+		"kms_key":                 bootstrapped.CryptoKey.Name,
+		"kms_key_service_account": "${data.google_compute_default_service_account.default.email}",
+		"zone":                    zone,
+	}
+	contextWithoutSA := map[string]interface{}{
+		"instance_name":           fmt.Sprintf("tf-test-flex-enc-%s", randomSuffix),
+		"disk_name":               fmt.Sprintf("tf-test-flex-srcdisk-%s", randomSuffix),
+		"image_name":              fmt.Sprintf("tf-test-flex-img-%s", randomSuffix),
+		"snapshot_name":           fmt.Sprintf("tf-test-flex-snap-%s", randomSuffix),
+		"kms_key":                 bootstrapped.CryptoKey.Name,
+		"kms_key_service_account": nil,
+		"zone":                    zone,
+	}
+
+	acctest.VcrTest(t, resource.TestCase{
+		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
+		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckComputeInstanceDestroyProducer(t),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccComputeInstance_instanceFlexibilityPolicyDiskEncryption(contextWithSA),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckComputeInstanceExists(t, "google_compute_instance.foobar", &instance),
+					resource.TestCheckResourceAttr("google_compute_instance.foobar", "zone", zone),
+					resource.TestCheckResourceAttr("google_compute_instance.foobar", "machine_type", "n2-standard-2"),
+					resource.TestCheckResourceAttr("google_compute_instance.foobar", "attached_disk.#", "0"),
+				),
+			},
+			{
+				Config: testAccComputeInstance_instanceFlexibilityPolicyDiskEncryption(contextWithoutSA),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckComputeInstanceExists(t, "google_compute_instance.foobar", &instance),
+					resource.TestCheckResourceAttr("google_compute_instance.foobar", "zone", zone),
+					resource.TestCheckResourceAttr("google_compute_instance.foobar", "machine_type", "n2-standard-2"),
+					resource.TestCheckResourceAttr("google_compute_instance.foobar", "attached_disk.#", "0"),
+				),
+			},
+		},
+	})
+}
+
+func testAccComputeInstance_instanceFlexibilityPolicyBasic(context map[string]interface{}) string {
+	return acctest.Nprintf(`
+data "google_compute_image" "debian" {
+  family  = "debian-12"
+  project = "debian-cloud"
+}
+
+resource "google_compute_instance" "foobar" {
+  name                = "%{instance_name}"
+  zone                = "%{zone}"
+  hostname            = "%{instance_name}.example.internal"
+  deletion_protection = true
+
+  boot_disk {
+    initialize_params {
+      image = data.google_compute_image.debian.self_link
+      type  = "pd-balanced"
+    }
+  }
+
+  instance_flexibility_policy {
+    instance_selections {
+      name             = "primary"
+      rank             = 1
+      machine_types    = ["n2-standard-2"]
+      min_cpu_platform = "Intel Cascade Lake"
+    }
+    instance_selections {
+      name          = "fallback"
+      rank          = 2
+      machine_types = ["e2-standard-2", "n2-standard-4"]
+    }
+  }
+
+  network_interface {
+    network = "default"
+  }
+}
+`, context)
+}
+
+func testAccComputeInstance_instanceFlexibilityPolicyBasicInPlaceUpdate(context map[string]interface{}) string {
+	return acctest.Nprintf(`
+data "google_compute_image" "debian" {
+  family  = "debian-12"
+  project = "debian-cloud"
+}
+
+resource "google_compute_instance" "foobar" {
+  name                = "%{instance_name}"
+  zone                = "%{zone}"
+  hostname            = "%{instance_name}.example.internal"
+  deletion_protection = false
+
+  labels = {
+    env = "flex-updated"
+  }
+
+  boot_disk {
+    initialize_params {
+      image = data.google_compute_image.debian.self_link
+      type  = "pd-balanced"
+    }
+  }
+
+  instance_flexibility_policy {
+    instance_selections {
+      name             = "primary"
+      rank             = 1
+      machine_types    = ["n2-standard-2"]
+      min_cpu_platform = "Intel Cascade Lake"
+    }
+    instance_selections {
+      name          = "fallback"
+      rank          = 2
+      machine_types = ["e2-standard-2", "n2-standard-4"]
+    }
+  }
+
+  network_interface {
+    network = "default"
+  }
+}
+`, context)
+}
+
+func testAccComputeInstance_instanceFlexibilityPolicyDisksOverride(context map[string]interface{}) string {
+	return acctest.Nprintf(`
+data "google_project" "project" {}
+
+data "google_compute_image" "debian" {
+  family  = "debian-12"
+  project = "debian-cloud"
+}
+
+resource "google_tags_tag_key" "key" {
+  parent     = "projects/${data.google_project.project.number}"
+  short_name = "%{tag_key}"
+}
+
+resource "google_tags_tag_value" "value" {
+  parent     = google_tags_tag_key.key.id
+  short_name = "%{tag_value}"
+}
+
+resource "google_compute_instance" "foobar" {
+  name = "%{instance_name}"
+  zone = "%{zone}"
+
+  boot_disk {
+    device_name = "boot-disk"
+    auto_delete = true
+    mode        = "READ_WRITE"
+    initialize_params {
+      image = data.google_compute_image.debian.self_link
+      type  = "pd-balanced"
+      size  = 20
+      labels = {
+        tier = "base"
+      }
+    }
+  }
+
+  instance_flexibility_policy {
+    instance_selections {
+      name          = "n4-override"
+      rank          = 1
+      machine_types = ["n4-standard-2"]
+
+      disks {
+        auto_delete            = true
+        boot                   = true
+        device_name            = "boot-disk"
+        architecture           = "X86_64"
+        disk_size_gb           = 25
+        disk_type              = "hyperdisk-balanced"
+        provisioned_iops       = 3000
+        provisioned_throughput = 140
+        labels = {
+          tier = "override"
+        }
+        resource_manager_tags = {
+          (google_tags_tag_key.key.id) = google_tags_tag_value.value.id
+        }
+        guest_os_features = ["GVNIC"]
+        source_image      = data.google_compute_image.debian.self_link
+        interface         = "NVME"
+        mode              = "READ_WRITE"
+        type              = "PERSISTENT"
+      }
+
+      disks {
+        auto_delete  = true
+        boot         = false
+        device_name  = "extra-data"
+        disk_size_gb = 10
+        disk_type    = "hyperdisk-balanced"
+        mode         = "READ_WRITE"
+        type         = "PERSISTENT"
+      }
+    }
+
+    instance_selections {
+      name          = "n2-fallback"
+      rank          = 2
+      machine_types = ["n2-standard-2"]
+    }
+  }
+
+  network_interface {
+    network = "default"
+  }
+}
+`, context)
+}
+
+func testAccComputeInstance_instanceFlexibilityPolicyDisksSourceAndScratch(context map[string]interface{}) string {
+	return acctest.Nprintf(`
+data "google_compute_image" "debian" {
+  family  = "debian-12"
+  project = "debian-cloud"
+}
+
+resource "google_compute_disk" "extra_disk" {
+  name = "%{extra_disk}"
+  size = 10
+  type = "pd-balanced"
+  zone = "%{zone}"
+}
+
+resource "google_compute_instance" "foobar" {
+  name = "%{instance_name}"
+  zone = "%{zone}"
+
+  boot_disk {
+    initialize_params {
+      image = data.google_compute_image.debian.self_link
+      type  = "pd-balanced"
+    }
+  }
+
+  instance_flexibility_policy {
+    instance_selections {
+      name          = "n2-source-scratch"
+      machine_types = ["n2-standard-2"]
+
+      disks {
+        source = google_compute_disk.extra_disk.self_link
+        mode   = "READ_ONLY"
+      }
+
+      disks {
+        disk_size_gb = 375
+        interface    = "NVME"
+        type         = "SCRATCH"
+      }
+    }
+  }
+
+  network_interface {
+    network = "default"
+  }
+}
+`, context)
+}
+
+func testAccComputeInstance_instanceFlexibilityPolicyDiskEncryption(context map[string]interface{}) string {
+	return acctest.Nprintf(`
+data "google_compute_image" "debian" {
+  family  = "debian-12"
+  project = "debian-cloud"
+}
+
+data "google_compute_default_service_account" "default" {}
+
+resource "google_compute_disk" "source_disk" {
+  name  = "%{disk_name}"
+  image = data.google_compute_image.debian.self_link
+  size  = 10
+  type  = "pd-balanced"
+  zone  = "%{zone}"
+  disk_encryption_key {
+    kms_key_self_link = "%{kms_key}"
+  }
+}
+
+resource "google_compute_image" "encrypted_image" {
+  name        = "%{image_name}"
+  source_disk = google_compute_disk.source_disk.self_link
+  image_encryption_key {
+    kms_key_self_link = "%{kms_key}"
+  }
+}
+
+resource "google_compute_snapshot" "encrypted_snapshot" {
+  name        = "%{snapshot_name}"
+  source_disk = google_compute_disk.source_disk.name
+  zone        = "%{zone}"
+  snapshot_encryption_key {
+    kms_key_self_link = "%{kms_key}"
+  }
+}
+
+resource "google_compute_instance" "foobar" {
+  name = "%{instance_name}"
+  zone = "%{zone}"
+
+  instance_flexibility_policy {
+    instance_selections {
+      name          = "encrypted-sel"
+      rank          = 1
+      machine_types = ["n2-standard-2"]
+
+      disks {
+        boot         = true
+        auto_delete  = true
+        device_name  = "boot-disk"
+        disk_type    = "pd-balanced"
+        source_image = google_compute_image.encrypted_image.self_link
+        source_image_encryption_key {
+          kms_key_self_link       = "%{kms_key}"
+          kms_key_service_account = "%{kms_key_service_account}"
+        }
+        disk_encryption_key {
+          kms_key_self_link       = "%{kms_key}"
+          kms_key_service_account = "%{kms_key_service_account}"
+        }
+      }
+
+      disks {
+        boot            = false
+        auto_delete     = true
+        device_name     = "snap-disk"
+        disk_type       = "pd-balanced"
+        source_snapshot = google_compute_snapshot.encrypted_snapshot.name
+        source_snapshot_encryption_key {
+          kms_key_self_link       = "%{kms_key}"
+          kms_key_service_account = "%{kms_key_service_account}"
+        }
+        disk_encryption_key {
+          kms_key_self_link       = "%{kms_key}"
+          kms_key_service_account = "%{kms_key_service_account}"
+        }
+      }
+    }
+  }
+
+  network_interface {
+    network = "default"
+  }
+}
+`, context)
+}
+

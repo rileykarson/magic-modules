@@ -29,7 +29,7 @@ func ResourceComputeInstanceFromTemplate() *schema.Resource {
 		Schema:        computeInstanceFromTemplateSchema(),
 		CustomizeDiff: customdiff.All(
 			tpgresource.DefaultProviderProject,
-			ResourceComputeInstance().CustomizeDiff,
+			computeInstanceCommonCustomizeDiff(),
 		),
 		UseJSONNumber: true,
 	}
@@ -37,6 +37,17 @@ func ResourceComputeInstanceFromTemplate() *schema.Resource {
 
 func computeInstanceFromTemplateSchema() map[string]*schema.Schema {
 	s := ResourceComputeInstance().Schema
+
+	// instance_flexibility_policy is only supported on standalone google_compute_instance.
+	delete(s, "instance_flexibility_policy")
+	s["machine_type"].ExactlyOneOf = nil
+	s["machine_type"].Description = `The machine type to create.`
+	s["boot_disk"].AtLeastOneOf = nil
+	s["boot_disk"].Description = `The boot disk for the instance.`
+	bootDiskSchema := s["boot_disk"].Elem.(*schema.Resource).Schema
+	for _, field := range []string{"auto_delete", "interface", "mode"} {
+		bootDiskSchema[field].DiffSuppressFunc = nil
+	}
 
 	for _, field := range []string{"boot_disk", "machine_type", "network_interface"} {
 		// The user can set these fields as an override, but doesn't need to -

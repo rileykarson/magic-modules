@@ -319,19 +319,22 @@ func ResourceComputeInstance() *schema.Resource {
 		// resource_compute_instance_template schema when updating this one.
 		Schema: map[string]*schema.Schema{
 			"boot_disk": {
-				Type:        schema.TypeList,
-				Required:    true,
-				ForceNew:    true,
-				MaxItems:    1,
-				Description: `The boot disk for the instance.`,
+				Type:         schema.TypeList,
+				Optional:     true,
+				Computed:     true,
+				ForceNew:     true,
+				MaxItems:     1,
+				AtLeastOneOf: []string{"boot_disk", "instance_flexibility_policy"},
+				Description:  `The boot disk for the instance. Required unless every instance_flexibility_policy.instance_selections entry defines a boot disk.`,
 				Elem: &schema.Resource{
 					Schema: map[string]*schema.Schema{
 						"auto_delete": {
-							Type:         schema.TypeBool,
-							Optional:     true,
-							AtLeastOneOf: bootDiskKeys,
-							Default:      true,
-							Description:  `Whether the disk will be auto-deleted when the instance is deleted.`,
+							Type:             schema.TypeBool,
+							Optional:         true,
+							AtLeastOneOf:     bootDiskKeys,
+							Default:          true,
+							DiffSuppressFunc: computeInstanceFlexibilityBootDiskDiffSuppress,
+							Description:      `Whether the disk will be auto-deleted when the instance is deleted.`,
 						},
 
 						"device_name": {
@@ -378,10 +381,11 @@ func ResourceComputeInstance() *schema.Resource {
 						},
 
 						"interface": {
-							Type:         schema.TypeString,
-							Optional:     true,
-							ValidateFunc: validation.StringInSlice([]string{"SCSI", "NVME"}, false),
-							Description:  `The disk interface used for attaching this disk. One of SCSI or NVME. (This field is shared with attached_disk and only used for specific cases, please don't specify this field without advice from Google.)`,
+							Type:             schema.TypeString,
+							Optional:         true,
+							ValidateFunc:     validation.StringInSlice([]string{"SCSI", "NVME"}, false),
+							DiffSuppressFunc: computeInstanceFlexibilityBootDiskDiffSuppress,
+							Description:      `The disk interface used for attaching this disk. One of SCSI or NVME. (This field is shared with attached_disk and only used for specific cases, please don't specify this field without advice from Google.)`,
 						},
 
 						"kms_key_self_link": {
@@ -640,13 +644,14 @@ func ResourceComputeInstance() *schema.Resource {
 						},
 
 						"mode": {
-							Type:         schema.TypeString,
-							Optional:     true,
-							AtLeastOneOf: bootDiskKeys,
-							ForceNew:     true,
-							Default:      "READ_WRITE",
-							ValidateFunc: validation.StringInSlice([]string{"READ_WRITE", "READ_ONLY"}, false),
-							Description:  `Read/write mode for the disk. One of "READ_ONLY" or "READ_WRITE".`,
+							Type:             schema.TypeString,
+							Optional:         true,
+							AtLeastOneOf:     bootDiskKeys,
+							ForceNew:         true,
+							Default:          "READ_WRITE",
+							ValidateFunc:     validation.StringInSlice([]string{"READ_WRITE", "READ_ONLY"}, false),
+							DiffSuppressFunc: computeInstanceFlexibilityBootDiskDiffSuppress,
+							Description:      `Read/write mode for the disk. One of "READ_ONLY" or "READ_WRITE".`,
 						},
 
 						"source": {
@@ -673,10 +678,14 @@ func ResourceComputeInstance() *schema.Resource {
 				},
 			},
 
+			"instance_flexibility_policy": computeInstanceFlexibilityPolicySchema(),
+
 			"machine_type": {
-				Type:        schema.TypeString,
-				Required:    true,
-				Description: `The machine type to create.`,
+				Type:             schema.TypeString,
+				Optional:         true,
+				Computed:         true,
+				ExactlyOneOf:     []string{"machine_type", "instance_flexibility_policy"},
+				Description:      `The machine type to create. Required if instance_flexibility_policy is not set.`,
 				DiffSuppressFunc: tpgresource.CompareResourceNames,
 			},
 
@@ -1822,28 +1831,36 @@ be from 0 to 999,999,999 inclusive.`,
 //UDP schema end
 		},
 		CustomizeDiff: customdiff.All(
-            tpgresource.DefaultProviderDeletionPolicy("DELETE"),
-			tpgresource.DefaultProviderProject,
-			tpgresource.DefaultProviderZone,
-			customdiff.If(
-				func(_ context.Context, d *schema.ResourceDiff, meta interface{}) bool {
-					return d.HasChange("guest_accelerator")
-				},
-				suppressEmptyGuestAcceleratorDiff,
-			),
-			customdiff.ForceNewIf("metadata_startup_script", func(_ context.Context, d *schema.ResourceDiff, meta interface{}) bool {
-				return isGracefulMetadataStartupSwitch(d)
-			}),
-			// Only hyperdisk supports updating provisioned IOPS in place (e.g. pd-extreme does not).
-			customdiff.ForceNewIf("boot_disk.0.initialize_params.0.provisioned_iops", func(_ context.Context, d *schema.ResourceDiff, meta interface{}) bool {
-				return d.HasChange("boot_disk.0.initialize_params.0.provisioned_iops") && !strings.Contains(d.Get("boot_disk.0.initialize_params.0.type").(string), "hyperdisk")
-			}),
-			validateSubnetworkProject,
-			forceNewIfNetworkIPNotUpdatable,
-			tpgresource.SetLabelsDiff,
+			validateInstanceFlexibilityPolicy,
+			suppressInstanceFlexibilityPolicyOverridesDiff,
+			computeInstanceCommonCustomizeDiff(),
 		),
 		UseJSONNumber: true,
 	}
+}
+
+func computeInstanceCommonCustomizeDiff() schema.CustomizeDiffFunc {
+	return customdiff.All(
+		tpgresource.DefaultProviderDeletionPolicy("DELETE"),
+		tpgresource.DefaultProviderProject,
+		tpgresource.DefaultProviderZone,
+		customdiff.If(
+			func(_ context.Context, d *schema.ResourceDiff, meta interface{}) bool {
+				return d.HasChange("guest_accelerator")
+			},
+			suppressEmptyGuestAcceleratorDiff,
+		),
+		customdiff.ForceNewIf("metadata_startup_script", func(_ context.Context, d *schema.ResourceDiff, meta interface{}) bool {
+			return isGracefulMetadataStartupSwitch(d)
+		}),
+		// Only hyperdisk supports updating provisioned IOPS in place (e.g. pd-extreme does not).
+		customdiff.ForceNewIf("boot_disk.0.initialize_params.0.provisioned_iops", func(_ context.Context, d *schema.ResourceDiff, meta interface{}) bool {
+			return d.HasChange("boot_disk.0.initialize_params.0.provisioned_iops") && !strings.Contains(d.Get("boot_disk.0.initialize_params.0.type").(string), "hyperdisk")
+		}),
+		validateSubnetworkProject,
+		forceNewIfNetworkIPNotUpdatable,
+		tpgresource.SetLabelsDiff,
+	)
 }
 
 func getInstance(config *transport_tpg.Config, d *schema.ResourceData) (map[string]interface{}, error) {
@@ -2174,6 +2191,8 @@ func resourceComputeInstanceCreate(d *schema.ResourceData, meta interface{}) err
 	if err != nil {
 		return err
 	}
+	z = tpgresource.GetResourceNameFromSelfLink(z)
+	instanceName := d.Get("name").(string)
 
 	instance, err := expandComputeInstance(project, d, config)
 	if err != nil {
@@ -2222,24 +2241,47 @@ func resourceComputeInstanceCreate(d *schema.ResourceData, meta interface{}) err
 		instanceBody["partnerMetadata"] = partnerMetadataConverted
 	}
 	{{- end }}
-	insertUrl, err := tpgresource.ReplaceVars(d, config, "{{"{{"}}ComputeBasePath{{"}}"}}projects/{{"{{"}}project{{"}}"}}/zones/{{"{{"}}zone{{"}}"}}/instances")
-	if err != nil {
-		return fmt.Errorf("Error generating URL: %s", err)
+
+	_, useBulkInsert := d.GetOk("instance_flexibility_policy")
+	var createUrl string
+	createBody := instanceBody
+	if useBulkInsert {
+		region := tpgresource.GetRegionFromZone(z)
+		if region == "" {
+			return fmt.Errorf("Error determining region from zone %q for instance_flexibility_policy", z)
+		}
+		flexPolicy, err := expandComputeInstanceFlexibilityPolicy(d, config, project, z, userAgent)
+		if err != nil {
+			return fmt.Errorf("Error expanding instance_flexibility_policy: %s", err)
+		}
+		createBody, err = buildComputeInstanceBulkInsertPayload(project, z, instanceName, instanceBody, flexPolicy)
+		if err != nil {
+			return fmt.Errorf("Error building bulkInsert payload: %s", err)
+		}
+		createUrl, err = tpgresource.ReplaceVars(d, config, "{{"{{"}}ComputeBasePath{{"}}"}}projects/{{"{{"}}project{{"}}"}}/regions/"+region+"/instances/bulkInsert")
+		if err != nil {
+			return fmt.Errorf("Error generating bulkInsert URL: %s", err)
+		}
+	} else {
+		createUrl, err = tpgresource.ReplaceVars(d, config, "{{"{{"}}ComputeBasePath{{"}}"}}projects/{{"{{"}}project{{"}}"}}/zones/{{"{{"}}zone{{"}}"}}/instances")
+		if err != nil {
+			return fmt.Errorf("Error generating URL: %s", err)
+		}
 	}
 	res, err := transport_tpg.SendRequest(transport_tpg.SendRequestOptions{
 		Config:    config,
 		Method:    "POST",
 		Project:   project,
-		RawURL:    insertUrl,
+		RawURL:    createUrl,
 		UserAgent: userAgent,
-		Body:      instanceBody,
+		Body:      createBody,
 	})
 	if err != nil {
 		return fmt.Errorf("Error creating instance: %s", err)
 	}
 
 	// Store the ID now
-	d.SetId(fmt.Sprintf("projects/%s/zones/%s/instances/%s", project, z, d.Get("name").(string)))
+	d.SetId(fmt.Sprintf("projects/%s/zones/%s/instances/%s", project, z, instanceName))
 
 	// Wait for the operation to complete
 	waitErr := ComputeOperationWaitTime(config, res, project, "instance to create", userAgent, d.Timeout(schema.TimeoutCreate))
@@ -2249,7 +2291,14 @@ func resourceComputeInstanceCreate(d *schema.ResourceData, meta interface{}) err
 		return waitErr
 	}
 
-	err = computeInstanceAddSecurityPolicy(d, config, securityPolicies, project, z, userAgent, d.Get("name").(string))
+	// InstanceProperties does not accept deletionProtection in v1/beta bulkInsert, so apply it post-create.
+	if useBulkInsert && d.Get("deletion_protection").(bool) {
+		if err := setComputeInstanceDeletionProtection(d, config, project, userAgent, true, d.Timeout(schema.TimeoutCreate)); err != nil {
+			return fmt.Errorf("Error setting deletion protection after bulkInsert creation: %s", err)
+		}
+	}
+
+	err = computeInstanceAddSecurityPolicy(d, config, securityPolicies, project, z, userAgent, instanceName)
 	if err != nil {
 		return fmt.Errorf("Error creating instance while setting the security policies: %s", err)
 	}
@@ -2271,7 +2320,7 @@ func resourceComputeInstanceCreate(d *schema.ResourceData, meta interface{}) err
 	if err := tpgresource.SetResourceIdentityAttributes(d, map[string]interface{}{
 		"project": project,
 		"zone":    z,
-		"name":    instance["name"],
+		"name":    instanceName,
 	}); err != nil {
 		return err
 	}
@@ -2464,6 +2513,8 @@ func populateComputeInstanceResourceData(d *schema.ResourceData, instance map[st
 		attachedDiskSources[sourceLink] = i
 	}
 
+	flexManagedDisks := flexibilityPolicyManagedDisksForMachineType(d, tpgresource.GetResourceNameFromSelfLink(machineType))
+
 	attachedDisks := make([]map[string]interface{}, d.Get("attached_disk.#").(int))
 	scratchDisks := []map[string]interface{}{}
 	instanceDisks, _ := instance["disks"].([]interface{})
@@ -2473,11 +2524,15 @@ func populateComputeInstanceResourceData(d *schema.ResourceData, instance map[st
 			continue
 		}
 		diskSource, _ := disk["source"].(string)
+		diskDeviceName, _ := disk["deviceName"].(string)
 		if isBoot, _ := disk["boot"].(bool); isBoot {
 			if err := d.Set("boot_disk", flattenBootDisk(d, disk, config)); err != nil {
 				return fmt.Errorf("Error setting boot_disk: %s", err)
 			}
 		} else if diskType, _ := disk["type"].(string); diskType == "SCRATCH" {
+			if flexManagedDisks[diskDeviceName] {
+				continue
+			}
 			scratchDisks = append(scratchDisks, flattenScratchDisk(disk))
 		} else {
 			var sourceLink string
@@ -2495,6 +2550,9 @@ func populateComputeInstanceResourceData(d *schema.ResourceData, instance map[st
 				sourceLink = source.RelativeLink()
 			}
 			adIndex, inConfig := attachedDiskSources[sourceLink]
+			if !inConfig && flexManagedDisks[diskDeviceName] {
+				continue
+			}
 			di := map[string]interface{}{
 				"source":      tpgresource.ConvertSelfLinkToV1(diskSource),
 				"device_name": disk["deviceName"],
@@ -3744,32 +3802,8 @@ func resourceComputeInstanceUpdate(d *schema.ResourceData, meta interface{}) err
 	}
 
 	if d.HasChange("deletion_protection") {
-		nDeletionProtection := d.Get("deletion_protection").(bool)
-
-		url, err := tpgresource.ReplaceVars(d, config, "{{"{{"}}ComputeBasePath{{"}}"}}projects/{{"{{"}}project{{"}}"}}/zones/{{"{{"}}zone{{"}}"}}/instances/{{"{{"}}name{{"}}"}}/setDeletionProtection")
-		if err != nil {
-			return fmt.Errorf("Error generating URL: %s", err)
-		}
-		url, err = transport_tpg.AddQueryParams(url, map[string]string{
-			"deletionProtection": strconv.FormatBool(nDeletionProtection),
-		})
-		if err != nil {
+		if err := setComputeInstanceDeletionProtection(d, config, project, userAgent, d.Get("deletion_protection").(bool), d.Timeout(schema.TimeoutUpdate)); err != nil {
 			return err
-		}
-		res, err := transport_tpg.SendRequest(transport_tpg.SendRequestOptions{
-			Config:    config,
-			Method:    "POST",
-			Project:   project,
-			RawURL:    url,
-			UserAgent: userAgent,
-		})
-		if err != nil {
-			return fmt.Errorf("Error updating deletion protection flag: %s", err)
-		}
-
-		opErr := ComputeOperationWaitTime(config, res, project, "deletion protection to update", userAgent, d.Timeout(schema.TimeoutUpdate))
-		if opErr != nil {
-			return opErr
 		}
 	}
 

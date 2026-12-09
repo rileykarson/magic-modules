@@ -24,13 +24,24 @@ func ResourceComputeInstanceFromMachineImage() *schema.Resource {
 		Timeouts: ResourceComputeInstance().Timeouts,
 
 		Schema:        computeInstanceFromMachineImageSchema(),
-		CustomizeDiff: ResourceComputeInstance().CustomizeDiff,
+		CustomizeDiff: computeInstanceCommonCustomizeDiff(),
 		UseJSONNumber: true,
 	}
 }
 
 func computeInstanceFromMachineImageSchema() map[string]*schema.Schema {
 	s := ResourceComputeInstance().Schema
+
+	// instance_flexibility_policy is only supported on standalone google_compute_instance.
+	delete(s, "instance_flexibility_policy")
+	s["machine_type"].ExactlyOneOf = nil
+	s["machine_type"].Description = `The machine type to create.`
+	s["boot_disk"].AtLeastOneOf = nil
+	s["boot_disk"].Description = `The boot disk for the instance.`
+	bootDiskFlexSchema := s["boot_disk"].Elem.(*schema.Resource).Schema
+	for _, field := range []string{"auto_delete", "interface", "mode"} {
+		bootDiskFlexSchema[field].DiffSuppressFunc = nil
+	}
 
 	for _, field := range []string{"boot_disk", "machine_type", "network_interface"} {
 		// The user can set these fields as an override, but doesn't need to -

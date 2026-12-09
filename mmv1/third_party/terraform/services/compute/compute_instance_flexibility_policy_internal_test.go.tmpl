@@ -1,0 +1,538 @@
+package compute
+
+import (
+	"context"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/hashicorp/go-cty/cty"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
+	"github.com/hashicorp/terraform-provider-google/google/tpgresource"
+	transport_tpg "github.com/hashicorp/terraform-provider-google/google/transport"
+)
+
+func TestComputeInstance_flexibilityPolicyDerivedSchemaIsolation(t *testing.T) {
+	t.Parallel()
+
+	inst := ResourceComputeInstance()
+	flexSchema, ok := inst.Schema["instance_flexibility_policy"]
+	if !ok || !reflect.DeepEqual(flexSchema.ConflictsWith, []string{"instance_encryption_key"}) {
+		t.Fatalf("unexpected instance_flexibility_policy schema on ResourceComputeInstance: ok=%v, schema=%#v", ok, flexSchema)
+	}
+	if inst.Schema["boot_disk"].Elem.(*schema.Resource).Schema["disk_encryption_service_account"].DiffSuppressFunc != nil {
+		t.Errorf("expected nil DiffSuppressFunc on boot_disk.disk_encryption_service_account")
+	}
+
+	derived := map[string]*schema.Resource{
+		"from_template":      ResourceComputeInstanceFromTemplate(),
+		"from_machine_image": ResourceComputeInstanceFromMachineImage(),
+		"data_source":        DataSourceGoogleComputeInstance(),
+	}
+	for name, res := range derived {
+		if _, ok := res.Schema["instance_flexibility_policy"]; ok {
+			t.Errorf("%s: did not expect instance_flexibility_policy in schema", name)
+		}
+		if len(res.Schema["machine_type"].ExactlyOneOf) != 0 || len(res.Schema["boot_disk"].AtLeastOneOf) != 0 {
+			t.Errorf("%s: unexpected constraints on machine_type/boot_disk", name)
+		}
+		for _, field := range []string{"boot_disk", "machine_type"} {
+			if strings.Contains(res.Schema[field].Description, "instance_flexibility_policy") {
+				t.Errorf("%s: %s.Description leaked instance_flexibility_policy: %q", name, field, res.Schema[field].Description)
+			}
+		}
+		bootSchema := res.Schema["boot_disk"].Elem.(*schema.Resource).Schema
+		for _, sub := range []string{"auto_delete", "disk_encryption_service_account", "interface", "mode"} {
+			if bootSchema[sub].DiffSuppressFunc != nil {
+				t.Errorf("%s: expected nil DiffSuppressFunc on boot_disk.%s", name, sub)
+			}
+		}
+	}
+}
+
+func makeRawDisksList(disks ...map[string]cty.Value) cty.Value {
+	vals := make([]cty.Value, 0, len(disks))
+	for _, d := range disks {
+		vals = append(vals, cty.ObjectVal(d))
+	}
+	return cty.TupleVal(vals)
+}
+
+func makeRawFlexConfig(bootDisk, attachedDisks, scratchDisks cty.Value, selections ...cty.Value) cty.Value {
+	attrs := map[string]cty.Value{
+		"instance_flexibility_policy": cty.TupleVal([]cty.Value{
+			cty.ObjectVal(map[string]cty.Value{"instance_selections": cty.TupleVal(selections)}),
+		}),
+	}
+	for k, v := range map[string]cty.Value{"boot_disk": bootDisk, "attached_disk": attachedDisks, "scratch_disk": scratchDisks} {
+		if v != cty.NilVal {
+			attrs[k] = v
+		}
+	}
+	return cty.ObjectVal(attrs)
+}
+
+func TestComputeInstance_flexibilityPolicyValidation(t *testing.T) {
+	t.Parallel()
+
+	topBootUnnamed := makeRawDisksList(map[string]cty.Value{"device_name": cty.NullVal(cty.String)})
+	topBootNamed := makeRawDisksList(map[string]cty.Value{"device_name": cty.StringVal("boot-disk")})
+	selWithDisk := func(name string, boot bool, dev string) cty.Value {
+		disk := map[string]cty.Value{"boot": cty.BoolVal(boot)}
+		if dev != "" {
+			disk["device_name"] = cty.StringVal(dev)
+		}
+		return cty.ObjectVal(map[string]cty.Value{"name": cty.StringVal(name), "disks": makeRawDisksList(disk)})
+	}
+	selNoDisks := func(name string) cty.Value {
+		return cty.ObjectVal(map[string]cty.Value{"name": cty.StringVal(name)})
+	}
+
+	cases := map[string]struct {
+		rawConfig  cty.Value
+		after      map[string]interface{}
+		wantErrSub string
+	}{
+		"null rawConfig defers cleanly": {
+			rawConfig: cty.NullVal(cty.DynamicPseudoType),
+		},
+		"unknown boot_disk and disks defer cleanly": {
+			rawConfig: makeRawFlexConfig(
+				cty.UnknownVal(cty.DynamicPseudoType), cty.NilVal, cty.NilVal,
+				cty.ObjectVal(map[string]cty.Value{"name": cty.StringVal("sel-1"), "disks": cty.UnknownVal(cty.DynamicPseudoType)}),
+			),
+		},
+		"missing boot disk when top-level boot_disk omitted": {
+			rawConfig:  makeRawFlexConfig(cty.NilVal, cty.NilVal, cty.NilVal, selWithDisk("sel-1", true, "boot-1"), selNoDisks("sel-missing")),
+			wantErrSub: `missing boot disk in selection "sel-missing"`,
+		},
+		"duplicate instance_selections name rejected": {
+			rawConfig:  makeRawFlexConfig(topBootUnnamed, cty.NilVal, cty.NilVal, selNoDisks("dup"), selNoDisks("dup")),
+			wantErrSub: `duplicate instance_selections name "dup"`,
+		},
+		"top-level boot_disk without device_name conflicts with selection boot override": {
+			rawConfig:  makeRawFlexConfig(topBootUnnamed, cty.NilVal, cty.NilVal, selWithDisk("sel-1", true, "boot-disk")),
+			wantErrSub: "boot_disk.0.device_name and the selection disk's device_name must both be set and match",
+		},
+		"top-level boot_disk device_name mismatch with selection boot override": {
+			rawConfig:  makeRawFlexConfig(topBootNamed, cty.NilVal, cty.NilVal, selWithDisk("sel-1", true, "other-disk")),
+			wantErrSub: `must match boot_disk.0.device_name "boot-disk"`,
+		},
+		"non-boot disk cannot reuse boot_disk device_name": {
+			rawConfig:  makeRawFlexConfig(topBootNamed, cty.NilVal, cty.NilVal, selWithDisk("sel-1", false, "boot-disk")),
+			wantErrSub: `cannot reuse boot_disk.0.device_name "boot-disk"`,
+		},
+		"selection disk cannot reuse attached_disk device_name": {
+			rawConfig:  makeRawFlexConfig(topBootNamed, makeRawDisksList(map[string]cty.Value{"device_name": cty.StringVal("data-disk")}), cty.NilVal, selWithDisk("sel-1", false, "data-disk")),
+			wantErrSub: `cannot reuse attached_disk device_name "data-disk"`,
+		},
+		"selection disk cannot reuse scratch_disk device_name": {
+			rawConfig:  makeRawFlexConfig(topBootNamed, cty.NilVal, makeRawDisksList(map[string]cty.Value{"device_name": cty.StringVal("cache-ssd")}), selWithDisk("sel-1", false, "cache-ssd")),
+			wantErrSub: `cannot reuse scratch_disk device_name "cache-ssd"`,
+		},
+{{- if eq $.TargetVersionName "ga" }}
+		"enable_display true rejected on GA": {
+			rawConfig:  makeRawFlexConfig(topBootUnnamed, cty.NilVal, cty.NilVal, selNoDisks("sel-1")),
+			after:      map[string]interface{}{"enable_display": true},
+			wantErrSub: "enable_display is not supported with instance_flexibility_policy in the GA provider",
+		},
+		"enable_display false allowed on GA": {
+			rawConfig: makeRawFlexConfig(topBootUnnamed, cty.NilVal, cty.NilVal, selNoDisks("sel-1")),
+			after:     map[string]interface{}{"enable_display": false},
+		},
+{{- else }}
+		"erase_windows_vss_signature true rejected on Beta": {
+			rawConfig:  makeRawFlexConfig(topBootUnnamed, cty.NilVal, cty.NilVal, selNoDisks("sel-1")),
+			after:      map[string]interface{}{"erase_windows_vss_signature": true},
+			wantErrSub: "erase_windows_vss_signature is not supported when instance_flexibility_policy is set",
+		},
+		"erase_windows_vss_signature false allowed on Beta": {
+			rawConfig: makeRawFlexConfig(topBootUnnamed, cty.NilVal, cty.NilVal, selNoDisks("sel-1")),
+			after:     map[string]interface{}{"erase_windows_vss_signature": false},
+		},
+{{- end }}
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			d := &tpgresource.ResourceDiffMock{Before: map[string]interface{}{}, After: tc.after, RawConfig: tc.rawConfig}
+			err := validateInstanceFlexibilityPolicyDiff(d)
+			if tc.wantErrSub == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErrSub) {
+				t.Fatalf("expected error containing %q, got %v", tc.wantErrSub, err)
+			}
+		})
+	}
+}
+
+func TestComputeInstance_buildBulkInsertPayload(t *testing.T) {
+	t.Parallel()
+
+	instanceBody := map[string]interface{}{
+		"name":                     "my-vm",
+		"hostname":                 "my-vm.example.internal",
+		"deletionProtection":       true,
+		"machineType":              "projects/my-proj/zones/us-central1-ai1a/machineTypes/n4-standard-2",
+		"canIpForward":             true,
+		"instanceEncryptionKey":    map[string]interface{}{"kmsKeyName": "k"},
+		"eraseWindowsVssSignature": true,
+		"displayDevice":            map[string]interface{}{"enableDisplay": true},
+		"params":                   map[string]interface{}{"resourceManagerTags": map[string]string{"tagKeys/1": "tagValues/2"}},
+		"tags":                     map[string]interface{}{},
+		"metadata":                 map[string]interface{}{},
+		"resourcePolicies":         []string{"https://www.googleapis.com/compute/v1/projects/my-proj/regions/us-central1/resourcePolicies/my-policy"},
+		"guestAccelerators": []interface{}{
+			map[string]interface{}{"acceleratorCount": int64(1), "acceleratorType": "projects/my-proj/zones/us-central1-ai1a/acceleratorTypes/nvidia-l4"},
+		},
+		"scheduling": map[string]interface{}{
+			"automaticRestart":          false,
+			"provisioningModel":         "SPOT",
+			"onHostMaintenance":         "",
+			"instanceTerminationAction": "",
+			"nodeAffinities":            []interface{}{nil},
+			"hostErrorTimeoutSeconds":   nil,
+			"onInstanceStopAction":      map[string]interface{}(nil),
+			"maxRunDuration":            map[string]interface{}(nil),
+		},
+		"disks": []interface{}{
+			map[string]interface{}{
+				"boot": true, "deviceName": "boot-disk",
+				"initializeParams": map[string]interface{}{
+					"diskType":         "projects/my-proj/zones/us-central1-ai1a/diskTypes/pd-balanced",
+					"resourcePolicies": []string{"projects/my-proj/regions/us-central1/resourcePolicies/disk-sched"},
+				},
+			},
+			map[string]interface{}{"boot": false, "deviceName": "zonal-attached", "source": "projects/my-proj/zones/us-central1-ai1a/disks/my-zonal-disk"},
+			map[string]interface{}{"boot": false, "deviceName": "regional-attached", "source": "projects/my-proj/regions/us-central1/disks/my-regional-disk"},
+		},
+	}
+	flexPolicy := map[string]interface{}{
+		"instanceSelections": map[string]interface{}{"sel-1": map[string]interface{}{"machineTypes": []string{"n4-standard-2"}, "rank": int64(1)}},
+	}
+
+	payload, err := buildComputeInstanceBulkInsertPayload("my-proj", "projects/my-proj/zones/us-central1-ai1a", "my-vm", instanceBody, flexPolicy)
+	if err != nil {
+		t.Fatalf("buildComputeInstanceBulkInsertPayload failed: %v", err)
+	}
+
+	if payload["count"] != 1 {
+		t.Fatalf("expected count=1, got %v", payload["count"])
+	}
+	zones := payload["locationPolicy"].(map[string]interface{})["zones"].([]interface{})
+	if len(zones) != 1 || zones[0].(map[string]interface{})["zone"] != "zones/us-central1-ai1a" {
+		t.Fatalf("unexpected locationPolicy.zones: %#v", zones)
+	}
+	if vmProps := payload["perInstanceProperties"].(map[string]interface{})["my-vm"].(map[string]interface{}); vmProps["hostname"] != "my-vm.example.internal" {
+		t.Fatalf("expected hostname in perInstanceProperties, got %#v", vmProps)
+	}
+
+	props := payload["instanceProperties"].(map[string]interface{})
+	for _, stripped := range []string{"name", "hostname", "deletionProtection", "machineType", "params", "instanceEncryptionKey", "eraseWindowsVssSignature", "tags", "metadata"} {
+		if _, exists := props[stripped]; exists {
+			t.Errorf("expected %q to be stripped from instanceProperties", stripped)
+		}
+	}
+{{- if eq $.TargetVersionName "ga" }}
+	if _, exists := props["displayDevice"]; exists {
+		t.Errorf("expected displayDevice to be stripped on GA")
+	}
+{{- else }}
+	if _, exists := props["displayDevice"]; !exists {
+		t.Errorf("expected displayDevice to be preserved on Beta")
+	}
+{{- end }}
+	if !reflect.DeepEqual(props["resourceManagerTags"], map[string]string{"tagKeys/1": "tagValues/2"}) || !reflect.DeepEqual(props["resourcePolicies"], []string{"my-policy"}) {
+		t.Errorf("unexpected resourceManagerTags/resourcePolicies: %#v / %#v", props["resourceManagerTags"], props["resourcePolicies"])
+	}
+	if accel := props["guestAccelerators"].([]interface{})[0].(map[string]interface{}); accel["acceleratorType"] != "nvidia-l4" {
+		t.Errorf("expected short acceleratorType, got %#v", accel["acceleratorType"])
+	}
+
+	sched := props["scheduling"].(map[string]interface{})
+	if sched["automaticRestart"] != false || sched["provisioningModel"] != "SPOT" {
+		t.Errorf("unexpected retained scheduling fields: %#v", sched)
+	}
+	for _, omitted := range []string{"nodeAffinities", "hostErrorTimeoutSeconds", "onInstanceStopAction", "maxRunDuration", "onHostMaintenance", "instanceTerminationAction"} {
+		if _, exists := sched[omitted]; exists {
+			t.Errorf("expected %q to be omitted from scheduling, got %#v", omitted, sched[omitted])
+		}
+	}
+
+	disks := props["disks"].([]interface{})
+	initParams := disks[0].(map[string]interface{})["initializeParams"].(map[string]interface{})
+	if initParams["diskType"] != "pd-balanced" || !reflect.DeepEqual(initParams["resourcePolicies"], []string{"disk-sched"}) {
+		t.Errorf("unexpected disk initializeParams: %#v", initParams)
+	}
+	if disks[1].(map[string]interface{})["source"] != "my-zonal-disk" || disks[2].(map[string]interface{})["source"] != "projects/my-proj/regions/us-central1/disks/my-regional-disk" {
+		t.Errorf("unexpected disk sources: %#v / %#v", disks[1], disks[2])
+	}
+
+	for name, badSrc := range map[string]string{
+		"cross-project zonal disk": "projects/other-proj/zones/us-central1-a/disks/d1",
+		"cross-zone zonal disk":    "projects/my-proj/zones/us-central1-b/disks/d1",
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := map[string]interface{}{"disks": []interface{}{map[string]interface{}{"source": badSrc}}}
+			if _, err := buildComputeInstanceBulkInsertPayload("my-proj", "us-central1-a", "my-vm", body, flexPolicy); err == nil || !strings.Contains(err.Error(), "must be in the instance's project") {
+				t.Fatalf("expected project/zone mismatch error for %q, got %v", badSrc, err)
+			}
+		})
+	}
+}
+
+func TestComputeInstance_expandFlexibilitySelectionDisks(t *testing.T) {
+	t.Parallel()
+
+	d := schema.TestResourceDataRaw(t, ResourceComputeInstance().Schema, map[string]interface{}{
+		"project":       "my-proj",
+		"zone":          "us-central1-a",
+		"boot_disk":     []interface{}{map[string]interface{}{"auto_delete": true}},
+		"scratch_disk":  []interface{}{map[string]interface{}{"interface": "NVME"}},
+		"attached_disk": []interface{}{map[string]interface{}{"source": "d-top", "device_name": "top-attached"}},
+	})
+	config := &transport_tpg.Config{Project: "my-proj", Zone: "us-central1-a"}
+
+	disksRaw := []interface{}{
+		map[string]interface{}{
+			"boot": true, "device_name": "boot-disk", "disk_size_gb": 30,
+			"disk_type":    "projects/my-proj/zones/us-central1-a/diskTypes/hyperdisk-balanced",
+			"architecture": "X86_64", "source_snapshot": "my-snap", "type": "PERSISTENT",
+		},
+		map[string]interface{}{"boot": false, "disk_size_gb": 375, "interface": "NVME", "type": "SCRATCH"},
+		map[string]interface{}{"boot": false, "source": "projects/my-proj/zones/us-central1-a/disks/my-data-disk", "mode": "READ_ONLY"},
+		map[string]interface{}{"boot": false, "auto_delete": true, "device_name": "flex-disk-1", "source": "projects/my-proj/regions/us-central1/disks/my-regional-disk"},
+		map[string]interface{}{"boot": false, "auto_delete": false, "disk_type": "pd-balanced"},
+	}
+
+	expanded, err := expandComputeInstanceFlexibilitySelectionDisks("sel-1", disksRaw, d, config, "my-proj", "us-central1-a", "test-ua")
+	if err != nil {
+		t.Fatalf("expandComputeInstanceFlexibilitySelectionDisks failed: %v", err)
+	}
+
+	boot := expanded[0].(map[string]interface{})
+	bootIP := boot["initializeParams"].(map[string]interface{})
+	if boot["autoDelete"] != true || boot["diskSizeGb"] != nil || bootIP["diskSizeGb"] != "30" || bootIP["diskType"] != "hyperdisk-balanced" || bootIP["sourceSnapshot"] != "projects/my-proj/global/snapshots/my-snap" {
+		t.Errorf("unexpected boot disk expansion: %#v", boot)
+	}
+	scratch := expanded[1].(map[string]interface{})
+	if scratch["deviceName"] != "flex-local-ssd-0" || scratch["autoDelete"] != true || scratch["diskSizeGb"] != "375" || scratch["initializeParams"].(map[string]interface{})["diskType"] != "local-ssd" {
+		t.Errorf("unexpected unnamed SCRATCH disk: %#v", scratch)
+	}
+	existingZonal := expanded[2].(map[string]interface{})
+	if existingZonal["deviceName"] != "flex-disk-0" || existingZonal["source"] != "my-data-disk" || existingZonal["autoDelete"] != false || existingZonal["initializeParams"] != nil {
+		t.Errorf("unexpected unnamed zonal source disk: %#v", existingZonal)
+	}
+	existingRegional := expanded[3].(map[string]interface{})
+	if existingRegional["source"] != "projects/my-proj/regions/us-central1/disks/my-regional-disk" || existingRegional["autoDelete"] != true {
+		t.Errorf("unexpected regional source disk: %#v", existingRegional)
+	}
+	// disk[3] explicitly claimed "flex-disk-1", so disk[4] must skip to "flex-disk-2" and keep explicit auto_delete=false.
+	if newDisk := expanded[4].(map[string]interface{}); newDisk["deviceName"] != "flex-disk-2" || newDisk["autoDelete"] != false {
+		t.Errorf("expected deviceName=flex-disk-2 and autoDelete=false, got %#v", newDisk)
+	}
+
+	// Verify resolveFlexibilityDiskAutoDelete distinguishes omitted vs explicit false/true in RawConfig.
+	rawCfg := makeRawFlexConfig(cty.NilVal, cty.NilVal, cty.NilVal, cty.ObjectVal(map[string]cty.Value{
+		"name": cty.StringVal("sel-1"),
+		"disks": makeRawDisksList(
+			map[string]cty.Value{"auto_delete": cty.NullVal(cty.Bool)},
+			map[string]cty.Value{"auto_delete": cty.NullVal(cty.Bool)},
+			map[string]cty.Value{"auto_delete": cty.False},
+			map[string]cty.Value{"auto_delete": cty.True},
+		),
+	}))
+	for idx, tc := range []struct {
+		disk map[string]interface{}
+		want bool
+	}{
+		{map[string]interface{}{"auto_delete": false}, true},
+		{map[string]interface{}{"auto_delete": false, "source": "d1"}, false},
+		{map[string]interface{}{"auto_delete": false}, false},
+		{map[string]interface{}{"auto_delete": true, "source": "d1"}, true},
+	} {
+		if got, known := resolveFlexibilityDiskAutoDelete(rawCfg, "sel-1", idx, tc.disk); !known || got != tc.want {
+			t.Errorf("resolveFlexibilityDiskAutoDelete[%d] = (%v, %v), want (%v, true)", idx, got, known, tc.want)
+		}
+	}
+
+	for name, tc := range map[string]struct {
+		disk       map[string]interface{}
+		wantErrSub string
+	}{
+		"cross-project zonal source": {map[string]interface{}{"source": "projects/other-proj/zones/us-central1-a/disks/d1"}, "must be in the instance's project"},
+		"cross-zone zonal source":    {map[string]interface{}{"source": "projects/my-proj/zones/us-central1-b/disks/d1"}, "must be in the instance's project"},
+		"source with disk_type":      {map[string]interface{}{"source": "d1", "disk_type": "pd-balanced"}, `cannot set "disk_type" when source is specified`},
+		"reusing attached_disk name": {map[string]interface{}{"device_name": "top-attached", "disk_type": "pd-balanced"}, `cannot reuse attached_disk device_name "top-attached"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := expandComputeInstanceFlexibilitySelectionDisks("sel-1", []interface{}{tc.disk}, d, config, "my-proj", "us-central1-a", "test-ua"); err == nil || !strings.Contains(err.Error(), tc.wantErrSub) {
+				t.Fatalf("expected error containing %q, got %v", tc.wantErrSub, err)
+			}
+		})
+	}
+}
+
+func TestComputeInstance_flexibilityBootDiskDiffSuppress(t *testing.T) {
+	t.Parallel()
+
+	d := schema.TestResourceDataRaw(t, ResourceComputeInstance().Schema, map[string]interface{}{
+		"machine_type": "n4-standard-2",
+		"boot_disk":    []interface{}{map[string]interface{}{"device_name": "boot-disk", "auto_delete": true, "mode": "READ_ONLY", "interface": "SCSI"}},
+		"instance_flexibility_policy": []interface{}{
+			map[string]interface{}{
+				"instance_selections": []interface{}{
+					map[string]interface{}{
+						"name": "n4-sel", "machine_types": []interface{}{"n4-standard-2"},
+						"disks": []interface{}{map[string]interface{}{"boot": true, "device_name": "boot-disk", "auto_delete": false}},
+					},
+				},
+			},
+		},
+	})
+
+	if computeInstanceFlexibilityBootDiskDiffSuppress("boot_disk.0.auto_delete", "false", "true", d) {
+		t.Errorf("expected new resource (no ID) not to suppress diff")
+	}
+
+	d.SetId("projects/p/zones/us-central1-a/instances/vm")
+	if !computeInstanceFlexibilityBootDiskDiffSuppress("boot_disk.0.auto_delete", "false", "true", d) {
+		t.Errorf("expected matching auto_delete override to suppress diff")
+	}
+	if !computeInstanceFlexibilityBootDiskDiffSuppress("boot_disk.0.mode", "READ_WRITE", "READ_ONLY", d) || computeInstanceFlexibilityBootDiskDiffSuppress("boot_disk.0.mode", "READ_ONLY", "READ_WRITE", d) {
+		t.Errorf("expected omitted mode override to suppress only default READ_WRITE")
+	}
+	if !computeInstanceFlexibilityBootDiskDiffSuppress("boot_disk.0.interface", "NVME", "SCSI", d) {
+		t.Errorf("expected omitted interface override to suppress GCE default interface diff")
+	}
+	if !compareFlexibilityKmsKeyLinks("projects/p/locations/us/keyRings/r/cryptoKeys/k", "https://cloudkms.googleapis.com/v1/projects/p/locations/us/keyRings/r/cryptoKeys/k/cryptoKeyVersions/1") {
+		t.Errorf("expected versioned full KMS URL to match unversioned relative path")
+	}
+}
+
+func TestComputeInstance_flexibilityManagedDisks(t *testing.T) {
+	t.Parallel()
+
+	d := schema.TestResourceDataRaw(t, ResourceComputeInstance().Schema, map[string]interface{}{
+		"instance_flexibility_policy": []interface{}{
+			map[string]interface{}{
+				"instance_selections": []interface{}{
+					map[string]interface{}{
+						"name": "sel-1", "machine_types": []interface{}{"n2-standard-2"},
+						"disks": []interface{}{
+							map[string]interface{}{"boot": true, "device_name": "boot-disk"},
+							map[string]interface{}{"boot": false, "device_name": "flex-data"},
+							map[string]interface{}{"boot": false, "source": "existing-disk"},
+							map[string]interface{}{"boot": false, "type": "SCRATCH"},
+						},
+					},
+				},
+			},
+		},
+	})
+
+	want := map[string]bool{"flex-data": true, "flex-disk-0": true, "flex-local-ssd-0": true}
+	if got := flexibilityPolicyManagedDisksForMachineType(d, "n2-standard-2"); !reflect.DeepEqual(got, want) {
+		t.Errorf("flexibilityPolicyManagedDisksForMachineType = %#v, want %#v", got, want)
+	}
+	if none := flexibilityPolicyManagedDisksForMachineType(d, "n4-standard-2"); none != nil {
+		t.Errorf("expected nil managed disks for non-matching machine type, got %#v", none)
+	}
+}
+
+func TestComputeInstance_flexibilityPolicySuppressOverridesSimpleDiff(t *testing.T) {
+	t.Parallel()
+
+	r := ResourceComputeInstance()
+	cfg := &transport_tpg.Config{Project: "my-proj", Zone: "us-central1-a"}
+	kmsKey := "projects/my-proj/locations/us-central1/keyRings/r/cryptoKeys/k"
+
+	flexPolicy := []interface{}{
+		map[string]interface{}{
+			"instance_selections": []interface{}{
+				map[string]interface{}{
+					"name": "n4-override", "rank": 1, "machine_types": []interface{}{"n4-standard-2"}, "min_cpu_platform": "Intel Emerald Rapids",
+					"disks": []interface{}{
+						map[string]interface{}{
+							"boot": true, "auto_delete": true, "device_name": "boot-disk",
+							"disk_type": "hyperdisk-balanced", "disk_size_gb": 25,
+							"provisioned_iops": 3000, "provisioned_throughput": 140,
+							"source": "projects/my-proj/zones/us-central1-a/disks/existing-boot",
+							"mode":   "READ_WRITE", "labels": map[string]interface{}{"tier": "override"},
+							"disk_encryption_key": []interface{}{
+								map[string]interface{}{"kms_key_self_link": "https://cloudkms.googleapis.com/v1/" + kmsKey + "/cryptoKeyVersions/1"},
+							},
+						},
+					},
+				},
+				map[string]interface{}{"name": "n2-fallback", "rank": 2, "machine_types": []interface{}{"n2-standard-2"}},
+			},
+		},
+	}
+
+	makeConfig := func(policy []interface{}, initParams map[string]interface{}) map[string]interface{} {
+		return map[string]interface{}{
+			"name": "test-vm", "zone": "us-central1-a", "project": "my-proj",
+			"min_cpu_platform":            "Intel Cascade Lake",
+			"boot_disk":                   []interface{}{map[string]interface{}{"device_name": "boot-disk", "auto_delete": true, "mode": "READ_WRITE", "initialize_params": []interface{}{initParams}}},
+			"instance_flexibility_policy": policy,
+			"network_interface":           []interface{}{map[string]interface{}{"network": "default"}},
+		}
+	}
+	baseInit := map[string]interface{}{
+		"image": "https://www.googleapis.com/compute/v1/projects/debian-cloud/global/images/debian-12",
+		"type":  "pd-balanced", "size": 20, "labels": map[string]interface{}{"tier": "base"},
+	}
+
+	stateMap := makeConfig(flexPolicy, map[string]interface{}{
+		"image": "https://www.googleapis.com/compute/v1/projects/debian-cloud/global/images/debian-12",
+		"type":  "hyperdisk-balanced", "size": 25, "provisioned_iops": 3000, "provisioned_throughput": 140,
+		"labels": map[string]interface{}{"tier": "override"},
+	})
+	stateMap["deletion_policy"] = "DELETE"
+	stateMap["machine_type"] = "n4-standard-2"
+	stateMap["min_cpu_platform"] = "Intel Emerald Rapids"
+	stateBoot := stateMap["boot_disk"].([]interface{})[0].(map[string]interface{})
+	stateBoot["source"] = "https://www.googleapis.com/compute/v1/projects/my-proj/zones/us-central1-a/disks/existing-boot"
+	stateBoot["kms_key_self_link"] = kmsKey
+
+	d := schema.TestResourceDataRaw(t, r.Schema, stateMap)
+	d.SetId("projects/my-proj/zones/us-central1-a/instances/test-vm")
+	state := d.State()
+	emptyVal := r.CoreConfigSchema().EmptyValue()
+	state.RawConfig, state.RawPlan, state.RawState = emptyVal, emptyVal, emptyVal
+
+	// Unchanged policy suppresses overridden boot_disk (including image when override uses source
+	// and versioned/full-URL kms_key_self_link) and min_cpu_platform diffs.
+	diff, err := r.SimpleDiff(context.Background(), state, terraform.NewResourceConfigRaw(makeConfig(flexPolicy, baseInit)), cfg)
+	if err != nil {
+		t.Fatalf("SimpleDiff failed: %v", err)
+	}
+	if diff != nil {
+		for k, attr := range diff.Attributes {
+			if strings.HasPrefix(k, "boot_disk.") || k == "min_cpu_platform" || strings.HasPrefix(k, "instance_flexibility_policy.") {
+				t.Errorf("expected diff for %q to be suppressed, got %#v", k, attr)
+			}
+		}
+	}
+
+	// Changing instance_flexibility_policy triggers ForceNew and does not suppress boot_disk diffs.
+	changedPolicy := []interface{}{
+		map[string]interface{}{"instance_selections": []interface{}{map[string]interface{}{"name": "e2-only", "machine_types": []interface{}{"e2-standard-2"}}}},
+	}
+	diffChanged, err := r.SimpleDiff(context.Background(), state, terraform.NewResourceConfigRaw(makeConfig(changedPolicy, baseInit)), cfg)
+	if err != nil {
+		t.Fatalf("SimpleDiff (changed policy) failed: %v", err)
+	}
+	if diffChanged == nil || !diffChanged.RequiresNew() {
+		t.Fatalf("expected ForceNew diff when instance_flexibility_policy changes, got %#v", diffChanged)
+	}
+	if _, ok := diffChanged.Attributes["boot_disk.0.initialize_params.0.type"]; !ok {
+		t.Errorf("expected boot_disk.0.initialize_params.0.type diff not to be suppressed when instance_flexibility_policy changes")
+	}
+}
