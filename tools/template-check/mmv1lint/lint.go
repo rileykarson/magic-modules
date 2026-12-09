@@ -25,6 +25,7 @@ type Rule struct {
 // allRules lists every enabled mmv1-lint rule.
 var allRules = []Rule{
 	unjustifiedSkipRule,
+	unspecifiedEnumRule,
 }
 
 // Pathspecs returns the deduplicated git pathspecs required by all registered rules.
