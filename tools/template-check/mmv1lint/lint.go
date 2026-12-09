@@ -30,6 +30,7 @@ var allRules = []Rule{
 	timeSleepInTestRule,
 	testFuncNamingRule,
 	fragmentPackageDeclRule,
+	duplicateConstantFuncRule,
 }
 
 // Pathspecs returns the deduplicated git pathspecs required by all registered rules.

@@ -16,6 +16,7 @@ Diff-scoped lint checks for Magic Modules product YAMLs, Go template fragments, 
 - `time-sleep-in-test` (`time_sleep_in_test_rule.go`) — rejects raw `time.Sleep(...)` in handwritten service tests and test-only template fragments (use `acctest.Sleep` / `acctest.SleepTestCheckFunc`).
 - `test-func-naming` (`test_func_naming.go`) — enforces `TestAcc...` naming for acceptance tests invoking `VcrTest`/`resource.Test` and rejects `TestAcc` prefix on pure unit tests.
 - `fragment-package-decl` (`fragment_package_decl.go`) — rejects `package` declarations inside injected Go template fragments under `mmv1/templates/terraform/<subdir>/`.
+- `duplicate-constant-func` (`duplicate_constant_func.go`) — flags top-level helper functions added to both `constants/` or `custom_code/` templates and handwritten `*_test.go{,.tmpl}` files in the same diff.
 
 ## Adding a rule
 
