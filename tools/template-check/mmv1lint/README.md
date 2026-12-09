@@ -10,7 +10,7 @@ Diff-scoped lint checks for Magic Modules product YAMLs, Go template fragments, 
 
 ## Rules
 
-*(Rules are registered in `allRules` in `lint.go`.)*
+- `unjustified-skip` (`unjustified_skip.go`) — requires a justification comment for `skip_vcr: true` / `exclude_test: true` in product YAMLs and bare `t.Skip` / `t.SkipNow` / `acctest.SkipIfVcr` calls in Go tests.
 
 ## Adding a rule
 
