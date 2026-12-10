@@ -248,26 +248,23 @@ var generateCommentCmd = &cobra.Command{
 			env[ev] = val
 		}
 
-		for _, tokenName := range []string{"GITHUB_TOKEN_DOWNSTREAMS", "GITHUB_TOKEN_MAGIC_MODULES"} {
-			val, ok := lookupGithubTokenOrFallback(tokenName)
-			if !ok {
-				return fmt.Errorf("did not provide %s or GITHUB_TOKEN environment variable", tokenName)
-			}
-			env[tokenName] = val
+		ghTokenMagicModules, ok := lookupGithubTokenOrFallback("GITHUB_TOKEN_MAGIC_MODULES")
+		if !ok {
+			return fmt.Errorf("did not provide GITHUB_TOKEN_MAGIC_MODULES or GITHUB_TOKEN environment variable")
 		}
-		gh := github.NewClient(env["GITHUB_TOKEN_MAGIC_MODULES"])
+		gh := github.NewClient(ghTokenMagicModules)
 		rnr, err := exec.NewRunner()
 		if err != nil {
 			return fmt.Errorf("error creating a runner: %w", err)
 		}
-		ctlr := source.NewController(filepath.Join("workspace", "go"), "modular-magician", env["GITHUB_TOKEN_DOWNSTREAMS"], rnr)
+		ctlr := source.NewController(filepath.Join("workspace", "go"), "modular-magician", "", rnr)
 		prNumber, err := strconv.Atoi(env["PR_NUMBER"])
 		if err != nil {
 			return fmt.Errorf("error parsing PR_NUMBER: %w", err)
 		}
 		return execGenerateComment(
 			prNumber,
-			env["GITHUB_TOKEN_MAGIC_MODULES"],
+			ghTokenMagicModules,
 			env["BUILD_ID"],
 			env["BUILD_STEP"],
 			env["PROJECT_ID"],

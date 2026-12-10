@@ -241,7 +241,7 @@ func cloneRepo(mmRepo *source.Repo, baseBranch, repo, version, command, ref stri
 		return nil, nil, "", fmt.Errorf("unrecognized repo %s", repo)
 	}
 	ctlr.SetPath(downstreamRepo)
-	if err := ctlr.Clone(downstreamRepo); err != nil {
+	if err := ctlr.WithoutToken().Clone(downstreamRepo); err != nil {
 		return nil, nil, "", err
 	}
 	scratchRepo := &source.Repo{

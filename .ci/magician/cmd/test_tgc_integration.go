@@ -37,7 +37,7 @@ var testTGCIntegrationCmd = &cobra.Command{
 			return fmt.Errorf("error creating runner: %w", err)
 		}
 
-		ctlr := source.NewController(goPath, "modular-magician", githubToken, rnr)
+		ctlr := source.NewController(goPath, "modular-magician", "", rnr)
 
 		gh := github.NewClient(githubToken)
 

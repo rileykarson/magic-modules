@@ -264,6 +264,30 @@ func TestExecGenerateDownstream_RejectsInvalidBaseBranch(t *testing.T) {
 	}
 }
 
+func TestCloneRepoUsesUnauthenticatedURL(t *testing.T) {
+	rnr := NewMockRunner()
+	ctlr := source.NewController("/mock/go", "modular-magician", "secret-token", rnr)
+	mmRepo := &source.Repo{Name: "magic-modules", Path: "/mock/mm"}
+
+	downstreamRepo, scratchRepo, _, err := cloneRepo(mmRepo, "main", "terraform", "beta", "head", "123", rnr, ctlr)
+	if err != nil {
+		t.Fatalf("cloneRepo() unexpected error: %v", err)
+	}
+	if downstreamRepo.Path != "/mock/go/src/github.com/hashicorp/terraform-provider-google-beta" {
+		t.Errorf("downstreamRepo.Path = %q, unexpected", downstreamRepo.Path)
+	}
+	gotRuns, _ := rnr.Calls("Run")
+	wantRuns := []ParameterList{
+		{"/mock/dir/magic-modules/.ci/magician", "git", []string{"clone", "-b", "main", "https://github.com/hashicorp/terraform-provider-google-beta", "/mock/go/src/github.com/hashicorp/terraform-provider-google-beta"}, map[string]string(nil)},
+	}
+	if !reflect.DeepEqual(gotRuns, wantRuns) {
+		t.Errorf("cloneRepo() Run calls = %v, want %v", gotRuns, wantRuns)
+	}
+	if gotURL := ctlr.URL(scratchRepo); gotURL != "https://modular-magician:secret-token@github.com/modular-magician/terraform-provider-google-beta" {
+		t.Errorf("ctlr.URL(scratchRepo) = %q, expected authenticated scratch URL", gotURL)
+	}
+}
+
 func TestEnvWithOverlayScrubsGitHubTokens(t *testing.T) {
 	t.Setenv("GITHUB_TOKEN", "old-default")
 	t.Setenv("GITHUB_TOKEN_CLASSIC", "old-classic")
