@@ -16,6 +16,7 @@
 package cmd
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -1280,4 +1281,45 @@ random: Example Subcategory
 			}
 		})
 	}
+}
+
+func TestAnalyzeAndPostDiffReportRoundTrip(t *testing.T) {
+	analyzeRunner := NewMockRunner()
+	ctlr := source.NewController("/mock/dir/go", "modular-magician", "", analyzeRunner)
+	for _, repo := range []string{
+		"terraform-provider-google",
+		"terraform-provider-google-beta",
+		"terraform-google-conversion",
+		"docs-examples",
+	} {
+		_ = analyzeRunner.WriteFile(fmt.Sprintf("/workspace/commitSHA_modular-magician_%s-old.txt", repo), "1a2a3a4a")
+		_ = analyzeRunner.WriteFile(fmt.Sprintf("/workspace/commitSHA_modular-magician_%s.txt", repo), "1a2a3a4b")
+	}
+
+	report := analyzeDiff(123456, "untrusted-sha", analyzeRunner, ctlr)
+	raw, err := json.Marshal(report)
+	if err != nil {
+		t.Fatalf("json.Marshal(report) failed: %v", err)
+	}
+	var decoded diffAnalysisReport
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("json.Unmarshal(report) failed: %v", err)
+	}
+
+	postRunner := NewMockRunner()
+	gh := &mockGithub{calledMethods: make(map[string][][]any)}
+	if err := postDiffReport(123456, "build1", "15", "project1", "trusted-sha", decoded, gh, postRunner); err != nil {
+		t.Fatalf("postDiffReport() unexpected error: %v", err)
+	}
+
+	if calls, ok := postRunner.Calls("Run"); ok && len(calls) > 0 {
+		t.Errorf("postDiffReport() must not invoke subprocesses, got %v", calls)
+	}
+	postCalls := gh.calledMethods["PostComment"]
+	if len(postCalls) != 1 {
+		t.Fatalf("expected 1 PostComment call, got %d", len(postCalls))
+	}
+	commentBody, _ := postCalls[0][1].(string)
+	assert.Contains(t, commentBody, "trusted-sha")
+	assert.NotContains(t, commentBody, "untrusted-sha")
 }

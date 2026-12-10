@@ -189,10 +189,26 @@ steps:
     - name: 'gcr.io/graphite-docker-images/go-plus'
       entrypoint: '/workspace/.ci/magician/magician_binary'
       dir: '.ci/magician'
-      id: diff
-      secretEnv: ["GITHUB_TOKEN_MAGIC_MODULES"]
+      id: diff-analyze
       args:
           - 'generate-comment'
+          - '--phase=analyze'
+      env:
+        - COMMIT_SHA=$COMMIT_SHA
+        - PR_NUMBER=$_PR_NUMBER
+
+    - name: 'gcr.io/graphite-docker-images/go-plus'
+      entrypoint: '/magician/magician_binary'
+      dir: '.ci/magician'
+      volumes:
+        - name: 'magician-bin'
+          path: '/magician'
+      id: diff
+      secretEnv: ["GITHUB_TOKEN_MAGIC_MODULES"]
+      waitFor: ["diff-analyze"]
+      args:
+          - 'generate-comment'
+          - '--phase=post'
       env:
         - BUILD_ID=$BUILD_ID
         - PROJECT_ID=$PROJECT_ID
@@ -205,7 +221,6 @@ steps:
       entrypoint: '/workspace/.ci/magician/magician_binary'
       dir: '.ci/magician'
       allowFailure: true
-      secretEnv: ["GITHUB_TOKEN_MAGIC_MODULES"]
       waitFor: ["tpgb-head", "tpgb-base", "tgc-head", "tgc-base"]
       env:
         - TEST_PROJECT=$_VALIDATOR_TEST_PROJECT
@@ -214,11 +229,32 @@ steps:
         - TEST_ORG_ID=$_VALIDATOR_TEST_ORG
       args:
         - 'test-tgc-integration'
+        - '--phase=run'
         - $_PR_NUMBER
         - $COMMIT_SHA
         - $BUILD_ID
         - $PROJECT_ID
-        - "16"  # Build step
+        - "17"  # Build step
+        - terraform-google-conversion
+
+    - name: 'gcr.io/graphite-docker-images/go-plus'
+      id: tgc-test-integration-status
+      entrypoint: '/magician/magician_binary'
+      dir: '.ci/magician'
+      volumes:
+        - name: 'magician-bin'
+          path: '/magician'
+      allowFailure: true
+      secretEnv: ["GITHUB_TOKEN_MAGIC_MODULES"]
+      waitFor: ["tgc-test-integration"]
+      args:
+        - 'test-tgc-integration'
+        - '--phase=post'
+        - $_PR_NUMBER
+        - $COMMIT_SHA
+        - $BUILD_ID
+        - $PROJECT_ID
+        - "17"  # Build step (tgc-test-integration)
         - terraform-google-conversion
 
     - name: 'gcr.io/graphite-docker-images/go-plus'
@@ -241,7 +277,7 @@ steps:
         - $COMMIT_SHA
         - $BUILD_ID
         - $PROJECT_ID
-        - "17"  # Build step
+        - "19"  # Build step
         - "true"
 
     - name: 'gcr.io/graphite-docker-images/go-plus'

@@ -222,6 +222,41 @@ var gcEnvironmentVariables = [...]string{
 	"PROJECT_ID",
 }
 
+var gcAnalyzeEnvironmentVariables = [...]string{
+	"COMMIT_SHA",
+	"GOPATH",
+	"HOME",
+	"PATH",
+	"PR_NUMBER",
+}
+
+var gcPostEnvironmentVariables = [...]string{
+	"BUILD_ID",
+	"BUILD_STEP",
+	"COMMIT_SHA",
+	"PR_NUMBER",
+	"PROJECT_ID",
+}
+
+var (
+	gcPhase      string
+	gcReportFile string
+)
+
+type diffAnalysisReport struct {
+	Data              diffCommentData     `json:"data"`
+	AddedResources    []string            `json:"added_resources"`
+	AffectedResources []string            `json:"affected_resources"`
+	ErrorsByTitle     map[string][]string `json:"errors_by_title"`
+}
+
+var diffRepoTitles = []string{
+	"`google` provider",
+	"`google-beta` provider",
+	"`terraform-google-conversion`",
+	"Open in Cloud Shell",
+}
+
 var generateCommentCmd = &cobra.Command{
 	Use:   "generate-comment",
 	Short: "Run presubmit generate comment",
@@ -239,8 +274,20 @@ var generateCommentCmd = &cobra.Command{
 	6. Run unit tests for the missing test detector.
 	`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		env := make(map[string]string, len(gcEnvironmentVariables))
-		for _, ev := range gcEnvironmentVariables {
+		var requiredVars []string
+		switch gcPhase {
+		case "all":
+			requiredVars = gcEnvironmentVariables[:]
+		case "analyze":
+			requiredVars = gcAnalyzeEnvironmentVariables[:]
+		case "post":
+			requiredVars = gcPostEnvironmentVariables[:]
+		default:
+			return fmt.Errorf("invalid --phase %q: must be one of all, analyze, post", gcPhase)
+		}
+
+		env := make(map[string]string, len(requiredVars))
+		for _, ev := range requiredVars {
 			val, ok := os.LookupEnv(ev)
 			if !ok {
 				return fmt.Errorf("did not provide %s environment variable", ev)
@@ -248,20 +295,56 @@ var generateCommentCmd = &cobra.Command{
 			env[ev] = val
 		}
 
+		rnr, err := exec.NewRunner()
+		if err != nil {
+			return fmt.Errorf("error creating a runner: %w", err)
+		}
+		prNumber, err := strconv.Atoi(env["PR_NUMBER"])
+		if err != nil {
+			return fmt.Errorf("error parsing PR_NUMBER: %w", err)
+		}
+
+		if gcPhase == "analyze" {
+			ctlr := source.NewController(filepath.Join("workspace", "go"), "modular-magician", "", rnr)
+			report := analyzeDiff(prNumber, env["COMMIT_SHA"], rnr, ctlr)
+			raw, err := json.Marshal(report)
+			if err != nil {
+				return fmt.Errorf("error marshaling diff report: %w", err)
+			}
+			if err := rnr.WriteFile(gcReportFile, string(raw)); err != nil {
+				return fmt.Errorf("error writing diff report %s: %w", gcReportFile, err)
+			}
+			return nil
+		}
+
 		ghTokenMagicModules, ok := lookupGithubTokenOrFallback("GITHUB_TOKEN_MAGIC_MODULES")
 		if !ok {
 			return fmt.Errorf("did not provide GITHUB_TOKEN_MAGIC_MODULES or GITHUB_TOKEN environment variable")
 		}
 		gh := github.NewClient(ghTokenMagicModules)
-		rnr, err := exec.NewRunner()
-		if err != nil {
-			return fmt.Errorf("error creating a runner: %w", err)
+
+		if gcPhase == "post" {
+			raw, err := rnr.ReadFile(gcReportFile)
+			if err != nil {
+				return fmt.Errorf("error reading diff report %s: %w", gcReportFile, err)
+			}
+			var report diffAnalysisReport
+			if err := json.Unmarshal([]byte(raw), &report); err != nil {
+				return fmt.Errorf("error unmarshaling diff report %s: %w", gcReportFile, err)
+			}
+			return postDiffReport(
+				prNumber,
+				env["BUILD_ID"],
+				env["BUILD_STEP"],
+				env["PROJECT_ID"],
+				env["COMMIT_SHA"],
+				report,
+				gh,
+				rnr,
+			)
 		}
+
 		ctlr := source.NewController(filepath.Join("workspace", "go"), "modular-magician", "", rnr)
-		prNumber, err := strconv.Atoi(env["PR_NUMBER"])
-		if err != nil {
-			return fmt.Errorf("error parsing PR_NUMBER: %w", err)
-		}
 		return execGenerateComment(
 			prNumber,
 			ghTokenMagicModules,
@@ -285,19 +368,12 @@ func listGCEnvironmentVariables() string {
 }
 
 func execGenerateComment(prNumber int, ghTokenMagicModules, buildId, buildStep, projectId, commitSha string, gh GithubClient, rnr ExecRunner, ctlr *source.Controller) error {
-	errors := map[string][]string{"Other": []string{}}
+	report := analyzeDiff(prNumber, commitSha, rnr, ctlr)
+	return postDiffReport(prNumber, buildId, buildStep, projectId, commitSha, report, gh, rnr)
+}
 
-	// TODO - temporary fix to ensure the label is removed.
-	// Once we migrate to the new trigger there is an explicit task
-	// for this and this line can be removed.
-	gh.RemoveLabel(fmt.Sprint(prNumber), "awaiting-approval")
-	// ------------------------------------------------------------
-
-	pullRequest, err := gh.GetPullRequest(strconv.Itoa(prNumber))
-	if err != nil {
-		fmt.Printf("Error getting pull request: %v\n", err)
-		errors["Other"] = append(errors["Other"], "Failed to fetch PR data")
-	}
+func analyzeDiff(prNumber int, commitSha string, rnr ExecRunner, ctlr *source.Controller) diffAnalysisReport {
+	errors := map[string][]string{}
 
 	newBranch := fmt.Sprintf("auto-pr-%d", prNumber)
 	oldBranch := fmt.Sprintf("auto-pr-%d-old", prNumber)
@@ -426,7 +502,7 @@ func execGenerateComment(prNumber int, ghTokenMagicModules, buildId, buildStep, 
 			fmt.Println("Skipping diff processor; no diff: ", repo.Name)
 			continue
 		}
-		err = buildDiffProcessor(diffProcessorPath, repo.Path, diffProcessorEnv, rnr)
+		err := buildDiffProcessor(diffProcessorPath, repo.Path, diffProcessorEnv, rnr)
 		if err != nil {
 			fmt.Println("building diff processor: ", err)
 			errors[repo.Title] = append(errors[repo.Title], "The diff processor failed to build. This is usually due to the downstream provider failing to compile.")
@@ -504,24 +580,6 @@ func execGenerateComment(prNumber int, ghTokenMagicModules, buildId, buildStep, 
 	})
 	data.BreakingChanges = breakingChangesSlice
 
-	// Check if multiple resources were added.
-	multipleResourcesState := "success"
-	data.MultipleResources = multipleResources(slices.Collect(maps.Keys(uniqueAddedResources)))
-	if len(data.MultipleResources) > 1 {
-		multipleResourcesState = "failure"
-		for _, label := range pullRequest.Labels {
-			if label.Name == allowMultipleResourcesLabel {
-				multipleResourcesState = "success"
-				break
-			}
-		}
-	}
-	targetURL := fmt.Sprintf("https://console.cloud.google.com/cloud-build/builds;region=global/%s;step=%s?project=%s", buildId, buildStep, projectId)
-	if err = gh.PostBuildStatus(strconv.Itoa(prNumber), "terraform-provider-multiple-resources", multipleResourcesState, targetURL, commitSha); err != nil {
-		fmt.Printf("Error posting terraform-provider-multiple-resources build status for pr %d commit %s: %v\n", prNumber, commitSha, err)
-		errors["Other"] = append(errors["Other"], "Failed to update missing-service-labels status check with state: "+multipleResourcesState)
-	}
-
 	// Compute affected resources based on changed files
 	changedFilesAffectedResources := map[string]struct{}{}
 	for _, repo := range providerRepos {
@@ -538,6 +596,54 @@ func execGenerateComment(prNumber int, ghTokenMagicModules, buildId, buildStep, 
 	}
 	fmt.Printf("affected resources based on changed files: %v\n", slices.Collect(maps.Keys(changedFilesAffectedResources)))
 
+	return diffAnalysisReport{
+		Data:              data,
+		AddedResources:    slices.Sorted(maps.Keys(uniqueAddedResources)),
+		AffectedResources: slices.Sorted(maps.Keys(uniqueAffectedResources)),
+		ErrorsByTitle:     errors,
+	}
+}
+
+func postDiffReport(prNumber int, buildId, buildStep, projectId, commitSha string, report diffAnalysisReport, gh GithubClient, rnr ExecRunner) error {
+	errors := map[string][]string{"Other": {}}
+	for title, errs := range report.ErrorsByTitle {
+		errors[title] = append([]string(nil), errs...)
+	}
+
+	// Always anchor the rendered commit SHA to the trusted env var rather than the report file.
+	data := report.Data
+	data.CommitSHA = commitSha
+
+	// TODO - temporary fix to ensure the label is removed.
+	// Once we migrate to the new trigger there is an explicit task
+	// for this and this line can be removed.
+	gh.RemoveLabel(fmt.Sprint(prNumber), "awaiting-approval")
+	// ------------------------------------------------------------
+
+	pullRequest, err := gh.GetPullRequest(strconv.Itoa(prNumber))
+	if err != nil {
+		fmt.Printf("Error getting pull request: %v\n", err)
+		errors["Other"] = append(errors["Other"], "Failed to fetch PR data")
+	}
+
+	// Check if multiple resources were added.
+	multipleResourcesState := "success"
+	data.MultipleResources = multipleResources(report.AddedResources)
+	if len(data.MultipleResources) > 1 {
+		multipleResourcesState = "failure"
+		for _, label := range pullRequest.Labels {
+			if label.Name == allowMultipleResourcesLabel {
+				multipleResourcesState = "success"
+				break
+			}
+		}
+	}
+	targetURL := fmt.Sprintf("https://console.cloud.google.com/cloud-build/builds;region=global/%s;step=%s?project=%s", buildId, buildStep, projectId)
+	if err = gh.PostBuildStatus(strconv.Itoa(prNumber), "terraform-provider-multiple-resources", multipleResourcesState, targetURL, commitSha); err != nil {
+		fmt.Printf("Error posting terraform-provider-multiple-resources build status for pr %d commit %s: %v\n", prNumber, commitSha, err)
+		errors["Other"] = append(errors["Other"], "Failed to update missing-service-labels status check with state: "+multipleResourcesState)
+	}
+
 	// Compute service labels based on affected resources
 	uniqueServiceLabels := map[string]struct{}{}
 	regexpLabels, err := labeler.BuildRegexLabels(labeler.EnrolledTeamsYaml)
@@ -546,7 +652,7 @@ func execGenerateComment(prNumber int, ghTokenMagicModules, buildId, buildStep, 
 		errors["Other"] = append(errors["Other"], "Failed to parse service label mapping")
 	}
 	if len(regexpLabels) > 0 {
-		for _, label := range labeler.ComputeLabels(slices.Collect(maps.Keys(uniqueAffectedResources)), regexpLabels) {
+		for _, label := range labeler.ComputeLabels(report.AffectedResources, regexpLabels) {
 			uniqueServiceLabels[label] = struct{}{}
 		}
 	}
@@ -576,7 +682,7 @@ func execGenerateComment(prNumber int, ghTokenMagicModules, buildId, buildStep, 
 
 	// Update breaking changes status on PR
 	breakingState := "success"
-	if len(uniqueBreakingChanges) > 0 {
+	if len(data.BreakingChanges) > 0 {
 		breakingState = "failure"
 		// If fetching the PR failed, Labels will be empty
 		for _, label := range pullRequest.Labels {
@@ -594,7 +700,7 @@ func execGenerateComment(prNumber int, ghTokenMagicModules, buildId, buildStep, 
 	// Flag missing service labels for added resources
 	missingServiceLabels := []string{}
 	if len(regexpLabels) > 0 {
-		for resource, _ := range uniqueAddedResources {
+		for _, resource := range report.AddedResources {
 			if !enableMissingServiceLabelsCheck {
 				break
 			}
@@ -629,11 +735,11 @@ func execGenerateComment(prNumber int, ghTokenMagicModules, buildId, buildStep, 
 
 	// Add errors to data as an ordered list
 	errorsList := []Errors{}
-	for _, repo := range []source.Repo{tpgRepo, tpgbRepo, tgcRepo, tfoicsRepo} {
-		if len(errors[repo.Title]) > 0 {
+	for _, title := range diffRepoTitles {
+		if len(errors[title]) > 0 {
 			errorsList = append(errorsList, Errors{
-				Title:  repo.Title,
-				Errors: errors[repo.Title],
+				Title:  title,
+				Errors: errors[title],
 			})
 		}
 	}
@@ -918,6 +1024,8 @@ func pathChanged(path string, changedFiles []string) bool {
 }
 
 func init() {
+	generateCommentCmd.Flags().StringVar(&gcPhase, "phase", "all", "Execution phase: all, analyze (no GitHub token), or post (GitHub reporting only)")
+	generateCommentCmd.Flags().StringVar(&gcReportFile, "report-file", "/workspace/diff_report.json", "Path to intermediate diff analysis JSON report used between analyze and post phases")
 	rootCmd.AddCommand(generateCommentCmd)
 }
 

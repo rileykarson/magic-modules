@@ -16,6 +16,8 @@
 package cmd
 
 import (
+	"magician/source"
+	"reflect"
 	"testing"
 )
 
@@ -92,6 +94,80 @@ func TestShouldRunTests(t *testing.T) {
 			actual := shouldRunTests(tc.changedFiles)
 			if actual != tc.expected {
 				t.Errorf("expected %v, got %v", tc.expected, actual)
+			}
+		})
+	}
+}
+
+func TestRunTGCIntegrationTestsSkippedWhenSHAsMatch(t *testing.T) {
+	rnr := NewMockRunner()
+	_ = rnr.WriteFile("/workspace/commitSHA_modular-magician_terraform-google-conversion.txt", "abc123\n")
+	_ = rnr.WriteFile("/workspace/commitSHA_modular-magician_terraform-google-conversion-old.txt", "abc123\n")
+	ctlr := source.NewController("/mock/go", "modular-magician", "", rnr)
+
+	state, err := runTGCIntegrationTests("42", "terraform-google-conversion", "modular-magician", rnr, ctlr)
+	if err != nil {
+		t.Fatalf("runTGCIntegrationTests() unexpected error: %v", err)
+	}
+	if state != "skipped" {
+		t.Errorf("state = %q, want %q", state, "skipped")
+	}
+	if calls, ok := rnr.Calls("Run"); ok && len(calls) > 0 {
+		t.Errorf("expected no subprocess calls when SHAs match, got %v", calls)
+	}
+}
+
+func TestPostTGCIntegrationStatus(t *testing.T) {
+	cases := []struct {
+		name           string
+		state          string
+		wantErr        bool
+		wantStatusCall [][]any
+	}{
+		{
+			name:           "skipped posts nothing",
+			state:          "skipped",
+			wantStatusCall: nil,
+		},
+		{
+			name:  "success posts success status",
+			state: "success",
+			wantStatusCall: [][]any{{
+				"42",
+				"terraform-google-conversion-test-integration",
+				"success",
+				"https://console.cloud.google.com/cloud-build/builds;region=global/build-1;step=17?project=proj-1",
+				"sha-1",
+			}},
+		},
+		{
+			name:  "failure posts failure status",
+			state: "failure",
+			wantStatusCall: [][]any{{
+				"42",
+				"terraform-google-conversion-test-integration",
+				"failure",
+				"https://console.cloud.google.com/cloud-build/builds;region=global/build-1;step=17?project=proj-1",
+				"sha-1",
+			}},
+		},
+		{
+			name:    "rejects invalid state",
+			state:   "pending",
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gh := &mockGithub{calledMethods: make(map[string][][]any)}
+			err := postTGCIntegrationStatus("42", "sha-1", "build-1", "proj-1", "17", "terraform-google-conversion", tc.state, gh)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("postTGCIntegrationStatus() error = %v, wantErr %v", err, tc.wantErr)
+			}
+			got := gh.calledMethods["PostBuildStatus"]
+			if !reflect.DeepEqual(got, tc.wantStatusCall) {
+				t.Errorf("PostBuildStatus calls = %v, want %v", got, tc.wantStatusCall)
 			}
 		})
 	}
