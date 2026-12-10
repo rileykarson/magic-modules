@@ -105,21 +105,21 @@ func TestRunnerRunScrubsGitHubTokens(t *testing.T) {
 		t.Fatalf("Run(env, nil, nil) failed: %v", err)
 	}
 
-	if !strings.Contains(out, "MAGICIAN_TEST_PASSTHROUGH=keep-me\n") {
+	if !hasEnvLine(out, "MAGICIAN_TEST_PASSTHROUGH=keep-me") {
 		t.Errorf("expected non-token env var to be inherited, got:\n%s", out)
 	}
-	for _, forbidden := range []string{
-		"GITHUB_TOKEN=",
-		"GITHUB_TOKEN_MAGIC_MODULES=",
-		"GITHUB_TOKEN_DOWNSTREAMS=",
-		"GITHUB_TOKEN_CLASSIC=",
-		"secret-default",
-		"secret-mm",
-		"secret-downstreams",
-		"secret-classic",
-	} {
-		if strings.Contains(out, forbidden) {
-			t.Errorf("Run with nil env leaked %q into subprocess env:\n%s", forbidden, out)
+	for _, line := range strings.Split(out, "\n") {
+		key, val, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		if key == "GITHUB_TOKEN" || strings.HasPrefix(key, "GITHUB_TOKEN_") {
+			t.Errorf("Run with nil env leaked token env var %q", key)
+		}
+		for _, secret := range []string{"secret-default", "secret-mm", "secret-downstreams", "secret-classic"} {
+			if val == secret {
+				t.Errorf("Run with nil env leaked token value %q in env var %q", secret, key)
+			}
 		}
 	}
 
@@ -130,10 +130,21 @@ func TestRunnerRunScrubsGitHubTokens(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run(env, nil, explicit) failed: %v", err)
 	}
-	if !strings.Contains(explicitOut, "GITHUB_TOKEN=explicit-hub-token\n") {
+	if !hasEnvLine(explicitOut, "GITHUB_TOKEN=explicit-hub-token") {
 		t.Errorf("expected explicit GITHUB_TOKEN to be passed when requested, got:\n%s", explicitOut)
 	}
-	if strings.Contains(explicitOut, "GITHUB_TOKEN_MAGIC_MODULES=") {
-		t.Errorf("unexpected inherited token in explicit env:\n%s", explicitOut)
+	for _, line := range strings.Split(explicitOut, "\n") {
+		if key, _, ok := strings.Cut(line, "="); ok && key == "GITHUB_TOKEN_MAGIC_MODULES" {
+			t.Errorf("unexpected inherited token in explicit env:\n%s", explicitOut)
+		}
 	}
+}
+
+func hasEnvLine(envOutput, want string) bool {
+	for _, line := range strings.Split(envOutput, "\n") {
+		if line == want {
+			return true
+		}
+	}
+	return false
 }
