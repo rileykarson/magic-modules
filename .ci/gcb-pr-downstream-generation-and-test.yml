@@ -67,11 +67,8 @@ steps:
           - 'awaiting-approval'
 
     - name: 'gcr.io/graphite-docker-images/build-environment'
-      entrypoint: '/magician/magician_binary'
+      entrypoint: '/workspace/.ci/magician/magician_binary'
       dir: '.ci/magician'
-      volumes:
-        - name: 'magician-bin'
-          path: '/magician'
       id: tpg-head
       secretEnv: ["GITHUB_TOKEN_DOWNSTREAMS"]
       waitFor: ["build-magician-binary"]
@@ -85,11 +82,8 @@ steps:
           - $_PR_NUMBER
 
     - name: 'gcr.io/graphite-docker-images/build-environment'
-      entrypoint: '/magician/magician_binary'
+      entrypoint: '/workspace/.ci/magician/magician_binary'
       dir: '.ci/magician'
-      volumes:
-        - name: 'magician-bin'
-          path: '/magician'
       id: tpg-base
       secretEnv: ["GITHUB_TOKEN_DOWNSTREAMS"]
       waitFor: ["build-magician-binary"]
@@ -103,11 +97,8 @@ steps:
           - $_PR_NUMBER
 
     - name: 'gcr.io/graphite-docker-images/build-environment'
-      entrypoint: '/magician/magician_binary'
+      entrypoint: '/workspace/.ci/magician/magician_binary'
       dir: '.ci/magician'
-      volumes:
-        - name: 'magician-bin'
-          path: '/magician'
       secretEnv: ["GITHUB_TOKEN_DOWNSTREAMS"]
       id: tpgb-head
       waitFor: ["build-magician-binary"]
@@ -121,11 +112,8 @@ steps:
           - $_PR_NUMBER
 
     - name: 'gcr.io/graphite-docker-images/build-environment'
-      entrypoint: '/magician/magician_binary'
+      entrypoint: '/workspace/.ci/magician/magician_binary'
       dir: '.ci/magician'
-      volumes:
-        - name: 'magician-bin'
-          path: '/magician'
       id: tpgb-base
       secretEnv: ["GITHUB_TOKEN_DOWNSTREAMS"]
       waitFor: ["build-magician-binary"]
@@ -139,11 +127,8 @@ steps:
           - $_PR_NUMBER
 
     - name: 'gcr.io/graphite-docker-images/build-environment'
-      entrypoint: '/magician/magician_binary'
+      entrypoint: '/workspace/.ci/magician/magician_binary'
       dir: '.ci/magician'
-      volumes:
-        - name: 'magician-bin'
-          path: '/magician'
       id: tgc-head
       secretEnv: ["GITHUB_TOKEN_DOWNSTREAMS"]
       waitFor: ["build-magician-binary"]
@@ -157,11 +142,8 @@ steps:
           - $_PR_NUMBER
 
     - name: 'gcr.io/graphite-docker-images/build-environment'
-      entrypoint: '/magician/magician_binary'
+      entrypoint: '/workspace/.ci/magician/magician_binary'
       dir: '.ci/magician'
-      volumes:
-        - name: 'magician-bin'
-          path: '/magician'
       id: tgc-base
       secretEnv: ["GITHUB_TOKEN_DOWNSTREAMS"]
       waitFor: ["build-magician-binary"]
@@ -175,11 +157,8 @@ steps:
           - $_PR_NUMBER
 
     - name: 'gcr.io/graphite-docker-images/build-environment'
-      entrypoint: '/magician/magician_binary'
+      entrypoint: '/workspace/.ci/magician/magician_binary'
       dir: '.ci/magician'
-      volumes:
-        - name: 'magician-bin'
-          path: '/magician'
       id: tf-oics-head
       secretEnv: ["GITHUB_TOKEN_DOWNSTREAMS"]
       waitFor: ["build-magician-binary"]
@@ -193,11 +172,8 @@ steps:
           - $_PR_NUMBER
 
     - name: 'gcr.io/graphite-docker-images/build-environment'
-      entrypoint: '/magician/magician_binary'
+      entrypoint: '/workspace/.ci/magician/magician_binary'
       dir: '.ci/magician'
-      volumes:
-        - name: 'magician-bin'
-          path: '/magician'
       id: tf-oics-base
       secretEnv: ["GITHUB_TOKEN_DOWNSTREAMS"]
       waitFor: ["build-magician-binary"]
