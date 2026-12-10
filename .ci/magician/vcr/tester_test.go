@@ -168,3 +168,27 @@ func TestFetchCassettes_BaseBranchValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestNewTesterStripsGitHubTokens(t *testing.T) {
+	inputEnv := map[string]string{
+		"GOPATH":                     "/go",
+		"GOOGLE_PROJECT":             "test-project",
+		"GITHUB_TOKEN":               "secret-default",
+		"GITHUB_TOKEN_MAGIC_MODULES": "secret-mm",
+		"GITHUB_TOKEN_DOWNSTREAMS":   "secret-downstreams",
+		"GITHUB_TOKEN_CLASSIC":       "secret-classic",
+	}
+
+	vt, err := NewTester(inputEnv, "ci-vcr-cassettes", "ci-vcr-logs", &fakeExecRunner{cwd: "/tmp"}, false)
+	if err != nil {
+		t.Fatalf("NewTester() error = %v", err)
+	}
+
+	want := map[string]string{
+		"GOPATH":         "/go",
+		"GOOGLE_PROJECT": "test-project",
+	}
+	if diff := cmp.Diff(want, vt.env); diff != "" {
+		t.Errorf("NewTester() vt.env mismatch (-want +got):\n%s", diff)
+	}
+}
