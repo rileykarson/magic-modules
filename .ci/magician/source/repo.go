@@ -41,6 +41,10 @@ func NewController(goPath, username, token string, rnr Runner) *Controller {
 	}
 }
 
+func (gc Controller) WithoutToken() *Controller {
+	return NewController(gc.goPath, gc.username, "", gc.rnr)
+}
+
 func (gc Controller) SetPath(repo *Repo) {
 	owner := repo.Owner
 	if owner == "" {

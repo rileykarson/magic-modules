@@ -138,8 +138,15 @@ func NewTester(env map[string]string, cassetteBucket, logBucket string, rnr Exec
 			return nil, err
 		}
 	}
+	filteredEnv := make(map[string]string, len(env))
+	for k, v := range env {
+		if k == "GITHUB_TOKEN" || strings.HasPrefix(k, "GITHUB_TOKEN_") {
+			continue
+		}
+		filteredEnv[k] = v
+	}
 	vt := &Tester{
-		env:            env,
+		env:            filteredEnv,
 		rnr:            rnr,
 		cassetteBucket: cassetteBucket,
 		logBucket:      logBucket,

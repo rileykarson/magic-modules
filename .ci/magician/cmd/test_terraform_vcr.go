@@ -143,12 +143,9 @@ The following environment variables are required:
 			}
 		}
 
-		for _, tokenName := range []string{"GITHUB_TOKEN_DOWNSTREAMS", "GITHUB_TOKEN_MAGIC_MODULES"} {
-			val, ok := lookupGithubTokenOrFallback(tokenName)
-			if !ok {
-				return fmt.Errorf("did not provide %s or GITHUB_TOKEN environment variable", tokenName)
-			}
-			env[tokenName] = val
+		ghTokenMagicModules, ok := lookupGithubTokenOrFallback("GITHUB_TOKEN_MAGIC_MODULES")
+		if !ok {
+			return fmt.Errorf("did not provide GITHUB_TOKEN_MAGIC_MODULES or GITHUB_TOKEN environment variable")
 		}
 
 		baseBranch := os.Getenv("BASE_BRANCH")
@@ -156,12 +153,12 @@ The following environment variables are required:
 			baseBranch = "main"
 		}
 
-		gh := github.NewClient(env["GITHUB_TOKEN_MAGIC_MODULES"])
+		gh := github.NewClient(ghTokenMagicModules)
 		rnr, err := exec.NewRunner()
 		if err != nil {
 			return fmt.Errorf("error creating a runner: %w", err)
 		}
-		ctlr := source.NewController(env["GOPATH"], "modular-magician", env["GITHUB_TOKEN_DOWNSTREAMS"], rnr)
+		ctlr := source.NewController(env["GOPATH"], "modular-magician", "", rnr)
 
 		if len(args) < 5 {
 			return fmt.Errorf("wrong number of arguments %d, expected >=5", len(args))

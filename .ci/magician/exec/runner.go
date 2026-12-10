@@ -24,6 +24,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 )
 
 type Runner struct {
@@ -140,12 +141,19 @@ func (ar *Runner) AppendFile(name, data string) error {
 	return nil
 }
 
-// Run the given command with the given args and env, return output and error if any
+// Run the given command with the given args and env, return output and error if any.
+// When env is empty, the subprocess inherits the current process environment minus
+// GITHUB_TOKEN and GITHUB_TOKEN_* variables so PR-controlled subprocesses do not
+// accidentally inherit GitHub credentials.
 func (ar *Runner) Run(name string, args []string, env map[string]string) (string, error) {
 	cmd := exec.Command(name, args...)
 	cmd.Dir = ar.cwd
-	for ev, val := range env {
-		cmd.Env = append(cmd.Env, fmt.Sprintf("%s=%s", ev, val))
+	if len(env) == 0 {
+		cmd.Env = scrubbedEnviron()
+	} else {
+		for ev, val := range env {
+			cmd.Env = append(cmd.Env, fmt.Sprintf("%s=%s", ev, val))
+		}
 	}
 	out, err := cmd.Output()
 	switch typedErr := err.(type) {
@@ -175,4 +183,21 @@ func (ar *Runner) abs(path string) string {
 		return filepath.Join(ar.cwd, path)
 	}
 	return path
+}
+
+func isGitHubTokenEnvVar(key string) bool {
+	return key == "GITHUB_TOKEN" || strings.HasPrefix(key, "GITHUB_TOKEN_")
+}
+
+func scrubbedEnviron() []string {
+	env := os.Environ()
+	filtered := make([]string, 0, len(env))
+	for _, entry := range env {
+		key, _, _ := strings.Cut(entry, "=")
+		if isGitHubTokenEnvVar(key) {
+			continue
+		}
+		filtered = append(filtered, entry)
+	}
+	return filtered
 }

@@ -253,7 +253,7 @@ func TestExecGenerateDownstream_RejectsInvalidBaseBranch(t *testing.T) {
 		t.Run(baseBranch, func(t *testing.T) {
 			rnr := NewMockRunner()
 			ctlr := source.NewController("/go", "modular-magician", "secret-token", rnr)
-			err := execGenerateDownstream(baseBranch, "head", "terraform", "beta", "12345", &mockGithub{}, rnr, ctlr)
+			err := execGenerateDownstream(baseBranch, "head", "terraform", "beta", "12345", "secret-token", &mockGithub{}, rnr, ctlr)
 			if err == nil || !strings.Contains(err.Error(), "unsupported base branch") {
 				t.Fatalf("execGenerateDownstream(%q) error = %v, want unsupported base branch", baseBranch, err)
 			}
@@ -261,5 +261,49 @@ func TestExecGenerateDownstream_RejectsInvalidBaseBranch(t *testing.T) {
 				t.Errorf("expected zero command invocations, got %v", calls)
 			}
 		})
+	}
+}
+
+func TestCloneRepoUsesUnauthenticatedURL(t *testing.T) {
+	rnr := NewMockRunner()
+	ctlr := source.NewController("/mock/go", "modular-magician", "secret-token", rnr)
+	mmRepo := &source.Repo{Name: "magic-modules", Path: "/mock/mm"}
+
+	downstreamRepo, scratchRepo, _, err := cloneRepo(mmRepo, "main", "terraform", "beta", "head", "123", rnr, ctlr)
+	if err != nil {
+		t.Fatalf("cloneRepo() unexpected error: %v", err)
+	}
+	if downstreamRepo.Path != "/mock/go/src/github.com/hashicorp/terraform-provider-google-beta" {
+		t.Errorf("downstreamRepo.Path = %q, unexpected", downstreamRepo.Path)
+	}
+	gotRuns, _ := rnr.Calls("Run")
+	wantRuns := []ParameterList{
+		{"/mock/dir/magic-modules/.ci/magician", "git", []string{"clone", "-b", "main", "https://github.com/hashicorp/terraform-provider-google-beta", "/mock/go/src/github.com/hashicorp/terraform-provider-google-beta"}, map[string]string(nil)},
+	}
+	if !reflect.DeepEqual(gotRuns, wantRuns) {
+		t.Errorf("cloneRepo() Run calls = %v, want %v", gotRuns, wantRuns)
+	}
+	if gotURL := ctlr.URL(scratchRepo); gotURL != "https://modular-magician:secret-token@github.com/modular-magician/terraform-provider-google-beta" {
+		t.Errorf("ctlr.URL(scratchRepo) = %q, expected authenticated scratch URL", gotURL)
+	}
+}
+
+func TestEnvWithOverlayScrubsGitHubTokens(t *testing.T) {
+	t.Setenv("GITHUB_TOKEN", "old-default")
+	t.Setenv("GITHUB_TOKEN_CLASSIC", "old-classic")
+	t.Setenv("GITHUB_TOKEN_DOWNSTREAMS", "old-downstreams")
+	t.Setenv("MAGICIAN_HUB_TEST_KEEP", "kept")
+
+	got := envWithOverlay(map[string]string{"GITHUB_TOKEN": "hub-token"})
+	if got["GITHUB_TOKEN"] != "hub-token" {
+		t.Errorf("GITHUB_TOKEN = %q, want %q", got["GITHUB_TOKEN"], "hub-token")
+	}
+	if got["MAGICIAN_HUB_TEST_KEEP"] != "kept" {
+		t.Errorf("MAGICIAN_HUB_TEST_KEEP = %q, want %q", got["MAGICIAN_HUB_TEST_KEEP"], "kept")
+	}
+	for _, k := range []string{"GITHUB_TOKEN_CLASSIC", "GITHUB_TOKEN_DOWNSTREAMS"} {
+		if _, ok := got[k]; ok {
+			t.Errorf("expected %s to be scrubbed from envWithOverlay, got %q", k, got[k])
+		}
 	}
 }

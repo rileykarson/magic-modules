@@ -19,6 +19,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -84,5 +85,55 @@ func TestRunnerCopy(t *testing.T) {
 
 	if err := rnr.Copy("non-existent-src", "dst"); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("expected os.ErrNotExist for missing source, got %v", err)
+	}
+}
+
+func TestRunnerRunScrubsGitHubTokens(t *testing.T) {
+	t.Setenv("GITHUB_TOKEN", "secret-default")
+	t.Setenv("GITHUB_TOKEN_MAGIC_MODULES", "secret-mm")
+	t.Setenv("GITHUB_TOKEN_DOWNSTREAMS", "secret-downstreams")
+	t.Setenv("GITHUB_TOKEN_CLASSIC", "secret-classic")
+	t.Setenv("MAGICIAN_TEST_PASSTHROUGH", "keep-me")
+
+	rnr, err := NewRunner()
+	if err != nil {
+		t.Fatalf("NewRunner() failed: %v", err)
+	}
+
+	out, err := rnr.Run("env", nil, nil)
+	if err != nil {
+		t.Fatalf("Run(env, nil, nil) failed: %v", err)
+	}
+
+	if !strings.Contains(out, "MAGICIAN_TEST_PASSTHROUGH=keep-me\n") {
+		t.Errorf("expected non-token env var to be inherited, got:\n%s", out)
+	}
+	for _, forbidden := range []string{
+		"GITHUB_TOKEN=",
+		"GITHUB_TOKEN_MAGIC_MODULES=",
+		"GITHUB_TOKEN_DOWNSTREAMS=",
+		"GITHUB_TOKEN_CLASSIC=",
+		"secret-default",
+		"secret-mm",
+		"secret-downstreams",
+		"secret-classic",
+	} {
+		if strings.Contains(out, forbidden) {
+			t.Errorf("Run with nil env leaked %q into subprocess env:\n%s", forbidden, out)
+		}
+	}
+
+	explicitOut, err := rnr.Run("env", nil, map[string]string{
+		"PATH":         os.Getenv("PATH"),
+		"GITHUB_TOKEN": "explicit-hub-token",
+	})
+	if err != nil {
+		t.Fatalf("Run(env, nil, explicit) failed: %v", err)
+	}
+	if !strings.Contains(explicitOut, "GITHUB_TOKEN=explicit-hub-token\n") {
+		t.Errorf("expected explicit GITHUB_TOKEN to be passed when requested, got:\n%s", explicitOut)
+	}
+	if strings.Contains(explicitOut, "GITHUB_TOKEN_MAGIC_MODULES=") {
+		t.Errorf("unexpected inherited token in explicit env:\n%s", explicitOut)
 	}
 }

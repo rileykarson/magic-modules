@@ -37,12 +37,25 @@ steps:
           - $COMMIT_SHA
 
     - name: 'gcr.io/graphite-docker-images/go-plus'
-      entrypoint: '/workspace/.ci/scripts/go-plus/magician/exec.sh'
       id: build-magician-binary
       waitFor: ["merged"]
+      dir: '.ci/magician'
+      volumes:
+        - name: 'magician-bin'
+          path: '/magician'
+        - name: 'vcr-magician-bin'
+          path: '/vcr-magician'
+      entrypoint: 'bash'
+      args:
+        - '-c'
+        - 'set -euo pipefail; go build -o /magician/magician_binary .; cp /magician/magician_binary /vcr-magician/magician_binary; cp /magician/magician_binary /workspace/.ci/magician/magician_binary'
 
     - name: 'gcr.io/graphite-docker-images/go-plus'
-      entrypoint: '/workspace/.ci/scripts/go-plus/magician/exec.sh'
+      entrypoint: '/magician/magician_binary'
+      dir: '.ci/magician'
+      volumes:
+        - name: 'magician-bin'
+          path: '/magician'
       id: remove-label
       secretEnv: ["GITHUB_TOKEN_MAGIC_MODULES"]
       waitFor: ["build-magician-binary"]
@@ -54,7 +67,11 @@ steps:
           - 'awaiting-approval'
 
     - name: 'gcr.io/graphite-docker-images/build-environment'
-      entrypoint: '/workspace/.ci/scripts/go-plus/magician/exec.sh'
+      entrypoint: '/magician/magician_binary'
+      dir: '.ci/magician'
+      volumes:
+        - name: 'magician-bin'
+          path: '/magician'
       id: tpg-head
       secretEnv: ["GITHUB_TOKEN_DOWNSTREAMS"]
       waitFor: ["build-magician-binary"]
@@ -68,7 +85,11 @@ steps:
           - $_PR_NUMBER
 
     - name: 'gcr.io/graphite-docker-images/build-environment'
-      entrypoint: '/workspace/.ci/scripts/go-plus/magician/exec.sh'
+      entrypoint: '/magician/magician_binary'
+      dir: '.ci/magician'
+      volumes:
+        - name: 'magician-bin'
+          path: '/magician'
       id: tpg-base
       secretEnv: ["GITHUB_TOKEN_DOWNSTREAMS"]
       waitFor: ["build-magician-binary"]
@@ -82,7 +103,11 @@ steps:
           - $_PR_NUMBER
 
     - name: 'gcr.io/graphite-docker-images/build-environment'
-      entrypoint: '/workspace/.ci/scripts/go-plus/magician/exec.sh'
+      entrypoint: '/magician/magician_binary'
+      dir: '.ci/magician'
+      volumes:
+        - name: 'magician-bin'
+          path: '/magician'
       secretEnv: ["GITHUB_TOKEN_DOWNSTREAMS"]
       id: tpgb-head
       waitFor: ["build-magician-binary"]
@@ -96,7 +121,11 @@ steps:
           - $_PR_NUMBER
 
     - name: 'gcr.io/graphite-docker-images/build-environment'
-      entrypoint: '/workspace/.ci/scripts/go-plus/magician/exec.sh'
+      entrypoint: '/magician/magician_binary'
+      dir: '.ci/magician'
+      volumes:
+        - name: 'magician-bin'
+          path: '/magician'
       id: tpgb-base
       secretEnv: ["GITHUB_TOKEN_DOWNSTREAMS"]
       waitFor: ["build-magician-binary"]
@@ -110,7 +139,11 @@ steps:
           - $_PR_NUMBER
 
     - name: 'gcr.io/graphite-docker-images/build-environment'
-      entrypoint: '/workspace/.ci/scripts/go-plus/magician/exec.sh'
+      entrypoint: '/magician/magician_binary'
+      dir: '.ci/magician'
+      volumes:
+        - name: 'magician-bin'
+          path: '/magician'
       id: tgc-head
       secretEnv: ["GITHUB_TOKEN_DOWNSTREAMS"]
       waitFor: ["build-magician-binary"]
@@ -124,7 +157,11 @@ steps:
           - $_PR_NUMBER
 
     - name: 'gcr.io/graphite-docker-images/build-environment'
-      entrypoint: '/workspace/.ci/scripts/go-plus/magician/exec.sh'
+      entrypoint: '/magician/magician_binary'
+      dir: '.ci/magician'
+      volumes:
+        - name: 'magician-bin'
+          path: '/magician'
       id: tgc-base
       secretEnv: ["GITHUB_TOKEN_DOWNSTREAMS"]
       waitFor: ["build-magician-binary"]
@@ -138,7 +175,11 @@ steps:
           - $_PR_NUMBER
 
     - name: 'gcr.io/graphite-docker-images/build-environment'
-      entrypoint: '/workspace/.ci/scripts/go-plus/magician/exec.sh'
+      entrypoint: '/magician/magician_binary'
+      dir: '.ci/magician'
+      volumes:
+        - name: 'magician-bin'
+          path: '/magician'
       id: tf-oics-head
       secretEnv: ["GITHUB_TOKEN_DOWNSTREAMS"]
       waitFor: ["build-magician-binary"]
@@ -152,7 +193,11 @@ steps:
           - $_PR_NUMBER
 
     - name: 'gcr.io/graphite-docker-images/build-environment'
-      entrypoint: '/workspace/.ci/scripts/go-plus/magician/exec.sh'
+      entrypoint: '/magician/magician_binary'
+      dir: '.ci/magician'
+      volumes:
+        - name: 'magician-bin'
+          path: '/magician'
       id: tf-oics-base
       secretEnv: ["GITHUB_TOKEN_DOWNSTREAMS"]
       waitFor: ["build-magician-binary"]
@@ -166,9 +211,10 @@ steps:
           - $_PR_NUMBER
 
     - name: 'gcr.io/graphite-docker-images/go-plus'
-      entrypoint: '/workspace/.ci/scripts/go-plus/magician/exec.sh'
+      entrypoint: '/workspace/.ci/magician/magician_binary'
+      dir: '.ci/magician'
       id: diff
-      secretEnv: ["GITHUB_TOKEN_DOWNSTREAMS", "GITHUB_TOKEN_MAGIC_MODULES"]
+      secretEnv: ["GITHUB_TOKEN_MAGIC_MODULES"]
       args:
           - 'generate-comment'
       env:
@@ -180,7 +226,8 @@ steps:
 
     - name: 'gcr.io/graphite-docker-images/go-plus'
       id: tgc-test-integration
-      entrypoint: '/workspace/.ci/scripts/go-plus/magician/exec.sh'
+      entrypoint: '/workspace/.ci/magician/magician_binary'
+      dir: '.ci/magician'
       allowFailure: true
       secretEnv: ["GITHUB_TOKEN_MAGIC_MODULES"]
       waitFor: ["tpgb-head", "tpgb-base", "tgc-head", "tgc-base"]
@@ -200,8 +247,12 @@ steps:
 
     - name: 'gcr.io/graphite-docker-images/go-plus'
       id: gcb-tpg-vcr-test
-      entrypoint: '/workspace/.ci/scripts/go-plus/magician/exec.sh'
-      secretEnv: ["GITHUB_TOKEN_DOWNSTREAMS", "GITHUB_TOKEN_MAGIC_MODULES", "GOOGLE_BILLING_ACCOUNT", "GOOGLE_CHRONICLE_INSTANCE_ID", "GOOGLE_CUST_ID", "GOOGLE_IDENTITY_USER", "GOOGLE_MASTER_BILLING_ACCOUNT", "GOOGLE_ORG", "GOOGLE_ORG_2", "GOOGLE_ORG_DOMAIN", "GOOGLE_PROJECT", "GOOGLE_PROJECT_NUMBER", "GOOGLE_SERVICE_ACCOUNT", "SA_KEY", "GOOGLE_PUBLIC_AVERTISED_PREFIX_DESCRIPTION", "GOOGLE_VMWAREENGINE_PROJECT"]
+      entrypoint: '/vcr-magician/magician_binary'
+      dir: '.ci/magician'
+      volumes:
+        - name: 'vcr-magician-bin'
+          path: '/vcr-magician'
+      secretEnv: ["GITHUB_TOKEN_MAGIC_MODULES", "GOOGLE_BILLING_ACCOUNT", "GOOGLE_CHRONICLE_INSTANCE_ID", "GOOGLE_CUST_ID", "GOOGLE_IDENTITY_USER", "GOOGLE_MASTER_BILLING_ACCOUNT", "GOOGLE_ORG", "GOOGLE_ORG_2", "GOOGLE_ORG_DOMAIN", "GOOGLE_PROJECT", "GOOGLE_PROJECT_NUMBER", "GOOGLE_SERVICE_ACCOUNT", "SA_KEY", "GOOGLE_PUBLIC_AVERTISED_PREFIX_DESCRIPTION", "GOOGLE_VMWAREENGINE_PROJECT"]
       waitFor: ["diff"]
       env:
         - BASE_BRANCH=$_BASE_BRANCH
@@ -218,7 +269,11 @@ steps:
         - "true"
 
     - name: 'gcr.io/graphite-docker-images/go-plus'
-      entrypoint: '/workspace/.ci/scripts/go-plus/magician/exec.sh'
+      entrypoint: '/magician/magician_binary'
+      dir: '.ci/magician'
+      volumes:
+        - name: 'magician-bin'
+          path: '/magician'
       secretEnv: ["GITHUB_TOKEN_MAGIC_MODULES"]
       waitFor: ["diff"]
       args:
