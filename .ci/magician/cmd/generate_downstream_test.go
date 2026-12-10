@@ -253,7 +253,7 @@ func TestExecGenerateDownstream_RejectsInvalidBaseBranch(t *testing.T) {
 		t.Run(baseBranch, func(t *testing.T) {
 			rnr := NewMockRunner()
 			ctlr := source.NewController("/go", "modular-magician", "secret-token", rnr)
-			err := execGenerateDownstream(baseBranch, "head", "terraform", "beta", "12345", &mockGithub{}, rnr, ctlr)
+			err := execGenerateDownstream(baseBranch, "head", "terraform", "beta", "12345", "secret-token", &mockGithub{}, rnr, ctlr)
 			if err == nil || !strings.Contains(err.Error(), "unsupported base branch") {
 				t.Fatalf("execGenerateDownstream(%q) error = %v, want unsupported base branch", baseBranch, err)
 			}
@@ -261,5 +261,25 @@ func TestExecGenerateDownstream_RejectsInvalidBaseBranch(t *testing.T) {
 				t.Errorf("expected zero command invocations, got %v", calls)
 			}
 		})
+	}
+}
+
+func TestEnvWithOverlayScrubsGitHubTokens(t *testing.T) {
+	t.Setenv("GITHUB_TOKEN", "old-default")
+	t.Setenv("GITHUB_TOKEN_CLASSIC", "old-classic")
+	t.Setenv("GITHUB_TOKEN_DOWNSTREAMS", "old-downstreams")
+	t.Setenv("MAGICIAN_HUB_TEST_KEEP", "kept")
+
+	got := envWithOverlay(map[string]string{"GITHUB_TOKEN": "hub-token"})
+	if got["GITHUB_TOKEN"] != "hub-token" {
+		t.Errorf("GITHUB_TOKEN = %q, want %q", got["GITHUB_TOKEN"], "hub-token")
+	}
+	if got["MAGICIAN_HUB_TEST_KEEP"] != "kept" {
+		t.Errorf("MAGICIAN_HUB_TEST_KEEP = %q, want %q", got["MAGICIAN_HUB_TEST_KEEP"], "kept")
+	}
+	for _, k := range []string{"GITHUB_TOKEN_CLASSIC", "GITHUB_TOKEN_DOWNSTREAMS"} {
+		if _, ok := got[k]; ok {
+			t.Errorf("expected %s to be scrubbed from envWithOverlay, got %q", k, got[k])
+		}
 	}
 }

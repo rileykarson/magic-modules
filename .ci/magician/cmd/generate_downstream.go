@@ -83,21 +83,12 @@ var generateDownstreamCmd = &cobra.Command{
 			return fmt.Errorf("error creating a runner: %w", err)
 		}
 		ctlr := source.NewController(env["GOPATH"], "modular-magician", githubToken, rnr)
-		oldToken := os.Getenv("GITHUB_TOKEN")
-		if err := os.Setenv("GITHUB_TOKEN", githubToken); err != nil {
-			return fmt.Errorf("error setting GITHUB_TOKEN environment variable: %w", err)
-		}
-		defer func() {
-			if err := os.Setenv("GITHUB_TOKEN", oldToken); err != nil {
-				fmt.Println("Error setting GITHUB_TOKEN environment variable: ", err)
-			}
-		}()
 
 		if len(args) != 4 {
 			return fmt.Errorf("wrong number of arguments %d, expected 4", len(args))
 		}
 
-		return execGenerateDownstream(env["BASE_BRANCH"], args[0], args[1], args[2], args[3], gh, rnr, ctlr)
+		return execGenerateDownstream(env["BASE_BRANCH"], args[0], args[1], args[2], args[3], githubToken, gh, rnr, ctlr)
 	},
 }
 
@@ -109,7 +100,7 @@ func listGDEnvironmentVariables() string {
 	return result
 }
 
-func execGenerateDownstream(baseBranch, command, repo, version, ref string, gh GithubClient, rnr ExecRunner, ctlr *source.Controller) error {
+func execGenerateDownstream(baseBranch, command, repo, version, ref, githubToken string, gh GithubClient, rnr ExecRunner, ctlr *source.Controller) error {
 	if baseBranch == "" {
 		baseBranch = "main"
 	}
@@ -189,7 +180,7 @@ func execGenerateDownstream(baseBranch, command, repo, version, ref string, gh G
 	}
 
 	if commitErr == nil && command == "downstream" {
-		if err := mergePullRequest(downstreamRepo, scratchRepo, scratchCommitSha, pullRequest, rnr, gh); err != nil {
+		if err := mergePullRequest(downstreamRepo, scratchRepo, scratchCommitSha, githubToken, pullRequest, rnr, gh); err != nil {
 			return fmt.Errorf("error merging pull request: %w", err)
 		}
 	}
@@ -416,7 +407,22 @@ func addChangelogEntry(downstreamRepo *source.Repo, pullRequest *github.PullRequ
 	return rnr.PopDir()
 }
 
-func mergePullRequest(downstreamRepo, scratchRepo *source.Repo, scratchRepoSha string, pullRequest *github.PullRequest, rnr ExecRunner, gh GithubClient) error {
+func envWithOverlay(overrides map[string]string) map[string]string {
+	env := make(map[string]string)
+	for _, entry := range os.Environ() {
+		k, v, ok := strings.Cut(entry, "=")
+		if !ok || k == "GITHUB_TOKEN" || strings.HasPrefix(k, "GITHUB_TOKEN_") {
+			continue
+		}
+		env[k] = v
+	}
+	for k, v := range overrides {
+		env[k] = v
+	}
+	return env
+}
+
+func mergePullRequest(downstreamRepo, scratchRepo *source.Repo, scratchRepoSha, githubToken string, pullRequest *github.PullRequest, rnr ExecRunner, gh GithubClient) error {
 	fmt.Printf(`Base: %s:%s
 Head: %s:%s
 `, downstreamRepo.Owner, downstreamRepo.Branch, scratchRepo.Owner, scratchRepo.Branch)
@@ -436,7 +442,7 @@ Head: %s:%s
 		pullRequest.Body,
 		"-m",
 		"Derived from " + pullRequest.HTMLUrl,
-	}, nil)
+	}, envWithOverlay(map[string]string{"GITHUB_TOKEN": githubToken}))
 	if err != nil {
 		return err
 	}
