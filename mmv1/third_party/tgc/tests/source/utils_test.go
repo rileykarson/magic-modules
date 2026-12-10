@@ -54,6 +54,13 @@ func terraformWorkflow(t *testing.T, dir, name string) {
 	if err != nil {
 		t.Fatalf("error reading %s.tf: %v", name, err)
 	}
+	if tryBatchedTerraformWorkflow(t, dir, name, tfBytes) {
+		return
+	}
+	runSingleTerraformWorkflow(t, dir, name, tfBytes)
+}
+
+func runSingleTerraformWorkflow(t *testing.T, dir, name string, tfBytes []byte) {
 	if os.Getenv("TF_CLI_CONFIG_FILE") == "" || bytes.Contains(tfBytes, []byte("random_")) {
 		terraformInit(t, "terraform", dir)
 	}
@@ -74,9 +81,8 @@ func terraformShow(t *testing.T, executable, dir, tfplan string) []byte {
 	return terraformExec(t, executable, dir, "show", "--json", tfplan)
 }
 
-func terraformExec(t *testing.T, executable, dir string, args ...string) []byte {
-	cmd := exec.Command(executable, args...)
-	cmd.Env = []string{
+func terraformEnv(dir string) []string {
+	env := []string{
 		"HOME=" + filepath.Join(dir, "fakehome"),
 		"GOOGLE_PROJECT=" + data.Provider["project"],
 		"GOOGLE_FOLDER=" + data.FolderID,
@@ -84,8 +90,14 @@ func terraformExec(t *testing.T, executable, dir string, args ...string) []byte 
 		"GOOGLE_OAUTH_ACCESS_TOKEN=fake-token", // GOOGLE_OAUTH_ACCESS_TOKEN is required so terraform plan does not require the google authentication cert
 	}
 	if os.Getenv("TF_CLI_CONFIG_FILE") != "" {
-		cmd.Env = append(cmd.Env, "TF_CLI_CONFIG_FILE="+os.Getenv("TF_CLI_CONFIG_FILE"))
+		env = append(env, "TF_CLI_CONFIG_FILE="+os.Getenv("TF_CLI_CONFIG_FILE"))
 	}
+	return env
+}
+
+func terraformExec(t *testing.T, executable, dir string, args ...string) []byte {
+	cmd := exec.Command(executable, args...)
+	cmd.Env = terraformEnv(dir)
 	cmd.Dir = dir
 	wantError := false
 	payload, _ := run(t, cmd, wantError)
@@ -94,12 +106,7 @@ func terraformExec(t *testing.T, executable, dir string, args ...string) []byte 
 
 func saveFile(t *testing.T, dir, filename string, payload []byte) {
 	fullpath := filepath.Join(dir, filename)
-	f, err := os.Create(fullpath)
-	if err != nil {
-		t.Fatalf("error while creating file %s, error %v", fullpath, err)
-	}
-	_, err = f.Write(payload)
-	if err != nil {
+	if err := os.WriteFile(fullpath, payload, 0644); err != nil {
 		t.Fatalf("error while writing to file %s, error %v", fullpath, err)
 	}
 }
