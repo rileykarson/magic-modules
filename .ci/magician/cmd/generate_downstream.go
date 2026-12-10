@@ -407,6 +407,12 @@ func addChangelogEntry(downstreamRepo *source.Repo, pullRequest *github.PullRequ
 	return rnr.PopDir()
 }
 
+// envWithOverlay returns a copy of the current process environment with all
+// GITHUB_TOKEN and GITHUB_TOKEN_* variables removed and overrides applied on
+// top. exec.Runner.Run replaces the subprocess environment whenever a non-empty
+// env map is provided, so commands that need an explicit token (such as `hub`)
+// use this helper to keep required variables like PATH and HOME without leaking
+// other GitHub tokens from the parent process.
 func envWithOverlay(overrides map[string]string) map[string]string {
 	env := make(map[string]string)
 	for _, entry := range os.Environ() {
