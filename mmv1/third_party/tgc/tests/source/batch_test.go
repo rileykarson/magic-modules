@@ -618,6 +618,28 @@ func extractBatchModuleName(moduleAddress string) (string, bool) {
 	return name, true
 }
 
+func dirHasUnexpectedTerraformInputs(dir, name string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return true
+	}
+	expectedTF := name + ".tf"
+	for _, entry := range entries {
+		en := entry.Name()
+		if en == expectedTF {
+			continue
+		}
+		if en == "terraform.tfstate" ||
+			strings.HasSuffix(en, ".tf") ||
+			strings.HasSuffix(en, ".tf.json") ||
+			strings.HasSuffix(en, ".tfvars") ||
+			strings.HasSuffix(en, ".tfvars.json") {
+			return true
+		}
+	}
+	return false
+}
+
 func tryBatchedTerraformWorkflow(t *testing.T, dir, name string, tfBytes []byte) bool {
 	t.Helper()
 	// Batching requires dev_overrides (TF_CLI_CONFIG_FILE) so Terraform ignores
