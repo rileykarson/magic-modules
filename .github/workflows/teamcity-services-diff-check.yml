@@ -35,7 +35,7 @@ jobs:
       - name: TeamCity Google Provider Generate
         id: generate
         if: ${{steps.services.outputs.services != '0'}}
-        uses: ./.github/actions/build-downstream
+        uses: $/.github/actions/build-downstream
         with:
           repo: 'terraform-provider-google'
         # The path where GA/Beta providers are generated is grabbed from the OUTPUT_PATH that's set in build_downstream.yaml
@@ -45,7 +45,7 @@ jobs:
         run: echo "GOOGLE_REPO_PATH=${OUTPUT_PATH}" >> $GITHUB_ENV
       - name: TeamCity Google Beta Provider Generate
         if: steps.generate.outcome == 'success'
-        uses: ./.github/actions/build-downstream
+        uses: $/.github/actions/build-downstream
         with:
           repo: 'terraform-provider-google-beta'
       - name: Set GOOGLE_BETA_REPO_PATH to path where beta provider was generated
