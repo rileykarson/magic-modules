@@ -165,7 +165,7 @@ func TestUnitVertexAIReasoningEngineUpdate_SpecUpdateMaskAndBodyFiltering(t *tes
 		}
 	}
 
-	t.Run("deployment_spec change preserves buildSpec and strips unchanged spec fields and effectiveIdentity", func(t *testing.T) {
+	t.Run("deployment_spec change preserves buildSpec and strips unchanged writable spec fields", func(t *testing.T) {
 		t.Parallel()
 		oldCfg := map[string]interface{}{
 			"project":      "test-project",
@@ -202,7 +202,10 @@ func TestUnitVertexAIReasoningEngineUpdate_SpecUpdateMaskAndBodyFiltering(t *tes
 		if !ok {
 			t.Fatalf("expected body.spec map, got %T (%#v)", req.body["spec"], req.body["spec"])
 		}
-		assertMapHasOnlyKeys(t, "body.spec", specBody, "deploymentSpec", "buildSpec")
+		assertMapHasOnlyKeys(t, "body.spec", specBody, "deploymentSpec", "buildSpec", "effectiveIdentity")
+		if specBody["effectiveIdentity"] != "service-123@gcp-sa-aiplatform-re.iam.gserviceaccount.com" {
+			t.Errorf("body.spec.effectiveIdentity = %#v, want preserved output value", specBody["effectiveIdentity"])
+		}
 
 		wantBuildSpec := map[string]interface{}{
 			"workerPool":     "projects/test-project/locations/us-central1/workerPools/my-pool",
@@ -265,7 +268,7 @@ func TestUnitVertexAIReasoningEngineUpdate_SpecUpdateMaskAndBodyFiltering(t *tes
 		if !ok {
 			t.Fatalf("expected body.spec map, got %T", req.body["spec"])
 		}
-		assertMapHasOnlyKeys(t, "body.spec", specBody, "agentFramework", "deploymentSpec", "buildSpec")
+		assertMapHasOnlyKeys(t, "body.spec", specBody, "agentFramework", "deploymentSpec", "buildSpec", "effectiveIdentity")
 		if specBody["agentFramework"] != "langchain" {
 			t.Errorf("body.spec.agentFramework = %#v, want %q", specBody["agentFramework"], "langchain")
 		}
@@ -315,7 +318,7 @@ func TestUnitVertexAIReasoningEngineUpdate_SpecUpdateMaskAndBodyFiltering(t *tes
 		if !ok {
 			t.Fatalf("expected body.spec map, got %T", req.body["spec"])
 		}
-		assertMapHasOnlyKeys(t, "body.spec", specBody, "buildSpec")
+		assertMapHasOnlyKeys(t, "body.spec", specBody, "buildSpec", "effectiveIdentity")
 
 		wantBuildSpec := map[string]interface{}{
 			"workerPool":     "projects/test-project/locations/us-central1/workerPools/updated-pool",
@@ -366,7 +369,7 @@ func TestUnitVertexAIReasoningEngineUpdate_SpecUpdateMaskAndBodyFiltering(t *tes
 		}
 	})
 
-	t.Run("container_spec and identity_type change strips unchanged deploymentSpec and effectiveIdentity", func(t *testing.T) {
+	t.Run("container_spec and identity_type change strips unchanged deploymentSpec", func(t *testing.T) {
 		t.Parallel()
 		oldCfg := map[string]interface{}{
 			"project":      "test-project",
@@ -431,10 +434,10 @@ func TestUnitVertexAIReasoningEngineUpdate_SpecUpdateMaskAndBodyFiltering(t *tes
 		if !ok {
 			t.Fatalf("expected body.spec map, got %T", req.body["spec"])
 		}
-		assertMapHasOnlyKeys(t, "body.spec", specBody, "containerSpec", "identityType")
+		assertMapHasOnlyKeys(t, "body.spec", specBody, "containerSpec", "identityType", "effectiveIdentity")
 	})
 
-	t.Run("spec emptied safely clears changed subfield without effectiveIdentity", func(t *testing.T) {
+	t.Run("spec emptied safely clears changed subfield", func(t *testing.T) {
 		t.Parallel()
 		oldCfg := map[string]interface{}{
 			"project":      "test-project",
@@ -469,7 +472,7 @@ func TestUnitVertexAIReasoningEngineUpdate_SpecUpdateMaskAndBodyFiltering(t *tes
 			t.Errorf("updateMask = %q, want %q", req.updateMask, "spec.agentFramework")
 		}
 		if specBody, ok := req.body["spec"].(map[string]interface{}); ok {
-			assertMapHasOnlyKeys(t, "body.spec", specBody)
+			assertMapHasOnlyKeys(t, "body.spec", specBody, "effectiveIdentity")
 		}
 	})
 
@@ -544,6 +547,379 @@ func TestUnitVertexAIReasoningEngineUpdate_SpecUpdateMaskAndBodyFiltering(t *tes
 			t.Errorf("expected body.spec to be absent when spec block is removed, got %#v", req.body["spec"])
 		}
 	})
+
+	t.Run("source_code_spec python_spec only change sets granular mask and keeps inlineSource in body", func(t *testing.T) {
+		t.Parallel()
+		oldSpec := baseSpec(1, "v1")
+		newSpec := baseSpec(1, "v1")
+		newSpec["source_code_spec"] = []interface{}{
+			map[string]interface{}{
+				"inline_source": []interface{}{
+					map[string]interface{}{
+						"source_archive": "c291cmNl",
+					},
+				},
+				"python_spec": []interface{}{
+					map[string]interface{}{
+						"entrypoint_module": "agent",
+						"entrypoint_object": "updated_agent",
+						"version":           "3.12",
+					},
+				},
+			},
+		}
+
+		oldCfg := map[string]interface{}{
+			"project":      "test-project",
+			"region":       "us-central1",
+			"display_name": "test-engine",
+			"spec":         []interface{}{oldSpec},
+		}
+		newCfg := map[string]interface{}{
+			"project":      "test-project",
+			"region":       "us-central1",
+			"display_name": "test-engine",
+			"spec":         []interface{}{newSpec},
+		}
+
+		d := buildReasoningEngineUpdateData(t, oldCfg, newCfg, map[string]string{
+			"spec.0.effective_identity": "service-123@gcp-sa-aiplatform-re.iam.gserviceaccount.com",
+		})
+		reqs, cfg := newReasoningEngineUpdateTestServer(t)
+
+		if err := resourceVertexAIReasoningEngineUpdate(d, cfg); err != nil {
+			t.Fatalf("resourceVertexAIReasoningEngineUpdate failed: %v", err)
+		}
+		if len(*reqs) != 1 {
+			t.Fatalf("expected 1 PATCH request, got %d", len(*reqs))
+		}
+		req := (*reqs)[0]
+		if req.updateMask != "spec.sourceCodeSpec.pythonSpec" {
+			t.Errorf("updateMask = %q, want %q", req.updateMask, "spec.sourceCodeSpec.pythonSpec")
+		}
+
+		specBody, ok := req.body["spec"].(map[string]interface{})
+		if !ok {
+			t.Fatalf("expected body.spec map, got %T", req.body["spec"])
+		}
+		assertMapHasOnlyKeys(t, "body.spec", specBody, "sourceCodeSpec", "buildSpec", "effectiveIdentity")
+
+		srcBody, ok := specBody["sourceCodeSpec"].(map[string]interface{})
+		if !ok {
+			t.Fatalf("expected body.spec.sourceCodeSpec map, got %T", specBody["sourceCodeSpec"])
+		}
+		// imageSpec has send_empty_value: true, so expand emits imageSpec: nil alongside
+		// inlineSource and pythonSpec.
+		assertMapHasOnlyKeys(t, "body.spec.sourceCodeSpec", srcBody, "inlineSource", "pythonSpec", "imageSpec")
+		if srcBody["imageSpec"] != nil {
+			t.Errorf("body.spec.sourceCodeSpec.imageSpec = %#v, want nil", srcBody["imageSpec"])
+		}
+		wantInline := map[string]interface{}{"sourceArchive": "c291cmNl"}
+		if !reflect.DeepEqual(srcBody["inlineSource"], wantInline) {
+			t.Errorf("body.spec.sourceCodeSpec.inlineSource = %#v, want %#v", srcBody["inlineSource"], wantInline)
+		}
+		wantPython := map[string]interface{}{
+			"entrypointModule": "agent",
+			"entrypointObject": "updated_agent",
+			"version":          "3.12",
+		}
+		if !reflect.DeepEqual(srcBody["pythonSpec"], wantPython) {
+			t.Errorf("body.spec.sourceCodeSpec.pythonSpec = %#v, want %#v", srcBody["pythonSpec"], wantPython)
+		}
+	})
+
+	t.Run("source_code_spec inline_source only change sets granular mask and keeps pythonSpec in body", func(t *testing.T) {
+		t.Parallel()
+		oldSpec := baseSpec(1, "v1")
+		newSpec := baseSpec(1, "v1")
+		newSpec["source_code_spec"] = []interface{}{
+			map[string]interface{}{
+				"inline_source": []interface{}{
+					map[string]interface{}{
+						"source_archive": "dXBkYXRlZA==",
+					},
+				},
+				"python_spec": []interface{}{
+					map[string]interface{}{
+						"entrypoint_module": "agent",
+						"entrypoint_object": "root_agent",
+					},
+				},
+			},
+		}
+
+		oldCfg := map[string]interface{}{
+			"project":      "test-project",
+			"region":       "us-central1",
+			"display_name": "test-engine",
+			"spec":         []interface{}{oldSpec},
+		}
+		newCfg := map[string]interface{}{
+			"project":      "test-project",
+			"region":       "us-central1",
+			"display_name": "test-engine",
+			"spec":         []interface{}{newSpec},
+		}
+
+		d := buildReasoningEngineUpdateData(t, oldCfg, newCfg, map[string]string{
+			"spec.0.effective_identity": "service-123@gcp-sa-aiplatform-re.iam.gserviceaccount.com",
+		})
+		reqs, cfg := newReasoningEngineUpdateTestServer(t)
+
+		if err := resourceVertexAIReasoningEngineUpdate(d, cfg); err != nil {
+			t.Fatalf("resourceVertexAIReasoningEngineUpdate failed: %v", err)
+		}
+		if len(*reqs) != 1 {
+			t.Fatalf("expected 1 PATCH request, got %d", len(*reqs))
+		}
+		req := (*reqs)[0]
+		if req.updateMask != "spec.sourceCodeSpec.inlineSource" {
+			t.Errorf("updateMask = %q, want %q", req.updateMask, "spec.sourceCodeSpec.inlineSource")
+		}
+
+		specBody, ok := req.body["spec"].(map[string]interface{})
+		if !ok {
+			t.Fatalf("expected body.spec map, got %T", req.body["spec"])
+		}
+		assertMapHasOnlyKeys(t, "body.spec", specBody, "sourceCodeSpec", "buildSpec", "effectiveIdentity")
+
+		srcBody, ok := specBody["sourceCodeSpec"].(map[string]interface{})
+		if !ok {
+			t.Fatalf("expected body.spec.sourceCodeSpec map, got %T", specBody["sourceCodeSpec"])
+		}
+		assertMapHasOnlyKeys(t, "body.spec.sourceCodeSpec", srcBody, "inlineSource", "pythonSpec", "imageSpec")
+		wantInline := map[string]interface{}{"sourceArchive": "dXBkYXRlZA=="}
+		if !reflect.DeepEqual(srcBody["inlineSource"], wantInline) {
+			t.Errorf("body.spec.sourceCodeSpec.inlineSource = %#v, want %#v", srcBody["inlineSource"], wantInline)
+		}
+		wantPython := map[string]interface{}{
+			"entrypointModule": "agent",
+			"entrypointObject": "root_agent",
+		}
+		if !reflect.DeepEqual(srcBody["pythonSpec"], wantPython) {
+			t.Errorf("body.spec.sourceCodeSpec.pythonSpec = %#v, want %#v", srcBody["pythonSpec"], wantPython)
+		}
+	})
+
+	t.Run("source_code_spec inline_source and python_spec both change sets both granular masks", func(t *testing.T) {
+		t.Parallel()
+		oldSpec := baseSpec(1, "v1")
+		newSpec := baseSpec(1, "v1")
+		newSpec["source_code_spec"] = []interface{}{
+			map[string]interface{}{
+				"inline_source": []interface{}{
+					map[string]interface{}{
+						"source_archive": "dXBkYXRlZA==",
+					},
+				},
+				"python_spec": []interface{}{
+					map[string]interface{}{
+						"entrypoint_module": "agent",
+						"entrypoint_object": "updated_agent",
+					},
+				},
+			},
+		}
+
+		oldCfg := map[string]interface{}{
+			"project":      "test-project",
+			"region":       "us-central1",
+			"display_name": "test-engine",
+			"spec":         []interface{}{oldSpec},
+		}
+		newCfg := map[string]interface{}{
+			"project":      "test-project",
+			"region":       "us-central1",
+			"display_name": "test-engine",
+			"spec":         []interface{}{newSpec},
+		}
+
+		d := buildReasoningEngineUpdateData(t, oldCfg, newCfg, nil)
+		reqs, cfg := newReasoningEngineUpdateTestServer(t)
+
+		if err := resourceVertexAIReasoningEngineUpdate(d, cfg); err != nil {
+			t.Fatalf("resourceVertexAIReasoningEngineUpdate failed: %v", err)
+		}
+		if len(*reqs) != 1 {
+			t.Fatalf("expected 1 PATCH request, got %d", len(*reqs))
+		}
+		req := (*reqs)[0]
+		if req.updateMask != "spec.sourceCodeSpec.inlineSource,spec.sourceCodeSpec.pythonSpec" {
+			t.Errorf("updateMask = %q, want %q", req.updateMask, "spec.sourceCodeSpec.inlineSource,spec.sourceCodeSpec.pythonSpec")
+		}
+
+		specBody, ok := req.body["spec"].(map[string]interface{})
+		if !ok {
+			t.Fatalf("expected body.spec map, got %T", req.body["spec"])
+		}
+		assertMapHasOnlyKeys(t, "body.spec", specBody, "sourceCodeSpec", "buildSpec")
+
+		srcBody, ok := specBody["sourceCodeSpec"].(map[string]interface{})
+		if !ok {
+			t.Fatalf("expected body.spec.sourceCodeSpec map, got %T", specBody["sourceCodeSpec"])
+		}
+		assertMapHasOnlyKeys(t, "body.spec.sourceCodeSpec", srcBody, "inlineSource", "pythonSpec", "imageSpec")
+	})
+
+	t.Run("source_code_spec agent_config_source change with unchanged python_spec sets granular mask and keeps both", func(t *testing.T) {
+		t.Parallel()
+		oldCfg := map[string]interface{}{
+			"project":      "test-project",
+			"region":       "us-central1",
+			"display_name": "test-engine",
+			"spec": []interface{}{
+				map[string]interface{}{
+					"source_code_spec": []interface{}{
+						map[string]interface{}{
+							"agent_config_source": []interface{}{
+								map[string]interface{}{
+									"adk_config": []interface{}{
+										map[string]interface{}{
+											"json_config": `{"name":"agent_v1"}`,
+										},
+									},
+									"inline_source": []interface{}{
+										map[string]interface{}{
+											"source_archive": "c291cmNl",
+										},
+									},
+								},
+							},
+							"python_spec": []interface{}{
+								map[string]interface{}{
+									"version": "3.11",
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+		newCfg := map[string]interface{}{
+			"project":      "test-project",
+			"region":       "us-central1",
+			"display_name": "test-engine",
+			"spec": []interface{}{
+				map[string]interface{}{
+					"source_code_spec": []interface{}{
+						map[string]interface{}{
+							"agent_config_source": []interface{}{
+								map[string]interface{}{
+									"adk_config": []interface{}{
+										map[string]interface{}{
+											"json_config": `{"name":"agent_v2"}`,
+										},
+									},
+									"inline_source": []interface{}{
+										map[string]interface{}{
+											"source_archive": "c291cmNl",
+										},
+									},
+								},
+							},
+							"python_spec": []interface{}{
+								map[string]interface{}{
+									"version": "3.11",
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+
+		d := buildReasoningEngineUpdateData(t, oldCfg, newCfg, nil)
+		reqs, cfg := newReasoningEngineUpdateTestServer(t)
+
+		if err := resourceVertexAIReasoningEngineUpdate(d, cfg); err != nil {
+			t.Fatalf("resourceVertexAIReasoningEngineUpdate failed: %v", err)
+		}
+		if len(*reqs) != 1 {
+			t.Fatalf("expected 1 PATCH request, got %d", len(*reqs))
+		}
+		req := (*reqs)[0]
+		if req.updateMask != "spec.sourceCodeSpec.agentConfigSource" {
+			t.Errorf("updateMask = %q, want %q", req.updateMask, "spec.sourceCodeSpec.agentConfigSource")
+		}
+
+		specBody, ok := req.body["spec"].(map[string]interface{})
+		if !ok {
+			t.Fatalf("expected body.spec map, got %T", req.body["spec"])
+		}
+		assertMapHasOnlyKeys(t, "body.spec", specBody, "sourceCodeSpec")
+
+		srcBody, ok := specBody["sourceCodeSpec"].(map[string]interface{})
+		if !ok {
+			t.Fatalf("expected body.spec.sourceCodeSpec map, got %T", specBody["sourceCodeSpec"])
+		}
+		assertMapHasOnlyKeys(t, "body.spec.sourceCodeSpec", srcBody, "agentConfigSource", "pythonSpec", "imageSpec")
+		wantAgentCfg := map[string]interface{}{
+			"adkConfig":    map[string]interface{}{"jsonConfig": map[string]interface{}{"name": "agent_v2"}},
+			"inlineSource": map[string]interface{}{"sourceArchive": "c291cmNl"},
+		}
+		if !reflect.DeepEqual(srcBody["agentConfigSource"], wantAgentCfg) {
+			t.Errorf("body.spec.sourceCodeSpec.agentConfigSource = %#v, want %#v", srcBody["agentConfigSource"], wantAgentCfg)
+		}
+		wantPython := map[string]interface{}{"version": "3.11"}
+		if !reflect.DeepEqual(srcBody["pythonSpec"], wantPython) {
+			t.Errorf("body.spec.sourceCodeSpec.pythonSpec = %#v, want %#v", srcBody["pythonSpec"], wantPython)
+		}
+	})
+
+	t.Run("source_code_spec removed falls back to spec.sourceCodeSpec mask", func(t *testing.T) {
+		t.Parallel()
+		oldCfg := map[string]interface{}{
+			"project":      "test-project",
+			"region":       "us-central1",
+			"display_name": "test-engine",
+			"spec": []interface{}{
+				map[string]interface{}{
+					"source_code_spec": []interface{}{
+						map[string]interface{}{
+							"inline_source": []interface{}{
+								map[string]interface{}{
+									"source_archive": "c291cmNl",
+								},
+							},
+							"python_spec": []interface{}{
+								map[string]interface{}{
+									"version": "3.11",
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+		newCfg := map[string]interface{}{
+			"project":      "test-project",
+			"region":       "us-central1",
+			"display_name": "test-engine",
+			"spec": []interface{}{
+				map[string]interface{}{
+					"container_spec": []interface{}{
+						map[string]interface{}{
+							"image_uri": "us-docker.pkg.dev/cloudrun/container/hello",
+						},
+					},
+				},
+			},
+		}
+
+		d := buildReasoningEngineUpdateData(t, oldCfg, newCfg, nil)
+		reqs, cfg := newReasoningEngineUpdateTestServer(t)
+
+		if err := resourceVertexAIReasoningEngineUpdate(d, cfg); err != nil {
+			t.Fatalf("resourceVertexAIReasoningEngineUpdate failed: %v", err)
+		}
+		if len(*reqs) != 1 {
+			t.Fatalf("expected 1 PATCH request, got %d", len(*reqs))
+		}
+		req := (*reqs)[0]
+		if req.updateMask != "spec.containerSpec,spec.sourceCodeSpec" {
+			t.Errorf("updateMask = %q, want %q", req.updateMask, "spec.containerSpec,spec.sourceCodeSpec")
+		}
+	})
 {{- if ne $.TargetVersionName "ga" }}
 
 	t.Run("beta example_store change updates spec.exampleStore and strips unchanged fields", func(t *testing.T) {
@@ -589,7 +965,7 @@ func TestUnitVertexAIReasoningEngineUpdate_SpecUpdateMaskAndBodyFiltering(t *tes
 		if !ok {
 			t.Fatalf("expected body.spec map, got %T", req.body["spec"])
 		}
-		assertMapHasOnlyKeys(t, "body.spec", specBody, "exampleStore", "buildSpec")
+		assertMapHasOnlyKeys(t, "body.spec", specBody, "exampleStore", "buildSpec", "effectiveIdentity")
 		if specBody["exampleStore"] != "projects/test-project/locations/us-central1/exampleStores/store-2" {
 			t.Errorf("body.spec.exampleStore = %#v, want updated store", specBody["exampleStore"])
 		}
@@ -638,11 +1014,129 @@ func TestUnitVertexAIReasoningEngineUpdate_SpecUpdateMaskAndBodyFiltering(t *tes
 		if !ok {
 			t.Fatalf("expected body.spec map, got %T", req.body["spec"])
 		}
-		assertMapHasOnlyKeys(t, "body.spec", specBody, "agentCard", "buildSpec")
+		assertMapHasOnlyKeys(t, "body.spec", specBody, "agentCard", "buildSpec", "effectiveIdentity")
 		wantCard := map[string]interface{}{"name": "agent-v2"}
 		if !reflect.DeepEqual(specBody["agentCard"], wantCard) {
 			t.Errorf("body.spec.agentCard = %#v, want %#v", specBody["agentCard"], wantCard)
 		}
 	})
 {{- end }}
+}
+
+func TestUnitVertexAIReasoningEngineFlatten_AgentConfigSourceInlineSourceIgnoreRead(t *testing.T) {
+	t.Parallel()
+
+	t.Run("preserves state source_archive when API GET omits sourceArchive", func(t *testing.T) {
+		t.Parallel()
+		res := ResourceVertexAIReasoningEngine()
+		sm := schema.InternalMap(res.Schema)
+		cfg := map[string]interface{}{
+			"project":      "test-project",
+			"region":       "us-central1",
+			"display_name": "test-engine",
+			"spec": []interface{}{
+				map[string]interface{}{
+					"source_code_spec": []interface{}{
+						map[string]interface{}{
+							"agent_config_source": []interface{}{
+								map[string]interface{}{
+									"adk_config": []interface{}{
+										map[string]interface{}{
+											"json_config": `{"name":"finance_agent"}`,
+										},
+									},
+									"inline_source": []interface{}{
+										map[string]interface{}{
+											"source_archive": "c291cmNl",
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+		diff, err := sm.Diff(context.Background(), nil, terraform.NewResourceConfigRaw(cfg), nil, nil, true)
+		if err != nil {
+			t.Fatalf("diff error: %v", err)
+		}
+		d, err := sm.Data(nil, diff)
+		if err != nil {
+			t.Fatalf("data error: %v", err)
+		}
+
+		// Live GET returns inlineSource as {} with sourceArchive omitted.
+		apiResp := map[string]interface{}{
+			"adkConfig": map[string]interface{}{
+				"jsonConfig": map[string]interface{}{"name": "finance_agent"},
+			},
+			"inlineSource": map[string]interface{}{},
+		}
+		got := flattenVertexAIReasoningEngineSpecSourceCodeSpecAgentConfigSource(apiResp, d, &transport_tpg.Config{})
+		gotList, ok := got.([]interface{})
+		if !ok || len(gotList) != 1 {
+			t.Fatalf("flattened agent_config_source = %#v, want 1-element slice", got)
+		}
+		gotMap := gotList[0].(map[string]interface{})
+		wantInline := []interface{}{
+			map[string]interface{}{
+				"source_archive": "c291cmNl",
+			},
+		}
+		if !reflect.DeepEqual(gotMap["inline_source"], wantInline) {
+			t.Errorf("flattened inline_source = %#v, want %#v", gotMap["inline_source"], wantInline)
+		}
+	})
+
+	t.Run("returns empty inline_source when state has no inline_source", func(t *testing.T) {
+		t.Parallel()
+		res := ResourceVertexAIReasoningEngine()
+		sm := schema.InternalMap(res.Schema)
+		cfg := map[string]interface{}{
+			"project":      "test-project",
+			"region":       "us-central1",
+			"display_name": "test-engine",
+			"spec": []interface{}{
+				map[string]interface{}{
+					"source_code_spec": []interface{}{
+						map[string]interface{}{
+							"agent_config_source": []interface{}{
+								map[string]interface{}{
+									"adk_config": []interface{}{
+										map[string]interface{}{
+											"json_config": `{"name":"finance_agent"}`,
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+		diff, err := sm.Diff(context.Background(), nil, terraform.NewResourceConfigRaw(cfg), nil, nil, true)
+		if err != nil {
+			t.Fatalf("diff error: %v", err)
+		}
+		d, err := sm.Data(nil, diff)
+		if err != nil {
+			t.Fatalf("data error: %v", err)
+		}
+
+		apiResp := map[string]interface{}{
+			"adkConfig": map[string]interface{}{
+				"jsonConfig": map[string]interface{}{"name": "finance_agent"},
+			},
+		}
+		got := flattenVertexAIReasoningEngineSpecSourceCodeSpecAgentConfigSource(apiResp, d, &transport_tpg.Config{})
+		gotList, ok := got.([]interface{})
+		if !ok || len(gotList) != 1 {
+			t.Fatalf("flattened agent_config_source = %#v, want 1-element slice", got)
+		}
+		gotMap := gotList[0].(map[string]interface{})
+		if inlineList, ok := gotMap["inline_source"].([]interface{}); !ok || len(inlineList) != 0 {
+			t.Errorf("flattened inline_source = %#v, want empty slice", gotMap["inline_source"])
+		}
+	})
 }

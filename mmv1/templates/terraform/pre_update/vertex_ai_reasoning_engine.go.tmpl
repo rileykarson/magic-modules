@@ -23,32 +23,62 @@ if !d.HasChange("spec") {
 	delete(obj, "spec")
 } else {
 	// Rewrite top-level "spec" in updateMask to only the changed spec.* sub-fields
-	// so unchanged sub-blocks (e.g. ignore_changes on source_code_spec) are not
-	// overwritten by full-message replace semantics on update.
+	// (and spec.sourceCodeSpec.* sub-fields when source_code_spec changes) so
+	// unchanged sub-blocks (e.g. ignore_changes on source_code_spec or inline_source)
+	// are not overwritten by full-message replace semantics on update.
+{{- range $prop := $.RootProperties }}
+{{-   if eq $prop.Name "spec" }}
 	specSubFields := []struct {
 		tfKey   string
 		jsonKey string
+		maskKey string
 	}{
-		{tfKey: "spec.0.agent_framework", jsonKey: "agentFramework"},
-		{tfKey: "spec.0.class_methods", jsonKey: "classMethods"},
-		{tfKey: "spec.0.deployment_spec", jsonKey: "deploymentSpec"},
-		{tfKey: "spec.0.package_spec", jsonKey: "packageSpec"},
-		{tfKey: "spec.0.container_spec", jsonKey: "containerSpec"},
-		{tfKey: "spec.0.source_code_spec", jsonKey: "sourceCodeSpec"},
-		{tfKey: "spec.0.service_account", jsonKey: "serviceAccount"},
-		{tfKey: "spec.0.identity_type", jsonKey: "identityType"},
-		{tfKey: "spec.0.build_spec", jsonKey: "buildSpec"},
-{{- if ne $.TargetVersionName "ga" }}
-		{tfKey: "spec.0.example_store", jsonKey: "exampleStore"},
-		{tfKey: "spec.0.agent_card", jsonKey: "agentCard"},
-{{- end }}
+{{-     range $subProp := $prop.NestedProperties }}
+{{-       if and (not $subProp.Output) (not $subProp.ClientSide) (not $subProp.IgnoreWrite) }}
+		{tfKey: "{{ join $subProp.Lineage ".0." }}", jsonKey: "{{ $subProp.ApiName }}", maskKey: "{{ join $subProp.ApiLineage "." }}"},
+{{-       end }}
+{{-     end }}
 	}
+{{-     range $subProp := $prop.NestedProperties }}
+{{-       if eq $subProp.Name "sourceCodeSpec" }}
+
+	sourceCodeSpecSubFields := []struct {
+		tfKey   string
+		maskKey string
+	}{
+{{-         range $srcProp := $subProp.NestedProperties }}
+{{-           if and (not $srcProp.Output) (not $srcProp.ClientSide) (not $srcProp.IgnoreWrite) }}
+		{tfKey: "{{ join $srcProp.Lineage ".0." }}", maskKey: "{{ join $srcProp.ApiLineage "." }}"},
+{{-           end }}
+{{-         end }}
+	}
+{{-       end }}
+{{-     end }}
+{{-   end }}
+{{- end }}
 
 	var specMasks []string
 	for _, f := range specSubFields {
-		if d.HasChange(f.tfKey) {
-			specMasks = append(specMasks, "spec."+f.jsonKey)
+		if !d.HasChange(f.tfKey) {
+			continue
 		}
+		if f.jsonKey == "sourceCodeSpec" {
+			var srcMasks []string
+			if v, ok := d.Get(f.tfKey).([]interface{}); ok && len(v) > 0 {
+				for _, sf := range sourceCodeSpecSubFields {
+					if d.HasChange(sf.tfKey) {
+						srcMasks = append(srcMasks, sf.maskKey)
+					}
+				}
+			}
+			if len(srcMasks) > 0 {
+				specMasks = append(specMasks, srcMasks...)
+			} else {
+				specMasks = append(specMasks, f.maskKey)
+			}
+			continue
+		}
+		specMasks = append(specMasks, f.maskKey)
 	}
 
 	if len(specMasks) > 0 {
@@ -65,21 +95,20 @@ if !d.HasChange("spec") {
 		if err != nil {
 			return err
 		}
-	}
 
-	if specMap, ok := obj["spec"].(map[string]interface{}); ok {
-		if len(specMasks) > 0 {
+		// Strip unchanged spec.* sub-fields from the request body because the API
+		// validates unmasked fields in body.spec before applying updateMask.
+		// Preserve buildSpec because the API requires spec.build_spec.worker_pool
+		// in the request body when spec.build_spec.worker_pool is absent from
+		// updateMask, and keep unchanged sibling fields inside spec.sourceCodeSpec
+		// because the API requires both source and language_spec in
+		// body.spec.sourceCodeSpec for structural validation.
+		if specMap, ok := obj["spec"].(map[string]interface{}); ok {
 			for _, f := range specSubFields {
-				// Preserve buildSpec in the request body even when spec.buildSpec is
-				// omitted from updateMask: the API requires spec.build_spec.worker_pool
-				// in the request body to validate worker pool configuration on Cloud Build
-				// redeploys.
 				if !d.HasChange(f.tfKey) && f.jsonKey != "buildSpec" {
 					delete(specMap, f.jsonKey)
 				}
 			}
 		}
-		// effectiveIdentity is output-only and must not be sent on update.
-		delete(specMap, "effectiveIdentity")
 	}
 }

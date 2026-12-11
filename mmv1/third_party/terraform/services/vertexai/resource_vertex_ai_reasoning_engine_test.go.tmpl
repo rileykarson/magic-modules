@@ -1,17 +1,26 @@
 package vertexai_test
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"encoding/base64"
 	"fmt"
+	"sort"
 	"testing"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-provider-google/google/acctest"
 	"github.com/hashicorp/terraform-provider-google/google/services/kms"
 	"github.com/hashicorp/terraform-provider-google/google/services/resourcemanager"
 	_ "github.com/hashicorp/terraform-provider-google/google/services/secretmanager"
 	_ "github.com/hashicorp/terraform-provider-google/google/services/storage"
-	_ "github.com/hashicorp/terraform-provider-google/google/services/vertexai"
+	"github.com/hashicorp/terraform-provider-google/google/services/vertexai"
+	"github.com/hashicorp/terraform-provider-google/google/tpgresource"
+	transport_tpg "github.com/hashicorp/terraform-provider-google/google/transport"
 )
 
 func TestAccVertexAIReasoningEngine_vertexAiReasoningEngineUpdate(t *testing.T) {
@@ -1723,6 +1732,22 @@ func TestAccVertexAIReasoningEngine_agentConfigSourceUpdate(t *testing.T) {
 				ImportStateVerify:       true,
 				ImportStateVerifyIgnore: []string{"etag", "location", "region", "labels", "terraform_labels"},
 			},
+			{
+				Config: testAccVertexAIReasoningEngine_agentConfigSourceInlineSource(context),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("google_vertex_ai_reasoning_engine.reasoning_engine", plancheck.ResourceActionUpdate),
+					},
+				},
+			},
+			{
+				ResourceName:      "google_vertex_ai_reasoning_engine.reasoning_engine",
+				ImportState:       true,
+				ImportStateVerify: true,
+				// spec.0.source_code_spec.0.agent_config_source.0.inline_source is ignored because
+				// source_archive is input-only and omitted by the API on GET.
+				ImportStateVerifyIgnore: []string{"etag", "location", "region", "labels", "terraform_labels", "spec.0.source_code_spec.0.agent_config_source.0.inline_source"},
+			},
 		},
 	})
 }
@@ -1786,6 +1811,409 @@ resource "google_vertex_ai_reasoning_engine" "reasoning_engine" {
         version = "3.11"
       }
     }
+  }
+}
+`, context)
+}
+
+func testAccVertexAIReasoningEngine_agentConfigSourceInlineSource(context map[string]interface{}) string {
+	return acctest.Nprintf(`
+resource "google_vertex_ai_reasoning_engine" "reasoning_engine" {
+  display_name = "tf-test-reasoning-engine-%{random_suffix}"
+  description  = "A basic reasoning engine with agent config source inline source"
+  labels       = {
+    "key" = "updated"
+  }
+  region       = "us-central1"
+
+  spec {
+    source_code_spec {
+      agent_config_source {
+        adk_config {
+          json_config = jsonencode({
+            name        = "finance_analyst_agent_updated"
+            model       = "gemini-3.5-flash"
+            description = "An updated financial analyst agent."
+            instruction = "You are an updated financial analyst."
+          })
+        }
+
+        inline_source {
+          source_archive = filebase64("./test-fixtures/source.tar.gz")
+        }
+      }
+
+      python_spec {
+        version = "3.11"
+      }
+    }
+  }
+}
+`, context)
+}
+
+func TestAccVertexAIReasoningEngine_specPartialUpdatePreservesOutOfBandSource(t *testing.T) {
+	t.Parallel()
+
+	tarV1 := testAccVertexAIReasoningEngineMarkerTarGzBase64(t, "v1-a", "v1-b")
+	tarV2 := testAccVertexAIReasoningEngineMarkerTarGzBase64(t, "v2-a", "v2-b")
+
+	context := map[string]interface{}{
+		"random_suffix":     acctest.RandString(t, 10),
+		"source_archive_v1": tarV1,
+	}
+
+	const resourceName = "google_vertex_ai_reasoning_engine.reasoning_engine"
+
+	acctest.VcrTest(t, resource.TestCase{
+		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
+		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckVertexAIReasoningEngineDestroyProducer(t),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccVertexAIReasoningEngine_partialUpdateStep1(context),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckVertexAIReasoningEngineQueryOutput(t, resourceName, "v1-a"),
+					// Simulate an out-of-band source deployment (updating both inlineSource and pythonSpec.version).
+					testAccVertexAIReasoningEngineOutOfBandSourcePatch(t, resourceName, tarV2, "3.12"),
+					testAccCheckVertexAIReasoningEngineLivePythonSpec(t, resourceName, "gen_a", "3.12"),
+					testAccCheckVertexAIReasoningEngineQueryOutput(t, resourceName, "v2-a"),
+				),
+			},
+			{
+				// Updating deployment_spec with ignore_changes on source_code_spec must preserve
+				// the out-of-band source archive and python_spec.
+				Config: testAccVertexAIReasoningEngine_partialUpdateStep2(context),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
+					},
+				},
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "spec.0.deployment_spec.0.min_instances", "2"),
+					testAccCheckVertexAIReasoningEngineLivePythonSpec(t, resourceName, "gen_a", "3.12"),
+					testAccCheckVertexAIReasoningEngineQueryOutput(t, resourceName, "v2-a"),
+				),
+			},
+			{
+				// Updating python_spec.entrypoint_object with ignore_changes on inline_source must
+				// emit updateMask=spec.sourceCodeSpec.pythonSpec and preserve the out-of-band tarV2 code
+				// (gen_b returns "v2-b" instead of reverting to tarV1's "v1-b").
+				Config: testAccVertexAIReasoningEngine_partialUpdateStep3(context),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
+					},
+				},
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "spec.0.source_code_spec.0.python_spec.0.entrypoint_object", "gen_b"),
+					testAccCheckVertexAIReasoningEngineLivePythonSpec(t, resourceName, "gen_b", "3.12"),
+					testAccCheckVertexAIReasoningEngineQueryOutput(t, resourceName, "v2-b"),
+				),
+			},
+			{
+				ResourceName:      resourceName,
+				ImportState:       true,
+				ImportStateVerify: true,
+				// spec.0.source_code_spec.0.inline_source is ignored because
+				// source_archive is input-only and omitted by the API on GET.
+				ImportStateVerifyIgnore: []string{"etag", "location", "region", "labels", "terraform_labels", "spec.0.source_code_spec.0.inline_source"},
+			},
+		},
+	})
+}
+
+func testAccVertexAIReasoningEngineMarkerTarGzBase64(t *testing.T, markerA, markerB string) string {
+	t.Helper()
+	files := map[string]string{
+		"simple_agent.py": fmt.Sprintf(`class MarkerAgent:
+  def __init__(self, marker):
+    self._marker = marker
+
+  def query(self):
+    return self._marker
+
+
+gen_a = MarkerAgent(%q)
+gen_b = MarkerAgent(%q)
+`, markerA, markerB),
+		"requirements.txt": "google-cloud-aiplatform[agent_engines,adk]\n",
+	}
+
+	var buf bytes.Buffer
+	gw := gzip.NewWriter(&buf)
+	gw.Header.ModTime = time.Unix(0, 0)
+	gw.Header.OS = 255
+	tw := tar.NewWriter(gw)
+
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		content := []byte(files[name])
+		hdr := &tar.Header{
+			Name:    name,
+			Mode:    0o644,
+			Size:    int64(len(content)),
+			ModTime: time.Unix(0, 0),
+			Format:  tar.FormatUSTAR,
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatalf("failed writing tar header for %s: %v", name, err)
+		}
+		if _, err := tw.Write(content); err != nil {
+			t.Fatalf("failed writing tar content for %s: %v", name, err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatalf("failed closing tar writer: %v", err)
+	}
+	if err := gw.Close(); err != nil {
+		t.Fatalf("failed closing gzip writer: %v", err)
+	}
+	return base64.StdEncoding.EncodeToString(buf.Bytes())
+}
+
+func testAccVertexAIReasoningEngineOutOfBandSourcePatch(t *testing.T, resourceName, sourceArchive, pythonVersion string) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		rs, ok := s.RootModule().Resources[resourceName]
+		if !ok {
+			return fmt.Errorf("resource %s not found in state", resourceName)
+		}
+		config := acctest.GoogleProviderConfig(t)
+		baseURL, err := tpgresource.ReplaceVarsForTest(config, rs, transport_tpg.BaseUrl(vertexai.Product, config)+"{{"projects/{{project}}/locations/{{region}}/reasoningEngines/{{name}}"}}")
+		if err != nil {
+			return err
+		}
+		patchURL, err := transport_tpg.AddQueryParams(baseURL, map[string]string{"updateMask": "spec.sourceCodeSpec"})
+		if err != nil {
+			return err
+		}
+
+		billingProject := config.Project
+		if config.BillingProject != "" {
+			billingProject = config.BillingProject
+		}
+		project := rs.Primary.Attributes["project"]
+		if project == "" {
+			project = config.Project
+		}
+		region := rs.Primary.Attributes["region"]
+
+		body := map[string]interface{}{
+			"spec": map[string]interface{}{
+				"sourceCodeSpec": map[string]interface{}{
+					"inlineSource": map[string]interface{}{
+						"sourceArchive": sourceArchive,
+					},
+					"pythonSpec": map[string]interface{}{
+						"entrypointModule": "simple_agent",
+						"entrypointObject": "gen_a",
+						"requirementsFile": "./requirements.txt",
+						"version":          pythonVersion,
+					},
+				},
+			},
+		}
+
+		res, err := transport_tpg.SendRequest(transport_tpg.SendRequestOptions{
+			Config:    config,
+			Method:    "PATCH",
+			Project:   billingProject,
+			RawURL:    patchURL,
+			UserAgent: config.UserAgent,
+			Body:      body,
+			Timeout:   20 * time.Minute,
+		})
+		if err != nil {
+			return fmt.Errorf("out-of-band PATCH %s failed: %w", patchURL, err)
+		}
+
+		return vertexai.VertexAIOperationWaitTime(config, res, project, region, "Out-of-band updating ReasoningEngine sourceCodeSpec", config.UserAgent, 20*time.Minute)
+	}
+}
+
+func testAccCheckVertexAIReasoningEngineLivePythonSpec(t *testing.T, resourceName, wantObject, wantVersion string) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		rs, ok := s.RootModule().Resources[resourceName]
+		if !ok {
+			return fmt.Errorf("resource %s not found in state", resourceName)
+		}
+		config := acctest.GoogleProviderConfig(t)
+		url, err := tpgresource.ReplaceVarsForTest(config, rs, transport_tpg.BaseUrl(vertexai.Product, config)+"{{"projects/{{project}}/locations/{{region}}/reasoningEngines/{{name}}"}}")
+		if err != nil {
+			return err
+		}
+		billingProject := config.Project
+		if config.BillingProject != "" {
+			billingProject = config.BillingProject
+		}
+		res, err := transport_tpg.SendRequest(transport_tpg.SendRequestOptions{
+			Config:    config,
+			Method:    "GET",
+			Project:   billingProject,
+			RawURL:    url,
+			UserAgent: config.UserAgent,
+		})
+		if err != nil {
+			return fmt.Errorf("GET %s failed: %w", url, err)
+		}
+
+		spec, _ := res["spec"].(map[string]interface{})
+		srcSpec, _ := spec["sourceCodeSpec"].(map[string]interface{})
+		pySpec, _ := srcSpec["pythonSpec"].(map[string]interface{})
+		if gotObj, _ := pySpec["entrypointObject"].(string); gotObj != wantObject {
+			return fmt.Errorf("live spec.sourceCodeSpec.pythonSpec.entrypointObject = %q, want %q (full pythonSpec: %#v)", gotObj, wantObject, pySpec)
+		}
+		if gotVer, _ := pySpec["version"].(string); gotVer != wantVersion {
+			return fmt.Errorf("live spec.sourceCodeSpec.pythonSpec.version = %q, want %q (full pythonSpec: %#v)", gotVer, wantVersion, pySpec)
+		}
+		return nil
+	}
+}
+
+func testAccCheckVertexAIReasoningEngineQueryOutput(t *testing.T, resourceName, wantOutput string) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		rs, ok := s.RootModule().Resources[resourceName]
+		if !ok {
+			return fmt.Errorf("resource %s not found in state", resourceName)
+		}
+		config := acctest.GoogleProviderConfig(t)
+		url, err := tpgresource.ReplaceVarsForTest(config, rs, transport_tpg.BaseUrl(vertexai.Product, config)+"{{"projects/{{project}}/locations/{{region}}/reasoningEngines/{{name}}:query"}}")
+		if err != nil {
+			return err
+		}
+		billingProject := config.Project
+		if config.BillingProject != "" {
+			billingProject = config.BillingProject
+		}
+		res, err := transport_tpg.SendRequest(transport_tpg.SendRequestOptions{
+			Config:    config,
+			Method:    "POST",
+			Project:   billingProject,
+			RawURL:    url,
+			UserAgent: config.UserAgent,
+			Body: map[string]interface{}{
+				"classMethod": "query",
+			},
+		})
+		if err != nil {
+			return fmt.Errorf("POST %s failed: %w", url, err)
+		}
+		got, _ := res["output"].(string)
+		if got != wantOutput {
+			return fmt.Errorf("live :query output = %q, want %q (full response: %#v)", got, wantOutput, res)
+		}
+		return nil
+	}
+}
+
+func testAccVertexAIReasoningEngine_partialUpdateStep1(context map[string]interface{}) string {
+	return acctest.Nprintf(`
+resource "google_vertex_ai_reasoning_engine" "reasoning_engine" {
+  display_name = "tf-test-re-partial-%{random_suffix}"
+  description  = "Verify partial spec updates preserve out-of-band source deployments"
+  region       = "us-central1"
+
+  spec {
+    deployment_spec {
+      min_instances = 1
+    }
+
+    source_code_spec {
+      inline_source {
+        source_archive = "%{source_archive_v1}"
+      }
+
+      python_spec {
+        entrypoint_module = "simple_agent"
+        entrypoint_object = "gen_a"
+        requirements_file = "./requirements.txt"
+        version           = "3.11"
+      }
+    }
+  }
+
+  lifecycle {
+    ignore_changes = [spec[0].source_code_spec]
+  }
+}
+`, context)
+}
+
+func testAccVertexAIReasoningEngine_partialUpdateStep2(context map[string]interface{}) string {
+	return acctest.Nprintf(`
+resource "google_vertex_ai_reasoning_engine" "reasoning_engine" {
+  display_name = "tf-test-re-partial-%{random_suffix}"
+  description  = "Verify partial spec updates preserve out-of-band source deployments"
+  region       = "us-central1"
+
+  spec {
+    deployment_spec {
+      min_instances = 2
+
+      env {
+        name  = "STEP"
+        value = "2"
+      }
+    }
+
+    source_code_spec {
+      inline_source {
+        source_archive = "%{source_archive_v1}"
+      }
+
+      python_spec {
+        entrypoint_module = "simple_agent"
+        entrypoint_object = "gen_a"
+        requirements_file = "./requirements.txt"
+        version           = "3.11"
+      }
+    }
+  }
+
+  lifecycle {
+    ignore_changes = [spec[0].source_code_spec]
+  }
+}
+`, context)
+}
+
+func testAccVertexAIReasoningEngine_partialUpdateStep3(context map[string]interface{}) string {
+	return acctest.Nprintf(`
+resource "google_vertex_ai_reasoning_engine" "reasoning_engine" {
+  display_name = "tf-test-re-partial-%{random_suffix}"
+  description  = "Verify partial spec updates preserve out-of-band source deployments"
+  region       = "us-central1"
+
+  spec {
+    deployment_spec {
+      min_instances = 2
+
+      env {
+        name  = "STEP"
+        value = "2"
+      }
+    }
+
+    source_code_spec {
+      inline_source {
+        source_archive = "%{source_archive_v1}"
+      }
+
+      python_spec {
+        entrypoint_module = "simple_agent"
+        entrypoint_object = "gen_b"
+        requirements_file = "./requirements.txt"
+        version           = "3.12"
+      }
+    }
+  }
+
+  lifecycle {
+    ignore_changes = [spec[0].source_code_spec[0].inline_source]
   }
 }
 `, context)
