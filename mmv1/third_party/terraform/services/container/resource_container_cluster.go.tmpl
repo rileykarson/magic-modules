@@ -48,7 +48,7 @@ func validateDuration(v interface{}, k string) (ws []string, errors []error) {
 }
 
 var (
-	instanceGroupManagerURL = regexp.MustCompile(fmt.Sprintf("projects/(%s)/zones/([a-z0-9-]*)/instanceGroupManagers/([^/]*)", verify.ProjectRegex))
+	instanceGroupManagerURL = regexp.MustCompile(fmt.Sprintf("projects/(%s)/zones/([a-z0-9-]+)/instanceGroupManagers/([^/?#\\s]+)$", verify.ProjectRegex))
 
 	masterAuthorizedNetworksConfig = &schema.Resource{
 		Schema: map[string]*schema.Schema{
@@ -3700,6 +3700,7 @@ func resourceContainerClusterCreate(d *schema.ResourceData, meta interface{}) er
 				return fmt.Errorf("Error while waiting to delete default node pool: %w", err)
 			}
 		}
+		npCache.remove(parent)
 	}
 
 	if needUpdateAfterCreate {
@@ -5062,6 +5063,7 @@ func resourceContainerClusterUpdate(d *schema.ResourceData, meta interface{}) er
 					if err := updateF(); err != nil {
 						return err
 					}
+					npCache.remove(fmt.Sprintf("%s/nodePools/%s", containerClusterFullName(project, location, clusterName), "default-pool"))
 					log.Printf("[INFO] GKE cluster %s: default node pool has been updated to %s", d.Id(),
 						desiredNodeVersion)
 					foundDefault = true
@@ -5429,6 +5431,7 @@ func resourceContainerClusterUpdate(d *schema.ResourceData, meta interface{}) er
 				return fmt.Errorf("Error deleting default node pool: %w", err)
 			}
 		}
+		npCache.remove(name)
 	}
 
 	if d.HasChange("resource_usage_export_config") {

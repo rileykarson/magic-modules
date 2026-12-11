@@ -2,9 +2,9 @@ package container
 
 import (
 	"context"
-	"os"
 	"fmt"
 	"log"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -29,9 +29,17 @@ import (
 
 var clusterIdRegex = regexp.MustCompile("projects/(?P<project>[^/]+)/locations/(?P<location>[^/]+)/clusters/(?P<name>[^/]+)")
 
+type nodePoolClusterKey struct {
+	project  string
+	location string
+	cluster  string
+}
+
 type nodePoolWithUpdateTime struct {
-	nodePool   *container.NodePool
-	updateTime time.Time
+	nodePool      *container.NodePool
+	clusterKey    nodePoolClusterKey
+	hasClusterKey bool
+	updateTime    time.Time
 }
 
 type nodePoolCache struct {
@@ -44,57 +52,129 @@ func (nodePoolCache *nodePoolCache) get(nodePool string) (*container.NodePool, e
 	nodePoolCache.mutex.RLock()
 	defer nodePoolCache.mutex.RUnlock()
 	np, ok := nodePoolCache.nodePools[nodePool]
-	if !ok {
+	if !ok || np == nil || np.nodePool == nil {
 		return nil, fmt.Errorf("NodePool %q was not found", nodePool)
 	}
-	return np.nodePool, nil
+	cp := *np.nodePool
+	return &cp, nil
+}
+
+func (nodePoolCache *nodePoolCache) getOrRefresh(d *schema.ResourceData, config *transport_tpg.Config, userAgent string, nodePoolInfo *NodePoolInformation, name string) (*container.NodePool, bool, error) {
+	nodePoolCache.mutex.Lock()
+	defer nodePoolCache.mutex.Unlock()
+
+	if err := nodePoolCache.refreshIfNeededLocked(d, config, userAgent, nodePoolInfo, name); err != nil {
+		return nil, false, err
+	}
+	np, ok := nodePoolCache.nodePools[nodePoolInfo.fullyQualifiedName(name)]
+	if !ok || np == nil || np.nodePool == nil {
+		return nil, false, nil
+	}
+	cp := *np.nodePool
+	return &cp, true, nil
 }
 
 func (nodePoolCache *nodePoolCache) refreshIfNeeded(d *schema.ResourceData, config *transport_tpg.Config, userAgent string, nodePoolInfo *NodePoolInformation, name string) error {
 	nodePoolCache.mutex.Lock()
 	defer nodePoolCache.mutex.Unlock()
 
+	return nodePoolCache.refreshIfNeededLocked(d, config, userAgent, nodePoolInfo, name)
+}
+
+func (nodePoolCache *nodePoolCache) refreshIfNeededLocked(d *schema.ResourceData, config *transport_tpg.Config, userAgent string, nodePoolInfo *NodePoolInformation, name string) error {
+	if nodePoolInfo == nil {
+		return fmt.Errorf("nodePoolInfo cannot be nil")
+	}
+
 	if !nodePoolCache.needsRefresh(nodePoolInfo.fullyQualifiedName(name)) {
 		return nil
 	}
 
-	parent := fmt.Sprintf("projects/%s/locations/%s/clusters/%s", nodePoolInfo.project, nodePoolInfo.location, nodePoolInfo.cluster)
-	clusterNodePoolsListCall := NewClient(config, userAgent).Projects.Locations.Clusters.NodePools.List(parent)
-	if config.UserProjectOverride {
+	if config == nil {
+		return fmt.Errorf("Error reading NodePools from cluster %q: config is nil", nodePoolInfo.cluster)
+	}
+
+	client := NewClient(config, userAgent)
+	if client == nil {
+		return fmt.Errorf("Error creating container client for cluster %q", nodePoolInfo.cluster)
+	}
+
+	parent := nodePoolInfo.parent()
+	clusterNodePoolsListCall := client.Projects.Locations.Clusters.NodePools.List(parent)
+	if config.UserProjectOverride && nodePoolInfo.project != "" {
 		clusterNodePoolsListCall.Header().Add("X-Goog-User-Project", nodePoolInfo.project)
 	}
 	listNodePoolsResponse, err := clusterNodePoolsListCall.Do()
 	if err != nil {
+		if transport_tpg.IsGoogleApiErrorWithCode(err, 404) {
+			// Prune all cached pools for the deleted cluster before returning so
+			// subsequent lookups do not serve stale entries.
+			nodePoolCache.pruneClusterLocked(nodePoolInfo, nil)
+			if d == nil {
+				log.Printf("[WARN] Removing NodePools from cluster %q because it's gone", nodePoolInfo.cluster)
+				return nil
+			}
+		}
 		return transport_tpg.HandleNotFoundError(err, d, fmt.Sprintf("NodePools from cluster %q", nodePoolInfo.cluster))
 	}
 
 	updateTime := time.Now()
-	listed := make(map[string]bool, len(listNodePoolsResponse.NodePools))
-	for _, nodePool := range listNodePoolsResponse.NodePools {
+	var nodePools []*container.NodePool
+	if listNodePoolsResponse != nil {
+		nodePools = listNodePoolsResponse.NodePools
+	}
+	if nodePoolCache.nodePools == nil {
+		nodePoolCache.nodePools = make(map[string]*nodePoolWithUpdateTime, len(nodePools))
+	}
+	clusterKey := nodePoolInfo.clusterKey()
+	listed := make(map[string]bool, len(nodePools))
+	for _, nodePool := range nodePools {
+		if nodePool == nil {
+			continue
+		}
 		key := nodePoolInfo.fullyQualifiedName(nodePool.Name)
 		listed[key] = true
 		nodePoolCache.nodePools[key] = &nodePoolWithUpdateTime{
-			nodePool:  nodePool,
-			updateTime: updateTime,
+			nodePool:      nodePool,
+			clusterKey:    clusterKey,
+			hasClusterKey: true,
+			updateTime:    updateTime,
 		}
 	}
 	// Drop cached node pools of this cluster that the API no longer lists, such as
 	// pools deleted outside Terraform, so reads do not keep finding them.
-	clusterPrefix := nodePoolInfo.fullyQualifiedName("")
-	for key := range nodePoolCache.nodePools {
-		if strings.HasPrefix(key, clusterPrefix) && !listed[key] {
-			delete(nodePoolCache.nodePools, key)
-		}
-	}
+	nodePoolCache.pruneClusterLocked(nodePoolInfo, listed)
 	return nil
 }
 
+func (nodePoolCache *nodePoolCache) pruneClusterLocked(nodePoolInfo *NodePoolInformation, listed map[string]bool) {
+	targetCluster := nodePoolInfo.clusterKey()
+	clusterPrefix := nodePoolInfo.fullyQualifiedName("")
+	for key, entry := range nodePoolCache.nodePools {
+		if listed[key] {
+			continue
+		}
+		if entry != nil && entry.hasClusterKey {
+			if entry.clusterKey == targetCluster {
+				delete(nodePoolCache.nodePools, key)
+			}
+			continue
+		}
+		if strings.HasPrefix(key, clusterPrefix) && !strings.Contains(strings.TrimPrefix(key, clusterPrefix), "/") {
+			delete(nodePoolCache.nodePools, key)
+		}
+	}
+}
+
 func (nodePoolCache *nodePoolCache) needsRefresh(nodePool string) bool {
-	np, ok := nodePoolCache.nodePools[nodePool]
-	if !ok {
+	if nodePoolCache.ttl <= 0 {
 		return true
 	}
-	return time.Since(np.updateTime) > nodePoolCache.ttl
+	np, ok := nodePoolCache.nodePools[nodePool]
+	if !ok || np == nil {
+		return true
+	}
+	return time.Since(np.updateTime) >= nodePoolCache.ttl
 }
 
 func (nodePoolCache *nodePoolCache) remove(nodePool string) {
@@ -114,34 +194,91 @@ type instanceGroupManagerCache struct {
 	mutex                 sync.RWMutex
 }
 
+func cloneJSONValue(v interface{}) interface{} {
+	switch val := v.(type) {
+	case map[string]interface{}:
+		if val == nil {
+			return nil
+		}
+		cp := make(map[string]interface{}, len(val))
+		for k, elem := range val {
+			cp[k] = cloneJSONValue(elem)
+		}
+		return cp
+	case []interface{}:
+		if val == nil {
+			return nil
+		}
+		cp := make([]interface{}, len(val))
+		for i, elem := range val {
+			cp[i] = cloneJSONValue(elem)
+		}
+		return cp
+	default:
+		return v
+	}
+}
+
+func cloneIGMMap(m map[string]interface{}) map[string]interface{} {
+	if m == nil {
+		return nil
+	}
+	return cloneJSONValue(m).(map[string]interface{})
+}
+
 func (instanceGroupManagerCache *instanceGroupManagerCache) get(fullyQualifiedName string) (map[string]interface{}, bool) {
 	instanceGroupManagerCache.mutex.RLock()
 	defer instanceGroupManagerCache.mutex.RUnlock()
 	igm, ok := instanceGroupManagerCache.instanceGroupManagers[fullyQualifiedName]
-	if !ok {
+	if !ok || igm == nil {
 		return nil, false
 	}
-	return igm.instanceGroupManager, true
+	return cloneIGMMap(igm.instanceGroupManager), true
+}
+
+func (instanceGroupManagerCache *instanceGroupManagerCache) getOrRefresh(d *schema.ResourceData, config *transport_tpg.Config, userAgent string, npName string, igmUrl string) (map[string]interface{}, bool, error) {
+	instanceGroupManagerCache.mutex.Lock()
+	defer instanceGroupManagerCache.mutex.Unlock()
+
+	matches, err := instanceGroupManagerCache.refreshIfNeededLocked(d, config, userAgent, npName, igmUrl)
+	if err != nil {
+		return nil, false, err
+	}
+	igm, ok := instanceGroupManagerCache.instanceGroupManagers[matches[0]]
+	if !ok || igm == nil {
+		return nil, false, nil
+	}
+	return cloneIGMMap(igm.instanceGroupManager), true, nil
 }
 
 func (instanceGroupManagerCache *instanceGroupManagerCache) refreshIfNeeded(d *schema.ResourceData, config *transport_tpg.Config, userAgent string, npName string, igmUrl string) error {
 	instanceGroupManagerCache.mutex.Lock()
 	defer instanceGroupManagerCache.mutex.Unlock()
 
+	_, err := instanceGroupManagerCache.refreshIfNeededLocked(d, config, userAgent, npName, igmUrl)
+	return err
+}
+
+func (instanceGroupManagerCache *instanceGroupManagerCache) refreshIfNeededLocked(_ *schema.ResourceData, config *transport_tpg.Config, userAgent string, npName string, igmUrl string) ([]string, error) {
 	matches := instanceGroupManagerURL.FindStringSubmatch(igmUrl)
 	if len(matches) < 4 {
-		return fmt.Errorf("Error reading instance group manager URL %q", igmUrl)
+		return nil, fmt.Errorf("Error reading instance group manager URL %q", igmUrl)
 	}
 
 	if !instanceGroupManagerCache.needsRefresh(matches[0]) {
-		return nil
+		return matches, nil
 	}
 
-    updateTime := time.Now()
+	if config == nil {
+		return nil, fmt.Errorf("Error reading InstanceGroupManagers for node pool %q: config is nil", npName)
+	}
+
 	project := matches[1]
 	zone := matches[2]
 	computeBasePath := transport_tpg.BaseUrl(registry.GetProduct("compute"), config)
 	baseUrl := fmt.Sprintf("%sprojects/%s/zones/%s/instanceGroupManagers", computeBasePath, project, zone)
+	var pages []map[string]interface{}
+	seenTokens := make(map[string]struct{})
 	pageToken := ""
 	for {
 		url := baseUrl
@@ -149,7 +286,7 @@ func (instanceGroupManagerCache *instanceGroupManagerCache) refreshIfNeeded(d *s
 			var err error
 			url, err = transport_tpg.AddQueryParams(baseUrl, map[string]string{"pageToken": pageToken})
 			if err != nil {
-				return err
+				return nil, err
 			}
 		}
 		res, err := transport_tpg.SendRequest(transport_tpg.SendRequestOptions{
@@ -160,48 +297,84 @@ func (instanceGroupManagerCache *instanceGroupManagerCache) refreshIfNeeded(d *s
 			UserAgent: userAgent,
 		})
 		if err != nil {
-			return transport_tpg.HandleNotFoundError(err, d, fmt.Sprintf("InstanceGroupManagers for node pool %q", npName))
+			// Do not call HandleNotFoundError with d: a Compute 404 must not clear
+			// the live GKE node pool or cluster ID from Terraform state.
+			return nil, fmt.Errorf("Error reading InstanceGroupManagers for node pool %q: %w", npName, err)
 		}
-		if err := instanceGroupManagerCache.processList(updateTime)(res); err != nil {
-			return err
-		}
+		pages = append(pages, res)
 		token, ok := res["nextPageToken"].(string)
 		if !ok || token == "" {
 			break
 		}
+		if _, seen := seenTokens[token]; seen {
+			return nil, fmt.Errorf("Error reading InstanceGroupManagers for node pool %q: repeated pagination token %q", npName, token)
+		}
+		seenTokens[token] = struct{}{}
 		pageToken = token
 	}
-	return nil
+
+	// Commit all pages atomically after pagination completes and anchor TTL to
+	// completion time so slow refreshes do not immediately expire.
+	updateTime := time.Now()
+	listed := make(map[string]bool)
+	for _, page := range pages {
+		for key := range instanceGroupManagerCache.processList(updateTime, project, zone, page) {
+			listed[key] = true
+		}
+	}
+	zonePrefix := fmt.Sprintf("projects/%s/zones/%s/instanceGroupManagers/", project, zone)
+	for key := range instanceGroupManagerCache.instanceGroupManagers {
+		if strings.HasPrefix(key, zonePrefix) && !listed[key] {
+			delete(instanceGroupManagerCache.instanceGroupManagers, key)
+		}
+	}
+	return matches, nil
 }
 
-func (instanceGroupManagerCache *instanceGroupManagerCache) processList(updateTime time.Time) func(map[string]interface{}) error {
-    return func(igmList map[string]interface{}) error {
-        rawItems, ok := igmList["items"].([]interface{})
-        if !ok {
-            return nil
-        }
-        for _, raw := range rawItems {
-            instanceGroupManager, ok := raw.(map[string]interface{})
-            if !ok {
-                continue
-            }
-            selfLink, _ := instanceGroupManager["selfLink"].(string)
-            fullyQualifiedName := instanceGroupManagerURL.FindString(selfLink)
-            instanceGroupManagerCache.instanceGroupManagers[fullyQualifiedName] = &instanceGroupManagerWithUpdateTime{
-                instanceGroupManager: instanceGroupManager,
-                updateTime:           updateTime,
-            }
-        }
-        return nil
-    }
+func (instanceGroupManagerCache *instanceGroupManagerCache) processList(updateTime time.Time, expectedProject, expectedZone string, igmList map[string]interface{}) map[string]bool {
+	listed := make(map[string]bool)
+	rawItems, ok := igmList["items"].([]interface{})
+	if !ok {
+		return listed
+	}
+	if instanceGroupManagerCache.instanceGroupManagers == nil {
+		instanceGroupManagerCache.instanceGroupManagers = make(map[string]*instanceGroupManagerWithUpdateTime)
+	}
+	for _, raw := range rawItems {
+		instanceGroupManager, ok := raw.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		selfLink, _ := instanceGroupManager["selfLink"].(string)
+		matches := instanceGroupManagerURL.FindStringSubmatch(selfLink)
+		if len(matches) < 4 {
+			continue
+		}
+		if expectedProject != "" && matches[1] != expectedProject {
+			continue
+		}
+		if expectedZone != "" && matches[2] != expectedZone {
+			continue
+		}
+		key := matches[0]
+		listed[key] = true
+		instanceGroupManagerCache.instanceGroupManagers[key] = &instanceGroupManagerWithUpdateTime{
+			instanceGroupManager: instanceGroupManager,
+			updateTime:           updateTime,
+		}
+	}
+	return listed
 }
 
 func (instanceGroupManagerCache *instanceGroupManagerCache) needsRefresh(fullyQualifiedName string) bool {
-	igm, ok := instanceGroupManagerCache.instanceGroupManagers[fullyQualifiedName]
-	if !ok {
+	if instanceGroupManagerCache.ttl <= 0 {
 		return true
 	}
-	return time.Since(igm.updateTime) > instanceGroupManagerCache.ttl
+	igm, ok := instanceGroupManagerCache.instanceGroupManagers[fullyQualifiedName]
+	if !ok || igm == nil {
+		return true
+	}
+	return time.Since(igm.updateTime) >= instanceGroupManagerCache.ttl
 }
 
 // invalidateItem removes a specific Instance Group Manager from the cache by its URL.
@@ -214,6 +387,16 @@ func (instanceGroupManagerCache *instanceGroupManagerCache) invalidateItem(igmUr
 	matches := instanceGroupManagerURL.FindStringSubmatch(igmUrl)
 	if len(matches) >= 4 {
 		delete(instanceGroupManagerCache.instanceGroupManagers, matches[0])
+	}
+}
+
+func invalidateNodePoolIGMCache(d *schema.ResourceData, prefix string) {
+	if urls, ok := d.GetOk(prefix + "instance_group_urls"); ok {
+		for _, u := range urls.([]interface{}) {
+			if url, ok := u.(string); ok && url != "" {
+				igmCache.invalidateItem(url)
+			}
+		}
 	}
 }
 
@@ -852,13 +1035,29 @@ type NodePoolInformation struct {
 	cluster  string
 }
 
+func encodePathSegment(s string) string {
+	if !strings.ContainsAny(s, "%/") {
+		return s
+	}
+	s = strings.ReplaceAll(s, "%", "%25")
+	return strings.ReplaceAll(s, "/", "%2F")
+}
+
+func (nodePoolInformation *NodePoolInformation) clusterKey() nodePoolClusterKey {
+	return nodePoolClusterKey{
+		project:  nodePoolInformation.project,
+		location: nodePoolInformation.location,
+		cluster:  nodePoolInformation.cluster,
+	}
+}
+
 func (nodePoolInformation *NodePoolInformation) fullyQualifiedName(nodeName string) string {
 	return fmt.Sprintf(
 		"projects/%s/locations/%s/clusters/%s/nodePools/%s",
-		nodePoolInformation.project,
-		nodePoolInformation.location,
-		nodePoolInformation.cluster,
-		nodeName,
+		encodePathSegment(nodePoolInformation.project),
+		encodePathSegment(nodePoolInformation.location),
+		encodePathSegment(nodePoolInformation.cluster),
+		encodePathSegment(nodeName),
 	)
 }
 
@@ -996,6 +1195,7 @@ func resourceContainerNodePoolCreate(d *schema.ResourceData, meta interface{}) e
 		select {
 		case <-config.Context.Done():
 			log.Printf("[DEBUG] Persisting %s so this operation can be resumed \n", operation.Name)
+			npCache.remove(nodePoolInfo.fullyQualifiedName(name))
 			if err := d.Set("operation", operation.Name); err != nil {
 				return fmt.Errorf("Error setting operation: %s", err)
 			}
@@ -1014,6 +1214,8 @@ func resourceContainerNodePoolCreate(d *schema.ResourceData, meta interface{}) e
 	}
 
 	log.Printf("[INFO] GKE NodePool %s has been created", nodePool.Name)
+
+	npCache.remove(nodePoolInfo.fullyQualifiedName(name))
 
 	if err = resourceContainerNodePoolRead(d, meta); err != nil {
 		return err
@@ -1063,11 +1265,11 @@ func resourceContainerNodePoolRead(d *schema.ResourceData, meta interface{}) err
 
 	name := getNodePoolName(d.Id())
 
-	if err := npCache.refreshIfNeeded(d, config, userAgent, nodePoolInfo, name); err != nil {
-	  return err
-	}
-	nodePool, err := npCache.get(nodePoolInfo.fullyQualifiedName(name))
+	nodePool, found, err := npCache.getOrRefresh(d, config, userAgent, nodePoolInfo, name)
 	if err != nil {
+		return err
+	}
+	if !found {
 		log.Printf("[WARN] Removing %s because it's gone", fmt.Sprintf("NodePool %q from cluster %q", name, nodePoolInfo.cluster))
 		d.SetId("")
 		return nil
@@ -1144,6 +1346,10 @@ func resourceContainerNodePoolDelete(d *schema.ResourceData, meta interface{}) e
 	}
 
 	name := getNodePoolName(d.Id())
+	defer func() {
+		npCache.remove(nodePoolInfo.fullyQualifiedName(name))
+		invalidateNodePoolIGMCache(d, "")
+	}()
 
 	_, _, err = containerNodePoolAwaitRestingState(config, nodePoolInfo.fullyQualifiedName(name), nodePoolInfo.project, userAgent, d.Timeout(schema.TimeoutDelete))
 	if err != nil {
@@ -1204,8 +1410,6 @@ func resourceContainerNodePoolDelete(d *schema.ResourceData, meta interface{}) e
 
 	d.SetId("")
 
-	npCache.remove(nodePoolInfo.fullyQualifiedName(name))
-
 	return nil
 }
 
@@ -1222,11 +1426,11 @@ func resourceContainerNodePoolExists(d *schema.ResourceData, meta interface{}) (
 	}
 
 	name := getNodePoolName(d.Id())
-	if err := npCache.refreshIfNeeded(d, config, userAgent, nodePoolInfo, name); err != nil {
-        return false, err
-	}
-	_, err = npCache.get(nodePoolInfo.fullyQualifiedName(name))
+	_, found, err := npCache.getOrRefresh(d, config, userAgent, nodePoolInfo, name)
 	if err != nil {
+		return false, err
+	}
+	if !found {
 		log.Printf("[WARN] Removing %s because it's gone", fmt.Sprintf("NodePool %q from cluster %q", name, nodePoolInfo.cluster))
 		d.SetId("")
 		return false, nil
@@ -1606,26 +1810,31 @@ func flattenNodePool(d *schema.ResourceData, config *transport_tpg.Config, np *c
 			if len(matches) < 4 {
 				return nil, fmt.Errorf("Error reading instance group manage URL '%q'", url)
 			}
-			if strings.HasPrefix("gk3", matches[3]) {
+			if strings.HasPrefix(matches[3], "gk3") {
 				// IGM is autopilot so we know it will not be found, skip it
 				continue
 			}
-			if err := igmCache.refreshIfNeeded(d, config, userAgent, np.Name, url); err != nil {
+			igm, ok, err := igmCache.getOrRefresh(d, config, userAgent, np.Name, url)
+			if err != nil {
 				return nil, err
 			}
-			igm, ok := igmCache.get(matches[0])
 			if !ok {
 				// The IGM URL is stale; don't include it
 				continue
 			}
-			targetSize, ok := igm["targetSize"].(float64)
-			if !ok {
-				return nil, fmt.Errorf("targetSize field is missing or not a number in instance group manager %q", matches[0])
+			var targetSize float64
+			if rawTargetSize, exists := igm["targetSize"]; exists && rawTargetSize != nil {
+				var ok bool
+				targetSize, ok = rawTargetSize.(float64)
+				if !ok {
+					return nil, fmt.Errorf("targetSize field is not a number in instance group manager %q", matches[0])
+				}
 			}
 			size += int(targetSize)
 			igmUrls = append(igmUrls, url)
-			instanceGroup, _ := igm["instanceGroup"].(string)
-			managedIgmUrls = append(managedIgmUrls, instanceGroup)
+			if instanceGroup, ok := igm["instanceGroup"].(string); ok && instanceGroup != "" {
+				managedIgmUrls = append(managedIgmUrls, instanceGroup)
+			}
 		}
 		if len(igmUrls) > 0 {
 			nodeCount = size / len(igmUrls)
@@ -1878,6 +2087,9 @@ func expandNodeNetworkConfig(v interface{}) *container.NodeNetworkConfig {
 func nodePoolUpdate(d *schema.ResourceData, meta interface{}, nodePoolInfo *NodePoolInformation, prefix string, timeout time.Duration) error {
 	config := meta.(*transport_tpg.Config)
 	name := d.Get(prefix + "name").(string)
+	if name == "" && prefix == "" {
+		name = getNodePoolName(d.Id())
+	}
 
 	userAgent, err :=  tpgresource.GenerateUserAgentString(d, config.UserAgent)
 	if err != nil {
@@ -1888,7 +2100,19 @@ func nodePoolUpdate(d *schema.ResourceData, meta interface{}, nodePoolInfo *Node
 	// Nodepool write-lock will be acquired when update function is called.
 	npLockKey := nodePoolInfo.nodePoolLockKey(name)
 
+	updated := false
+	defer func() {
+		if !updated {
+			return
+		}
+		if name != "" {
+			npCache.remove(nodePoolInfo.fullyQualifiedName(name))
+		}
+		invalidateNodePoolIGMCache(d, prefix)
+	}()
+
 	if d.HasChange(prefix + "autoscaling") {
+		updated = true
 		update := &container.ClusterUpdate{
 			DesiredNodePoolId: name,
 		}
@@ -1937,12 +2161,14 @@ func nodePoolUpdate(d *schema.ResourceData, meta interface{}, nodePoolInfo *Node
 	}
 
 	if d.HasChange(prefix + "node_config") {
+		updated = true
 		if err := nodePoolNodeConfigUpdate(d, config, nodePoolInfo, prefix, name, timeout); err != nil {
 			return err
 		}
 	}
 
 	if d.HasChange(prefix + "node_count") {
+		updated = true
 		newSize := int64(d.Get(prefix + "node_count").(int))
 		req := &container.SetNodePoolSizeRequest{
 			NodeCount: newSize,
@@ -1967,15 +2193,11 @@ func nodePoolUpdate(d *schema.ResourceData, meta interface{}, nodePoolInfo *Node
 		if err := retryWhileIncompatibleOperation(timeout, npLockKey, updateF); err != nil {
 				return err
 		}
-		if urls, ok := d.GetOk(prefix + "instance_group_urls"); ok {
-			for _, u := range urls.([]interface{}) {
-				igmCache.invalidateItem(u.(string))
-			}
-		}
 		log.Printf("[INFO] GKE node pool %s size has been updated to %d", name, newSize)
 	}
 
 	if d.HasChange(prefix + "management") {
+		updated = true
 		management := &container.NodeManagement{}
 		if v, ok := d.GetOk(prefix + "management"); ok && len(v.([]interface{})) > 0 && v.([]interface{})[0] != nil {
 			managementConfig := v.([]interface{})[0].(map[string]interface{})
@@ -2011,6 +2233,7 @@ func nodePoolUpdate(d *schema.ResourceData, meta interface{}, nodePoolInfo *Node
 	}
 
 	if d.HasChange(prefix + "version") {
+		updated = true
 		req := &container.UpdateNodePoolRequest{
 			NodePoolId:  name,
 			NodeVersion: d.Get(prefix + "version").(string),
@@ -2038,6 +2261,7 @@ func nodePoolUpdate(d *schema.ResourceData, meta interface{}, nodePoolInfo *Node
 	}
 
 	if d.HasChange(prefix + "node_locations") {
+		updated = true
 		req := &container.UpdateNodePoolRequest{
 			Locations: tpgresource.ConvertStringSet(d.Get(prefix + "node_locations").(*schema.Set)),
 		}
@@ -2063,6 +2287,7 @@ func nodePoolUpdate(d *schema.ResourceData, meta interface{}, nodePoolInfo *Node
 	}
 
 	if d.HasChange(prefix + "upgrade_settings") {
+		updated = true
 		upgradeSettings := &container.UpgradeSettings{}
 		if v, ok := d.GetOk(prefix + "upgrade_settings"); ok && len(v.([]interface{})) > 0 && v.([]interface{})[0] != nil {
 			upgradeSettingsConfig := v.([]interface{})[0].(map[string]interface{})
@@ -2157,6 +2382,7 @@ func nodePoolUpdate(d *schema.ResourceData, meta interface{}, nodePoolInfo *Node
 
 	if d.HasChange(prefix + "network_config") {
 		if d.HasChange(prefix + "network_config.0.enable_private_nodes") || d.HasChange(prefix + "network_config.0.network_performance_config") {
+			updated = true
 			req := &container.UpdateNodePoolRequest{
 				NodePoolId: name,
 				NodeNetworkConfig: expandNodeNetworkConfig(d.Get(prefix + "network_config")),
@@ -2189,6 +2415,7 @@ func nodePoolUpdate(d *schema.ResourceData, meta interface{}, nodePoolInfo *Node
 	}
 
 	if d.HasChange(prefix + "node_drain_config") {
+		updated = true
 		nodeDrainConfig := &container.NodeDrainConfig{}
 		if v, ok := d.GetOk(prefix + "node_drain_config"); ok && len(v.([]interface{})) > 0 && v.([]interface{})[0] != nil {
 			nodeDrain := v.([]interface{})[0].(map[string]interface{})
@@ -2232,6 +2459,7 @@ func nodePoolUpdate(d *schema.ResourceData, meta interface{}, nodePoolInfo *Node
 	}
 
 	if d.HasChange(prefix + "maintenance_policy") {
+		updated = true
 		req := &container.UpdateNodePoolRequest{
 			NodePoolId: name,
 		}

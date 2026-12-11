@@ -3,9 +3,12 @@ package container
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -179,10 +182,10 @@ func TestUnitFlattenNodePool(t *testing.T) {
 			},
 		},
 		{
-			name: "Skip flow (ignore_node_count_changes=true) reads from state",
+			name: "Skip flow (ignore_node_count_changes=true) reads from state and invalidates cached IGM",
 			d: schema.TestResourceDataRaw(t, resourceSchema, map[string]interface{}{
 				"ignore_node_count_changes": true,
-				"node_count":              10,
+				"node_count":                10,
 			}),
 			np: &container.NodePool{
 				Name:              "pool-1",
@@ -190,7 +193,7 @@ func TestUnitFlattenNodePool(t *testing.T) {
 				InstanceGroupUrls: []string{"https://www.googleapis.com/compute/v1/projects/ci-project/zones/us-central1-a/instanceGroupManagers/gke-pool-1-grp"},
 				Locations:         []string{"us-central1-a"},
 			},
-			prepopulateCache:  false, // Cache is empty, proving we skipped the API fetch
+			prepopulateCache:  true, // Prepopulated to verify ignore_node_count_changes evicts stale IGM entries
 			expectedNodeCount: 10,
 			expectedIgmUrls: []string{
 				"https://www.googleapis.com/compute/v1/projects/ci-project/zones/us-central1-a/instanceGroupManagers/gke-pool-1-grp",
@@ -258,6 +261,12 @@ func TestUnitFlattenNodePool(t *testing.T) {
 			if diff := cmp.Diff(result["managed_instance_group_urls"], tc.expectedManagedIgmUrls); diff != "" {
 				t.Errorf("managed_instance_group_urls returned unexpected diff. +got, -want:\n%s", diff)
 			}
+
+			if tc.d.Get("ignore_node_count_changes").(bool) && tc.prepopulateCache {
+				if _, ok := igmCache.get("projects/ci-project/zones/us-central1-a/instanceGroupManagers/gke-pool-1-grp"); ok {
+					t.Errorf("expected ignore_node_count_changes=true to invalidate cached IGM entry")
+				}
+			}
 		})
 	}
 }
@@ -267,12 +276,16 @@ func TestUnitNodePoolCacheRefreshDropsDeletedNodePools(t *testing.T) {
 
 	var mu sync.Mutex
 	listed := []string{"pool-a", "pool-b"}
+	var gotMethod, gotPath, gotUserAgent string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
+		gotMethod = r.Method
+		gotPath = r.URL.Path
+		gotUserAgent = r.Header.Get("User-Agent")
 		resp := container.ListNodePoolsResponse{}
 		for _, name := range listed {
-			resp.NodePools = append(resp.NodePools, &container.NodePool{Name: name})
+			resp.NodePools = append(resp.NodePools, &container.NodePool{Name: name, Version: "1.30.0"})
 		}
 		if err := json.NewEncoder(w).Encode(resp); err != nil {
 			t.Errorf("encoding response: %v", err)
@@ -287,37 +300,75 @@ func TestUnitNodePoolCacheRefreshDropsDeletedNodePools(t *testing.T) {
 	}
 	info := &NodePoolInformation{project: "test-project", location: "us-central1", cluster: "cluster-1"}
 	otherCluster := &NodePoolInformation{project: "test-project", location: "us-central1", cluster: "cluster-2"}
+	prefixAdjacentCluster := &NodePoolInformation{project: "test-project", location: "us-central1", cluster: "cluster-10"}
+	otherProjectCluster := &NodePoolInformation{project: "other-project", location: "us-central1", cluster: "cluster-1"}
+	otherLocationCluster := &NodePoolInformation{project: "test-project", location: "us-east1", cluster: "cluster-1"}
+	slashCluster := &NodePoolInformation{project: "test-project", location: "us-central1", cluster: "cluster-1/nodePools/x"}
+
 	cache := &nodePoolCache{
 		nodePools: map[string]*nodePoolWithUpdateTime{
-			otherCluster.fullyQualifiedName("pool-b"): {nodePool: &container.NodePool{Name: "pool-b"}, updateTime: time.Now()},
+			otherCluster.fullyQualifiedName("pool-b"):          {nodePool: &container.NodePool{Name: "pool-b"}, updateTime: time.Now()},
+			prefixAdjacentCluster.fullyQualifiedName("pool-b"): {nodePool: &container.NodePool{Name: "pool-b"}, updateTime: time.Now()},
+			otherProjectCluster.fullyQualifiedName("pool-b"):   {nodePool: &container.NodePool{Name: "pool-b"}, updateTime: time.Now()},
+			otherLocationCluster.fullyQualifiedName("pool-b"):  {nodePool: &container.NodePool{Name: "pool-b"}, updateTime: time.Now()},
+			slashCluster.fullyQualifiedName("pool-b"):          {nodePool: &container.NodePool{Name: "pool-b"}, updateTime: time.Now()},
 		},
 		ttl: 0,
 	}
 	d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{})
 
-	if err := cache.refreshIfNeeded(d, config, "test", info, "pool-b"); err != nil {
+	if err := cache.refreshIfNeeded(d, config, "unit-test-ua", info, "pool-b"); err != nil {
 		t.Fatalf("refreshIfNeeded() error = %v", err)
 	}
-	if _, err := cache.get(info.fullyQualifiedName("pool-b")); err != nil {
-		t.Fatalf("get(pool-b) after first refresh error = %v", err)
+	mu.Lock()
+	method, path, ua := gotMethod, gotPath, gotUserAgent
+	mu.Unlock()
+	if method != http.MethodGet {
+		t.Errorf("HTTP method = %q, want %q", method, http.MethodGet)
+	}
+	wantPathSuffix := "/projects/test-project/locations/us-central1/clusters/cluster-1/nodePools"
+	if !strings.HasSuffix(path, wantPathSuffix) {
+		t.Errorf("HTTP path = %q, want suffix %q", path, wantPathSuffix)
+	}
+	if !strings.Contains(ua, "unit-test-ua") {
+		t.Errorf("User-Agent = %q, want to contain %q", ua, "unit-test-ua")
 	}
 
-	// pool-b is deleted outside Terraform.
+	gotB, err := cache.get(info.fullyQualifiedName("pool-b"))
+	if err != nil {
+		t.Fatalf("get(pool-b) after first refresh error = %v", err)
+	}
+	if gotB == nil || gotB.Name != "pool-b" || gotB.Version != "1.30.0" {
+		t.Fatalf("get(pool-b) = %+v, want Name=pool-b Version=1.30.0", gotB)
+	}
+
+	// pool-b is deleted outside Terraform; refreshing for sibling pool-a must also prune pool-b.
 	mu.Lock()
 	listed = []string{"pool-a"}
 	mu.Unlock()
 
-	if err := cache.refreshIfNeeded(d, config, "test", info, "pool-b"); err != nil {
+	if err := cache.refreshIfNeeded(d, config, "unit-test-ua", info, "pool-a"); err != nil {
 		t.Fatalf("refreshIfNeeded() error = %v", err)
 	}
 	if _, err := cache.get(info.fullyQualifiedName("pool-b")); err == nil {
 		t.Errorf("get(pool-b) returned a node pool that is no longer listed")
 	}
-	if _, err := cache.get(info.fullyQualifiedName("pool-a")); err != nil {
+	gotA, err := cache.get(info.fullyQualifiedName("pool-a"))
+	if err != nil {
 		t.Errorf("get(pool-a) error = %v, want the listed node pool", err)
+	} else if gotA == nil || gotA.Name != "pool-a" || gotA.Version != "1.30.0" {
+		t.Errorf("get(pool-a) = %+v, want Name=pool-a Version=1.30.0", gotA)
 	}
-	if _, err := cache.get(otherCluster.fullyQualifiedName("pool-b")); err != nil {
-		t.Errorf("get(pool-b) in another cluster error = %v, want it kept", err)
+	for label, other := range map[string]*NodePoolInformation{
+		"other cluster":           otherCluster,
+		"prefix-adjacent cluster": prefixAdjacentCluster,
+		"other project":           otherProjectCluster,
+		"other location":          otherLocationCluster,
+		"slash-injected cluster":  slashCluster,
+	} {
+		if _, err := cache.get(other.fullyQualifiedName("pool-b")); err != nil {
+			t.Errorf("get(pool-b) in %s error = %v, want it kept", label, err)
+		}
 	}
 }
 
@@ -952,4 +1003,2010 @@ func TestLinuxNodeConfigLruGenDiffSuppressPlanUnknowns(t *testing.T) {
 			t.Fatal("expected lru_gen diff suppressor to return false for unknown kernel_overrides list")
 		}
 	})
+}
+
+func TestUnitGetCacheTTL(t *testing.T) {
+	// Verify package-level caches initialized cleanly with the default TTL.
+	defaultTTL := getCacheTTL()
+	if npCache == nil || npCache.nodePools == nil {
+		t.Fatalf("global npCache was not initialized")
+	}
+	if igmCache == nil || igmCache.instanceGroupManagers == nil {
+		t.Fatalf("global igmCache was not initialized")
+	}
+	if npCache.ttl != defaultTTL {
+		t.Errorf("npCache.ttl = %v, want %v", npCache.ttl, defaultTTL)
+	}
+	if igmCache.ttl != defaultTTL {
+		t.Errorf("igmCache.ttl = %v, want %v", igmCache.ttl, defaultTTL)
+	}
+
+	cases := []struct {
+		name    string
+		vcrPath string
+		vcrMode string
+		want    time.Duration
+	}{
+		{name: "both unset", vcrPath: "", vcrMode: "", want: 5 * time.Minute},
+		{name: "only VCR_PATH set", vcrPath: "/tmp/vcr", vcrMode: "", want: 5 * time.Minute},
+		{name: "only VCR_MODE set", vcrPath: "", vcrMode: "RECORDING", want: 5 * time.Minute},
+		{name: "both VCR_PATH and VCR_MODE set", vcrPath: "/tmp/vcr", vcrMode: "RECORDING", want: 0},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("VCR_PATH", tc.vcrPath)
+			t.Setenv("VCR_MODE", tc.vcrMode)
+			if got := getCacheTTL(); got != tc.want {
+				t.Errorf("getCacheTTL() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestUnitNodePoolInformation(t *testing.T) {
+	t.Parallel()
+
+	info := &NodePoolInformation{
+		project:  "proj-alpha",
+		location: "us-west1-a",
+		cluster:  "cluster-beta",
+	}
+	if got, want := info.fullyQualifiedName("pool-gamma"), "projects/proj-alpha/locations/us-west1-a/clusters/cluster-beta/nodePools/pool-gamma"; got != want {
+		t.Errorf("fullyQualifiedName() = %q, want %q", got, want)
+	}
+	if got, want := info.parent(), "projects/proj-alpha/locations/us-west1-a/clusters/cluster-beta"; got != want {
+		t.Errorf("parent() = %q, want %q", got, want)
+	}
+	if got, want := info.nodePoolLockKey("pool-gamma"), "projects/proj-alpha/locations/us-west1-a/clusters/cluster-beta/nodePools/pool-gamma"; got != want {
+		t.Errorf("nodePoolLockKey() = %q, want %q", got, want)
+	}
+
+	// Org-scoped project IDs must remain verbatim.
+	orgInfo := &NodePoolInformation{project: "example.com:proj-1", location: "us-central1", cluster: "c1"}
+	if got, want := orgInfo.fullyQualifiedName("p1"), "projects/example.com:proj-1/locations/us-central1/clusters/c1/nodePools/p1"; got != want {
+		t.Errorf("org-scoped fullyQualifiedName() = %q, want %q", got, want)
+	}
+
+	// Slash characters in components must not cause distinct tuples to collide.
+	a := &NodePoolInformation{project: "p", location: "l", cluster: "c"}
+	b := &NodePoolInformation{project: "p", location: "l", cluster: "c/nodePools/x"}
+	if a.fullyQualifiedName("x/nodePools/y") == b.fullyQualifiedName("y") {
+		t.Errorf("distinct tuples collided on fullyQualifiedName %q", a.fullyQualifiedName("x/nodePools/y"))
+	}
+
+	extractCases := []struct {
+		name         string
+		attrs        map[string]interface{}
+		wantProject  string
+		wantLocation string
+		wantCluster  string
+	}{
+		{
+			name: "full cluster resource ID",
+			attrs: map[string]interface{}{
+				"cluster":  "projects/proj-id/locations/us-west1/clusters/my-cluster",
+				"project":  "ignored-proj",
+				"location": "ignored-loc",
+			},
+			wantProject:  "proj-id",
+			wantLocation: "us-west1",
+			wantCluster:  "my-cluster",
+		},
+		{
+			name: "full cluster HTTPS selfLink",
+			attrs: map[string]interface{}{
+				"cluster": "https://container.googleapis.com/v1/projects/proj-https/locations/europe-west1-b/clusters/cls-https",
+			},
+			wantProject:  "proj-https",
+			wantLocation: "europe-west1-b",
+			wantCluster:  "cls-https",
+		},
+		{
+			name: "short cluster name uses project and location attributes",
+			attrs: map[string]interface{}{
+				"cluster":  "short-cluster",
+				"project":  "attr-proj",
+				"location": "asia-east1-a",
+			},
+			wantProject:  "attr-proj",
+			wantLocation: "asia-east1-a",
+			wantCluster:  "short-cluster",
+		},
+	}
+
+	for _, tc := range extractCases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, tc.attrs)
+			got, err := extractNodePoolInformation(d, &transport_tpg.Config{})
+			if err != nil {
+				t.Fatalf("extractNodePoolInformation() error = %v", err)
+			}
+			if got.project != tc.wantProject || got.location != tc.wantLocation || got.cluster != tc.wantCluster {
+				t.Errorf("extractNodePoolInformation() = %+v, want {project:%q location:%q cluster:%q}",
+					got, tc.wantProject, tc.wantLocation, tc.wantCluster)
+			}
+		})
+	}
+}
+
+func TestUnitNodePoolCacheBasicOperations(t *testing.T) {
+	t.Parallel()
+
+	t.Run("get hit returns isolated copy and miss errors", func(t *testing.T) {
+		cache := &nodePoolCache{
+			nodePools: map[string]*nodePoolWithUpdateTime{
+				"k1": {nodePool: &container.NodePool{Name: "pool-1", Version: "1.29.0"}, updateTime: time.Now()},
+			},
+			ttl: 5 * time.Minute,
+		}
+		got, err := cache.get("k1")
+		if err != nil {
+			t.Fatalf("get(k1) error = %v", err)
+		}
+		if got.Name != "pool-1" || got.Version != "1.29.0" {
+			t.Fatalf("get(k1) = %+v, want pool-1/1.29.0", got)
+		}
+		got.Version = "mutated"
+		gotAgain, err := cache.get("k1")
+		if err != nil {
+			t.Fatalf("second get(k1) error = %v", err)
+		}
+		if gotAgain.Version != "1.29.0" {
+			t.Errorf("caller mutation corrupted cache: got Version=%q, want 1.29.0", gotAgain.Version)
+		}
+		if _, err := cache.get("missing"); err == nil {
+			t.Errorf("get(missing) = nil error, want not-found error")
+		}
+	})
+
+	t.Run("needsRefresh covers miss, fresh, expired, and non-positive ttl", func(t *testing.T) {
+		now := time.Now()
+		cache := &nodePoolCache{
+			nodePools: map[string]*nodePoolWithUpdateTime{
+				"fresh":   {nodePool: &container.NodePool{Name: "fresh"}, updateTime: now},
+				"expired": {nodePool: &container.NodePool{Name: "expired"}, updateTime: now.Add(-10 * time.Minute)},
+			},
+			ttl: 5 * time.Minute,
+		}
+		if !cache.needsRefresh("missing") {
+			t.Errorf("needsRefresh(missing) = false, want true")
+		}
+		if cache.needsRefresh("fresh") {
+			t.Errorf("needsRefresh(fresh) = true, want false")
+		}
+		if !cache.needsRefresh("expired") {
+			t.Errorf("needsRefresh(expired) = false, want true")
+		}
+
+		for _, ttl := range []time.Duration{0, -time.Second} {
+			zeroCache := &nodePoolCache{
+				nodePools: map[string]*nodePoolWithUpdateTime{
+					"k": {nodePool: &container.NodePool{Name: "k"}, updateTime: time.Now().Add(time.Second)},
+				},
+				ttl: ttl,
+			}
+			if !zeroCache.needsRefresh("k") {
+				t.Errorf("needsRefresh(k) with ttl=%v = false, want true", ttl)
+			}
+		}
+	})
+
+	t.Run("remove deletes target key only and releases lock", func(t *testing.T) {
+		cache := &nodePoolCache{
+			nodePools: map[string]*nodePoolWithUpdateTime{
+				"k1": {nodePool: &container.NodePool{Name: "p1"}, updateTime: time.Now()},
+				"k2": {nodePool: &container.NodePool{Name: "p2"}, updateTime: time.Now()},
+			},
+			ttl: 5 * time.Minute,
+		}
+		cache.remove("k1")
+		if _, err := cache.get("k1"); err == nil {
+			t.Errorf("get(k1) after remove() succeeded, want error")
+		}
+		if got, err := cache.get("k2"); err != nil || got.Name != "p2" {
+			t.Errorf("get(k2) after remove(k1) = (%+v, %v), want p2", got, err)
+		}
+	})
+}
+
+func TestUnitNodePoolCacheRefreshBehavior(t *testing.T) {
+	t.Parallel()
+
+	info := &NodePoolInformation{project: "proj-a", location: "us-central1", cluster: "cluster-a"}
+
+	t.Run("honors TTL and refreshes on miss", func(t *testing.T) {
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			_ = json.NewEncoder(w).Encode(&container.ListNodePoolsResponse{
+				NodePools: []*container.NodePool{
+					{Name: "pool-a", Version: "1.30.0"},
+				},
+			})
+		}))
+		defer srv.Close()
+
+		cfg := &transport_tpg.Config{
+			Client:          srv.Client(),
+			Context:         context.Background(),
+			CustomEndpoints: map[string]string{"container_custom_endpoint": srv.URL + "/v1/"},
+		}
+		cache := &nodePoolCache{nodePools: make(map[string]*nodePoolWithUpdateTime), ttl: 5 * time.Minute}
+		d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{})
+
+		if err := cache.refreshIfNeeded(d, cfg, "ua", info, "pool-a"); err != nil {
+			t.Fatalf("first refreshIfNeeded error = %v", err)
+		}
+		if err := cache.refreshIfNeeded(d, cfg, "ua", info, "pool-a"); err != nil {
+			t.Fatalf("second refreshIfNeeded error = %v", err)
+		}
+		if got := calls.Load(); got != 1 {
+			t.Errorf("HTTP calls after warm hit = %d, want 1", got)
+		}
+
+		// Requesting an uncached pool name triggers a new List call.
+		if err := cache.refreshIfNeeded(d, cfg, "ua", info, "pool-other"); err != nil {
+			t.Fatalf("third refreshIfNeeded error = %v", err)
+		}
+		if got := calls.Load(); got != 2 {
+			t.Errorf("HTTP calls after uncached pool lookup = %d, want 2", got)
+		}
+	})
+
+	t.Run("UserProjectOverride header and empty-project BillingProject fallback", func(t *testing.T) {
+		var lastHeader string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			lastHeader = r.Header.Get("X-Goog-User-Project")
+			_ = json.NewEncoder(w).Encode(&container.ListNodePoolsResponse{
+				NodePools: []*container.NodePool{
+					{Name: "pool-a"},
+				},
+			})
+		}))
+		defer srv.Close()
+
+		d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{})
+
+		// Override enabled with explicit project sends nodePoolInfo.project.
+		cfgOn := &transport_tpg.Config{
+			Client:              srv.Client(),
+			Context:             context.Background(),
+			CustomEndpoints:     map[string]string{"container_custom_endpoint": srv.URL + "/v1/"},
+			UserProjectOverride: true,
+		}
+		cache := &nodePoolCache{nodePools: make(map[string]*nodePoolWithUpdateTime), ttl: 0}
+		if err := cache.refreshIfNeeded(d, cfgOn, "ua", info, "pool-a"); err != nil {
+			t.Fatalf("refreshIfNeeded(override=true) error = %v", err)
+		}
+		if lastHeader != "proj-a" {
+			t.Errorf("X-Goog-User-Project = %q, want %q", lastHeader, "proj-a")
+		}
+
+		// Override disabled omits header.
+		cfgOff := &transport_tpg.Config{
+			Client:              srv.Client(),
+			Context:             context.Background(),
+			CustomEndpoints:     map[string]string{"container_custom_endpoint": srv.URL + "/v1/"},
+			UserProjectOverride: false,
+		}
+		if err := cache.refreshIfNeeded(d, cfgOff, "ua", info, "pool-a"); err != nil {
+			t.Fatalf("refreshIfNeeded(override=false) error = %v", err)
+		}
+		if lastHeader != "" {
+			t.Errorf("X-Goog-User-Project with override=false = %q, want empty", lastHeader)
+		}
+
+		// Override enabled with empty project allows BillingProject header transport fallback.
+		ht := transport_tpg.NewTransportWithHeaders(srv.Client().Transport)
+		ht.Set("X-Goog-User-Project", "billing-proj-123")
+		cfgFallback := &transport_tpg.Config{
+			Client:              &http.Client{Transport: ht},
+			Context:             context.Background(),
+			CustomEndpoints:     map[string]string{"container_custom_endpoint": srv.URL + "/v1/"},
+			UserProjectOverride: true,
+			BillingProject:      "billing-proj-123",
+		}
+		emptyProjInfo := &NodePoolInformation{project: "", location: "us-central1", cluster: "cluster-a"}
+		if err := cache.refreshIfNeeded(d, cfgFallback, "ua", emptyProjInfo, "pool-a"); err != nil {
+			t.Fatalf("refreshIfNeeded(empty project) error = %v", err)
+		}
+		if lastHeader != "billing-proj-123" {
+			t.Errorf("X-Goog-User-Project fallback = %q, want %q", lastHeader, "billing-proj-123")
+		}
+	})
+
+	t.Run("HTTP 404 prunes entire cluster and clears d.Id; HTTP 500 returns error and preserves d.Id", func(t *testing.T) {
+		var status atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			code := int(status.Load())
+			w.WriteHeader(code)
+			_, _ = fmt.Fprintf(w, `{"error":{"code":%d,"message":"err"}}`, code)
+		}))
+		defer srv.Close()
+
+		cfg := &transport_tpg.Config{
+			Client:          srv.Client(),
+			Context:         context.Background(),
+			CustomEndpoints: map[string]string{"container_custom_endpoint": srv.URL + "/v1/"},
+		}
+		otherCluster := &NodePoolInformation{project: "proj-a", location: "us-central1", cluster: "cluster-a0"}
+
+		// HTTP 500 preserves d.Id and cached entries and returns an error.
+		status.Store(http.StatusInternalServerError)
+		cache := &nodePoolCache{
+			nodePools: map[string]*nodePoolWithUpdateTime{
+				info.fullyQualifiedName("pool-a"):         {nodePool: &container.NodePool{Name: "pool-a"}, updateTime: time.Now().Add(-10 * time.Minute)},
+				info.fullyQualifiedName("pool-b"):         {nodePool: &container.NodePool{Name: "pool-b"}, updateTime: time.Now()},
+				otherCluster.fullyQualifiedName("pool-a"): {nodePool: &container.NodePool{Name: "pool-a"}, updateTime: time.Now()},
+			},
+			ttl: 5 * time.Minute,
+		}
+		d500 := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{})
+		d500.SetId(info.fullyQualifiedName("pool-a"))
+		if err := cache.refreshIfNeeded(d500, cfg, "ua", info, "pool-a"); err == nil {
+			t.Fatalf("refreshIfNeeded on HTTP 500 = nil, want error")
+		}
+		if d500.Id() == "" {
+			t.Errorf("HTTP 500 cleared d.Id(), want preserved")
+		}
+
+		// HTTP 404 prunes expired pool-a AND fresh sibling pool-b for cluster-a, preserves cluster-a0.
+		status.Store(http.StatusNotFound)
+		d404 := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{})
+		d404.SetId(info.fullyQualifiedName("pool-a"))
+		if err := cache.refreshIfNeeded(d404, cfg, "ua", info, "pool-a"); err != nil {
+			t.Fatalf("refreshIfNeeded on HTTP 404 error = %v, want nil", err)
+		}
+		if d404.Id() != "" {
+			t.Errorf("HTTP 404 left d.Id() = %q, want empty", d404.Id())
+		}
+		if _, err := cache.get(info.fullyQualifiedName("pool-a")); err == nil {
+			t.Errorf("expired pool-a remained cached after cluster 404")
+		}
+		if _, err := cache.get(info.fullyQualifiedName("pool-b")); err == nil {
+			t.Errorf("sibling pool-b remained cached after cluster 404")
+		}
+		if _, err := cache.get(otherCluster.fullyQualifiedName("pool-a")); err != nil {
+			t.Errorf("unrelated cluster-a0 entry was unexpectedly evicted on cluster-a 404")
+		}
+
+		// Nil ResourceData on HTTP 404 must not panic.
+		if err := cache.refreshIfNeeded(nil, cfg, "ua", info, "pool-a"); err != nil {
+			t.Errorf("refreshIfNeeded(nil d) on HTTP 404 error = %v, want nil", err)
+		}
+	})
+
+	t.Run("nil responses, nil elements, zero-value cache, and nil inputs do not panic", func(t *testing.T) {
+		var body atomic.Value
+		body.Store(`null`)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(body.Load().(string)))
+		}))
+		defer srv.Close()
+
+		cfg := &transport_tpg.Config{
+			Client:          srv.Client(),
+			Context:         context.Background(),
+			CustomEndpoints: map[string]string{"container_custom_endpoint": srv.URL + "/v1/"},
+		}
+		d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{})
+
+		var zeroCache nodePoolCache
+		if err := zeroCache.refreshIfNeeded(d, cfg, "ua", info, "pool-a"); err != nil {
+			t.Fatalf("refreshIfNeeded(JSON null) error = %v", err)
+		}
+
+		body.Store(`{"nodePools":[{"name":"pool-a"},null]}`)
+		if err := zeroCache.refreshIfNeeded(d, cfg, "ua", info, "pool-a"); err != nil {
+			t.Fatalf("refreshIfNeeded(mixed null element) error = %v", err)
+		}
+		if got, err := zeroCache.get(info.fullyQualifiedName("pool-a")); err != nil || got.Name != "pool-a" {
+			t.Errorf("get(pool-a) after mixed null response = (%+v, %v), want pool-a", got, err)
+		}
+
+		if err := zeroCache.refreshIfNeeded(d, nil, "ua", info, "pool-missing"); err == nil {
+			t.Errorf("refreshIfNeeded(nil config) = nil, want error")
+		}
+		if err := zeroCache.refreshIfNeeded(d, cfg, "ua", nil, "pool-a"); err == nil {
+			t.Errorf("refreshIfNeeded(nil nodePoolInfo) = nil, want error")
+		}
+	})
+}
+
+func cleanupGlobalContainerCaches(t *testing.T, proj string) {
+	t.Helper()
+	t.Cleanup(func() {
+		prefix := fmt.Sprintf("projects/%s/", proj)
+		npCache.mutex.Lock()
+		for k := range npCache.nodePools {
+			if strings.HasPrefix(k, prefix) {
+				delete(npCache.nodePools, k)
+			}
+		}
+		npCache.mutex.Unlock()
+		igmCache.mutex.Lock()
+		for k := range igmCache.instanceGroupManagers {
+			if strings.HasPrefix(k, prefix) {
+				delete(igmCache.instanceGroupManagers, k)
+			}
+		}
+		igmCache.mutex.Unlock()
+	})
+}
+
+func TestUnitNodePoolCacheCRUDCallSites(t *testing.T) {
+	t.Run("Read and Exists handle hit, miss, 500, and cluster 404", func(t *testing.T) {
+		const proj = "unit-crud-read"
+		cleanupGlobalContainerCaches(t, proj)
+		info := &NodePoolInformation{project: proj, location: "us-central1", cluster: "c1"}
+		fqn := info.fullyQualifiedName("pool-a")
+
+		var mu sync.Mutex
+		statusCode := http.StatusOK
+		pools := []*container.NodePool{
+			{Name: "pool-a", Version: "1.30.1", InitialNodeCount: 2},
+		}
+		var listCalls atomic.Int32
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			listCalls.Add(1)
+			mu.Lock()
+			code := statusCode
+			cur := append([]*container.NodePool(nil), pools...)
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			if code != http.StatusOK {
+				w.WriteHeader(code)
+				_, _ = fmt.Fprintf(w, `{"error":{"code":%d,"message":"err"}}`, code)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(&container.ListNodePoolsResponse{NodePools: cur})
+		}))
+		defer srv.Close()
+
+		cfg := &transport_tpg.Config{
+			Client:          srv.Client(),
+			Context:         context.Background(),
+			CustomEndpoints: map[string]string{"container_custom_endpoint": srv.URL + "/v1/"},
+			UserAgent:       "unit-crud-read",
+		}
+		makeData := func() *schema.ResourceData {
+			d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{
+				"project":                   proj,
+				"location":                  "us-central1",
+				"cluster":                   "c1",
+				"name":                      "pool-a",
+				"ignore_node_count_changes": true,
+			})
+			d.SetId(fqn)
+			return d
+		}
+
+		// Cold Read populates state and caches pool-a.
+		d := makeData()
+		if err := resourceContainerNodePoolRead(d, cfg); err != nil {
+			t.Fatalf("Read() error = %v", err)
+		}
+		if d.Id() != fqn || d.Get("version") != "1.30.1" {
+			t.Fatalf("after cold Read: id=%q version=%v, want %q / 1.30.1", d.Id(), d.Get("version"), fqn)
+		}
+		// Warm Exists reuses cache without another List call.
+		exists, err := resourceContainerNodePoolExists(makeData(), cfg)
+		if err != nil || !exists {
+			t.Fatalf("warm Exists() = (%v, %v), want (true, nil)", exists, err)
+		}
+		if got := listCalls.Load(); got != 1 {
+			t.Errorf("List calls after cold Read + warm Exists = %d, want 1", got)
+		}
+
+		// HTTP 500 on cold cache fails Read & Exists and preserves d.Id().
+		npCache.remove(fqn)
+		mu.Lock()
+		statusCode = http.StatusInternalServerError
+		mu.Unlock()
+		d500 := makeData()
+		if err := resourceContainerNodePoolRead(d500, cfg); err == nil || d500.Id() != fqn {
+			t.Errorf("Read on 500 = (err=%v, id=%q), want non-nil err and preserved id", err, d500.Id())
+		}
+		exists, err = resourceContainerNodePoolExists(makeData(), cfg)
+		if err == nil || exists {
+			t.Errorf("Exists on 500 = (%v, %v), want (false, non-nil err)", exists, err)
+		}
+
+		// HTTP 200 without pool-a clears d.Id() on Read and returns (false, nil) on Exists.
+		mu.Lock()
+		statusCode = http.StatusOK
+		pools = nil
+		mu.Unlock()
+		dGone := makeData()
+		if err := resourceContainerNodePoolRead(dGone, cfg); err != nil || dGone.Id() != "" {
+			t.Errorf("Read on deleted pool = (err=%v, id=%q), want (nil, \"\")", err, dGone.Id())
+		}
+		exists, err = resourceContainerNodePoolExists(makeData(), cfg)
+		if err != nil || exists {
+			t.Errorf("Exists on deleted pool = (%v, %v), want (false, nil)", exists, err)
+		}
+
+		// Cluster HTTP 404 on warm-expired cache must NOT serve stale version or return Exists=(true, nil).
+		npCache.mutex.Lock()
+		npCache.nodePools[fqn] = &nodePoolWithUpdateTime{
+			nodePool:   &container.NodePool{Name: "pool-a", Version: "1.28-stale"},
+			updateTime: time.Now().Add(-10 * time.Minute),
+		}
+		npCache.mutex.Unlock()
+		mu.Lock()
+		statusCode = http.StatusNotFound
+		mu.Unlock()
+
+		d404Read := makeData()
+		if err := resourceContainerNodePoolRead(d404Read, cfg); err != nil {
+			t.Fatalf("Read on cluster 404 error = %v", err)
+		}
+		if d404Read.Id() != "" || d404Read.Get("version") == "1.28-stale" {
+			t.Errorf("Read on cluster 404 left id=%q version=%v, want empty id and no stale version", d404Read.Id(), d404Read.Get("version"))
+		}
+
+		npCache.mutex.Lock()
+		npCache.nodePools[fqn] = &nodePoolWithUpdateTime{
+			nodePool:   &container.NodePool{Name: "pool-a", Version: "1.28-stale"},
+			updateTime: time.Now().Add(-10 * time.Minute),
+		}
+		npCache.mutex.Unlock()
+		exists, err = resourceContainerNodePoolExists(makeData(), cfg)
+		if err != nil || exists {
+			t.Errorf("Exists on cluster 404 = (%v, %v), want (false, nil)", exists, err)
+		}
+	})
+
+	t.Run("Create invalidates stale cache before post-create Read", func(t *testing.T) {
+		const proj = "unit-crud-create"
+		cleanupGlobalContainerCaches(t, proj)
+		info := &NodePoolInformation{project: proj, location: "us-central1", cluster: "c1"}
+		fqn := info.fullyQualifiedName("pool-a")
+
+		npCache.mutex.Lock()
+		npCache.nodePools[fqn] = &nodePoolWithUpdateTime{
+			nodePool:   &container.NodePool{Name: "pool-a", Version: "1.28-stale", InitialNodeCount: 1},
+			updateTime: time.Now(),
+		}
+		npCache.mutex.Unlock()
+
+		var created atomic.Bool
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/operations/"):
+				_ = json.NewEncoder(w).Encode(&container.Operation{Name: "op-create", Status: "DONE"})
+			case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/nodePools/pool-a"):
+				if !created.Load() {
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = w.Write([]byte(`{"error":{"code":404,"message":"not found"}}`))
+					return
+				}
+				_ = json.NewEncoder(w).Encode(&container.NodePool{Name: "pool-a", Version: "1.30-new", Status: "RUNNING"})
+			case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/nodePools"):
+				created.Store(true)
+				_ = json.NewEncoder(w).Encode(&container.Operation{Name: "op-create", Status: "DONE"})
+			case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/nodePools"):
+				_ = json.NewEncoder(w).Encode(&container.ListNodePoolsResponse{
+					NodePools: []*container.NodePool{
+						{Name: "pool-a", Version: "1.30-new", InitialNodeCount: 3, Status: "RUNNING"},
+					},
+				})
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer srv.Close()
+
+		cfg := &transport_tpg.Config{
+			Client:          srv.Client(),
+			Context:         context.Background(),
+			CustomEndpoints: map[string]string{"container_custom_endpoint": srv.URL + "/v1/"},
+			PollInterval:    time.Millisecond,
+			SleepUnit:       time.Millisecond,
+		}
+		d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{
+			"project":                   proj,
+			"location":                  "us-central1",
+			"cluster":                   "c1",
+			"name":                      "pool-a",
+			"version":                   "1.30-new",
+			"initial_node_count":        3,
+			"ignore_node_count_changes": true,
+		})
+		if err := resourceContainerNodePoolCreate(d, cfg); err != nil {
+			t.Fatalf("Create() error = %v", err)
+		}
+		if got := d.Get("version"); got != "1.30-new" {
+			t.Errorf("post-Create version = %v, want 1.30-new", got)
+		}
+	})
+
+	t.Run("Update invalidates npCache on full update, no-op update, and partial failure", func(t *testing.T) {
+		const proj = "unit-crud-update"
+		cleanupGlobalContainerCaches(t, proj)
+		info := &NodePoolInformation{project: proj, location: "us-central1", cluster: "c1"}
+		fqn := info.fullyQualifiedName("pool-a")
+		igmURL := fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/us-central1-a/instanceGroupManagers/gke-pool-a-grp", proj)
+		igmKey := fmt.Sprintf("projects/%s/zones/us-central1-a/instanceGroupManagers/gke-pool-a-grp", proj)
+
+		var failUpdate atomic.Bool
+		var serverVersion atomic.Value
+		serverVersion.Store("1.30.0")
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/operations/"):
+				_ = json.NewEncoder(w).Encode(&container.Operation{Name: "op-upd", Status: "DONE"})
+			case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/nodePools"):
+				_ = json.NewEncoder(w).Encode(&container.ListNodePoolsResponse{
+					NodePools: []*container.NodePool{
+						{
+							Name:       "pool-a",
+							Version:    serverVersion.Load().(string),
+							Status:     "RUNNING",
+							Management: &container.NodeManagement{AutoRepair: false, AutoUpgrade: true},
+						},
+					},
+				})
+			case r.Method == http.MethodPut:
+				if failUpdate.Load() {
+					w.WriteHeader(http.StatusInternalServerError)
+					_, _ = w.Write([]byte(`{"error":{"code":500,"message":"version update failed"}}`))
+					return
+				}
+				_ = json.NewEncoder(w).Encode(&container.Operation{Name: "op-upd", Status: "DONE"})
+			case r.Method == http.MethodPost:
+				_ = json.NewEncoder(w).Encode(&container.Operation{Name: "op-upd", Status: "DONE"})
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer srv.Close()
+
+		cfg := &transport_tpg.Config{
+			Client:          srv.Client(),
+			Context:         context.Background(),
+			CustomEndpoints: map[string]string{"container_custom_endpoint": srv.URL + "/v1/"},
+			PollInterval:    time.Millisecond,
+			SleepUnit:       time.Millisecond,
+		}
+
+		// 1. Direct no-op Update still invalidates npCache before Read.
+		npCache.mutex.Lock()
+		npCache.nodePools[fqn] = &nodePoolWithUpdateTime{
+			nodePool:   &container.NodePool{Name: "pool-a", Version: "1.28-stale"},
+			updateTime: time.Now(),
+		}
+		npCache.mutex.Unlock()
+
+		dNoop := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{
+			"project":                   proj,
+			"location":                  "us-central1",
+			"cluster":                   "c1",
+			"name":                      "pool-a",
+			"ignore_node_count_changes": true,
+			"deletion_policy":           "DELETE",
+		})
+		dNoop.SetId(fqn)
+		if err := resourceContainerNodePoolUpdate(dNoop, cfg); err != nil {
+			t.Fatalf("no-op Update() error = %v", err)
+		}
+		if got := dNoop.Get("version"); got != "1.30.0" {
+			t.Errorf("post-Update version = %v, want 1.30.0 (stale cache not invalidated)", got)
+		}
+
+		// 2. Partial Update failure (SetManagement succeeds, Update version fails) invalidates both caches.
+		failUpdate.Store(true)
+		npCache.mutex.Lock()
+		npCache.nodePools[fqn] = &nodePoolWithUpdateTime{
+			nodePool:   &container.NodePool{Name: "pool-a", Version: "1.29.0", Management: &container.NodeManagement{AutoRepair: true, AutoUpgrade: true}},
+			updateTime: time.Now(),
+		}
+		npCache.mutex.Unlock()
+		igmCache.mutex.Lock()
+		igmCache.instanceGroupManagers[igmKey] = &instanceGroupManagerWithUpdateTime{
+			instanceGroupManager: map[string]interface{}{"selfLink": igmURL, "targetSize": float64(2)},
+			updateTime:           time.Now(),
+		}
+		igmCache.mutex.Unlock()
+
+		res := ResourceContainerNodePool()
+		state := &terraform.InstanceState{
+			ID: fqn,
+			Attributes: map[string]string{
+				"project":                   proj,
+				"location":                  "us-central1",
+				"cluster":                   "c1",
+				"name":                      "pool-a",
+				"version":                   "1.29.0",
+				"ignore_node_count_changes": "true",
+				"deletion_policy":           "DELETE",
+				"instance_group_urls.#":     "1",
+				"instance_group_urls.0":     igmURL,
+				"management.#":              "1",
+				"management.0.auto_repair":  "true",
+				"management.0.auto_upgrade": "true",
+			},
+		}
+		diff := &terraform.InstanceDiff{
+			Attributes: map[string]*terraform.ResourceAttrDiff{
+				"management.0.auto_repair": {Old: "true", New: "false"},
+				"version":                  {Old: "1.29.0", New: "1.30.0"},
+			},
+		}
+		if _, err := res.Apply(context.Background(), state, diff, cfg); err == nil {
+			t.Fatalf("expected partial Update to return error")
+		}
+		if _, err := npCache.get(fqn); err == nil {
+			t.Errorf("npCache entry survived partial Update failure")
+		}
+		if _, ok := igmCache.get(igmKey); ok {
+			t.Errorf("igmCache entry survived partial Update failure")
+		}
+	})
+
+	t.Run("Delete invalidates npCache and igmCache on normal delete and 404 early return", func(t *testing.T) {
+		const proj = "unit-crud-delete"
+		cleanupGlobalContainerCaches(t, proj)
+		info := &NodePoolInformation{project: proj, location: "us-central1", cluster: "c1"}
+		fqn := info.fullyQualifiedName("pool-a")
+		igmURL := fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/us-central1-a/instanceGroupManagers/gke-pool-a-grp", proj)
+		igmKey := fmt.Sprintf("projects/%s/zones/us-central1-a/instanceGroupManagers/gke-pool-a-grp", proj)
+
+		for _, tc := range []struct {
+			name        string
+			alreadyGone bool
+		}{
+			{name: "normal delete", alreadyGone: false},
+			{name: "404 early return", alreadyGone: true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				npCache.mutex.Lock()
+				npCache.nodePools[fqn] = &nodePoolWithUpdateTime{
+					nodePool:   &container.NodePool{Name: "pool-a"},
+					updateTime: time.Now(),
+				}
+				npCache.mutex.Unlock()
+				igmCache.mutex.Lock()
+				igmCache.instanceGroupManagers[igmKey] = &instanceGroupManagerWithUpdateTime{
+					instanceGroupManager: map[string]interface{}{"selfLink": igmURL, "targetSize": float64(3)},
+					updateTime:           time.Now(),
+				}
+				igmCache.mutex.Unlock()
+
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					if tc.alreadyGone {
+						w.WriteHeader(http.StatusNotFound)
+						_, _ = w.Write([]byte(`{"error":{"code":404,"message":"not found"}}`))
+						return
+					}
+					switch r.Method {
+					case http.MethodGet:
+						if strings.Contains(r.URL.Path, "/operations/") {
+							_ = json.NewEncoder(w).Encode(&container.Operation{Name: "op-del", Status: "DONE"})
+							return
+						}
+						_ = json.NewEncoder(w).Encode(&container.NodePool{Name: "pool-a", Status: "RUNNING"})
+					case http.MethodDelete:
+						_ = json.NewEncoder(w).Encode(&container.Operation{Name: "op-del", Status: "DONE"})
+					}
+				}))
+				defer srv.Close()
+
+				cfg := &transport_tpg.Config{
+					Client:          srv.Client(),
+					Context:         context.Background(),
+					CustomEndpoints: map[string]string{"container_custom_endpoint": srv.URL + "/v1/"},
+					PollInterval:    time.Millisecond,
+					SleepUnit:       time.Millisecond,
+				}
+				d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{
+					"project":             proj,
+					"location":            "us-central1",
+					"cluster":             "c1",
+					"name":                "pool-a",
+					"deletion_policy":     "DELETE",
+					"instance_group_urls": []interface{}{igmURL},
+				})
+				d.SetId(fqn)
+				if err := resourceContainerNodePoolDelete(d, cfg); err != nil {
+					t.Fatalf("Delete() error = %v", err)
+				}
+				if _, err := npCache.get(fqn); err == nil {
+					t.Errorf("npCache entry remained after Delete (%s)", tc.name)
+				}
+				if _, ok := igmCache.get(igmKey); ok {
+					t.Errorf("igmCache entry remained after Delete (%s)", tc.name)
+				}
+			})
+		}
+	})
+
+	t.Run("nodePoolNodeConfigUpdate invalidates npCache and igmCache", func(t *testing.T) {
+		const proj = "unit-crud-nodecfg"
+		cleanupGlobalContainerCaches(t, proj)
+		info := &NodePoolInformation{project: proj, location: "us-central1", cluster: "c1"}
+		fqn := info.fullyQualifiedName("default-pool")
+		igmURL := fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/us-central1-a/instanceGroupManagers/gke-default-grp", proj)
+		igmKey := fmt.Sprintf("projects/%s/zones/us-central1-a/instanceGroupManagers/gke-default-grp", proj)
+
+		npCache.mutex.Lock()
+		npCache.nodePools[fqn] = &nodePoolWithUpdateTime{
+			nodePool:   &container.NodePool{Name: "default-pool"},
+			updateTime: time.Now(),
+		}
+		npCache.mutex.Unlock()
+		igmCache.mutex.Lock()
+		igmCache.instanceGroupManagers[igmKey] = &instanceGroupManagerWithUpdateTime{
+			instanceGroupManager: map[string]interface{}{"selfLink": igmURL, "targetSize": float64(2)},
+			updateTime:           time.Now(),
+		}
+		igmCache.mutex.Unlock()
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(&container.Operation{Name: "op-nc", Status: "DONE"})
+		}))
+		defer srv.Close()
+
+		cfg := &transport_tpg.Config{
+			Client:          srv.Client(),
+			Context:         context.Background(),
+			CustomEndpoints: map[string]string{"container_custom_endpoint": srv.URL + "/v1/"},
+			PollInterval:    time.Millisecond,
+			SleepUnit:       time.Millisecond,
+		}
+		res := ResourceContainerNodePool()
+		state := &terraform.InstanceState{
+			ID: fqn,
+			Attributes: map[string]string{
+				"name":                          "default-pool",
+				"instance_group_urls.#":         "1",
+				"instance_group_urls.0":         igmURL,
+				"node_config.#":                 "1",
+				"node_config.0.logging_variant": "DEFAULT",
+			},
+		}
+		diff := &terraform.InstanceDiff{
+			Attributes: map[string]*terraform.ResourceAttrDiff{
+				"node_config.0.logging_variant": {Old: "DEFAULT", New: "MAX_THROUGHPUT"},
+			},
+		}
+		d, err := schema.InternalMap(res.Schema).Data(state, diff)
+		if err != nil {
+			t.Fatalf("schema Data() error = %v", err)
+		}
+		if err := nodePoolNodeConfigUpdate(d, cfg, info, "", "default-pool", 10*time.Second); err != nil {
+			t.Fatalf("nodePoolNodeConfigUpdate() error = %v", err)
+		}
+		if _, err := npCache.get(fqn); err == nil {
+			t.Errorf("npCache entry remained after nodePoolNodeConfigUpdate")
+		}
+		if _, ok := igmCache.get(igmKey); ok {
+			t.Errorf("igmCache entry remained after nodePoolNodeConfigUpdate")
+		}
+	})
+}
+
+func TestUnitNodePoolCacheConcurrentAccess(t *testing.T) {
+	t.Parallel()
+
+	info := &NodePoolInformation{project: "proj-race", location: "us-central1", cluster: "c1"}
+	fqn := info.fullyQualifiedName("pool-live")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(&container.ListNodePoolsResponse{
+			NodePools: []*container.NodePool{
+				{Name: "pool-live", Version: "1.30.0"},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	cfg := &transport_tpg.Config{
+		Client:          srv.Client(),
+		Context:         context.Background(),
+		CustomEndpoints: map[string]string{"container_custom_endpoint": srv.URL + "/v1/"},
+	}
+	cache := &nodePoolCache{
+		nodePools: make(map[string]*nodePoolWithUpdateTime),
+		ttl:       5 * time.Minute,
+	}
+
+	var stop atomic.Bool
+	var bgWG sync.WaitGroup
+	bgWG.Add(2)
+	go func() {
+		defer bgWG.Done()
+		for !stop.Load() {
+			cache.remove(fqn)
+		}
+	}()
+	go func() {
+		defer bgWG.Done()
+		for !stop.Load() {
+			_, _ = cache.get(fqn)
+		}
+	}()
+
+	var readerWG sync.WaitGroup
+	const readers = 4
+	readerWG.Add(readers)
+	for i := 0; i < readers; i++ {
+		go func() {
+			defer readerWG.Done()
+			d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{})
+			for j := 0; j < 100; j++ {
+				np, found, err := cache.getOrRefresh(d, cfg, "race-ua", info, "pool-live")
+				if err != nil {
+					t.Errorf("getOrRefresh() error = %v", err)
+					return
+				}
+				if !found || np == nil || np.Name != "pool-live" {
+					t.Errorf("TOCTOU miss on live pool: found=%v np=%+v", found, np)
+					return
+				}
+				if j%10 == 0 {
+					_ = cache.refreshIfNeeded(d, cfg, "race-ua", info, "pool-live")
+				}
+			}
+		}()
+	}
+
+	readerWG.Wait()
+	stop.Store(true)
+	bgWG.Wait()
+}
+
+func TestUnitInstanceGroupManagerURLRegex(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name        string
+		url         string
+		wantMatch   bool
+		wantKey     string
+		wantProject string
+		wantZone    string
+		wantName    string
+	}{
+		{
+			name:        "full HTTPS v1 URL",
+			url:         "https://www.googleapis.com/compute/v1/projects/my-proj/zones/us-central1-a/instanceGroupManagers/gke-pool-1-grp",
+			wantMatch:   true,
+			wantKey:     "projects/my-proj/zones/us-central1-a/instanceGroupManagers/gke-pool-1-grp",
+			wantProject: "my-proj",
+			wantZone:    "us-central1-a",
+			wantName:    "gke-pool-1-grp",
+		},
+		{
+			name:        "org-scoped project URL",
+			url:         "https://www.googleapis.com/compute/beta/projects/example.com:proj-1/zones/europe-west1-b/instanceGroupManagers/mig-1",
+			wantMatch:   true,
+			wantKey:     "projects/example.com:proj-1/zones/europe-west1-b/instanceGroupManagers/mig-1",
+			wantProject: "example.com:proj-1",
+			wantZone:    "europe-west1-b",
+			wantName:    "mig-1",
+		},
+		{
+			name:        "relative URL",
+			url:         "projects/my-proj/zones/us-east1-b/instanceGroupManagers/mig-rel",
+			wantMatch:   true,
+			wantKey:     "projects/my-proj/zones/us-east1-b/instanceGroupManagers/mig-rel",
+			wantProject: "my-proj",
+			wantZone:    "us-east1-b",
+			wantName:    "mig-rel",
+		},
+		{name: "empty zone rejected", url: "https://www.googleapis.com/compute/v1/projects/my-proj/zones//instanceGroupManagers/mig-1", wantMatch: false},
+		{name: "empty name rejected", url: "https://www.googleapis.com/compute/v1/projects/my-proj/zones/us-central1-a/instanceGroupManagers/", wantMatch: false},
+		{name: "query string rejected", url: "https://www.googleapis.com/compute/v1/projects/my-proj/zones/us-central1-a/instanceGroupManagers/mig-1?alt=json", wantMatch: false},
+		{name: "fragment rejected", url: "https://www.googleapis.com/compute/v1/projects/my-proj/zones/us-central1-a/instanceGroupManagers/mig-1#frag", wantMatch: false},
+		{name: "trailing sub-resource path rejected", url: "https://www.googleapis.com/compute/v1/projects/my-proj/zones/us-central1-a/instanceGroupManagers/mig-1/instances/vm-1", wantMatch: false},
+		{name: "regional URL rejected", url: "https://www.googleapis.com/compute/v1/projects/my-proj/regions/us-central1/instanceGroupManagers/mig-1", wantMatch: false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			matches := instanceGroupManagerURL.FindStringSubmatch(tc.url)
+			if tc.wantMatch {
+				if len(matches) != 4 {
+					t.Fatalf("FindStringSubmatch(%q) = %q, want 4 matches", tc.url, matches)
+				}
+				if matches[0] != tc.wantKey || matches[1] != tc.wantProject || matches[2] != tc.wantZone || matches[3] != tc.wantName {
+					t.Errorf("matches = %q, want [%q %q %q %q]", matches, tc.wantKey, tc.wantProject, tc.wantZone, tc.wantName)
+				}
+			} else if matches != nil {
+				t.Errorf("FindStringSubmatch(%q) = %q, want nil", tc.url, matches)
+			}
+		})
+	}
+}
+
+func TestUnitIGMCacheBasicOperations(t *testing.T) {
+	t.Parallel()
+
+	key := "projects/proj-1/zones/us-central1-a/instanceGroupManagers/mig-1"
+	fullURL := "https://www.googleapis.com/compute/v1/" + key
+
+	t.Run("get returns deep-cloned map and miss returns false", func(t *testing.T) {
+		cache := &instanceGroupManagerCache{
+			instanceGroupManagers: map[string]*instanceGroupManagerWithUpdateTime{
+				key: {
+					instanceGroupManager: map[string]interface{}{
+						"targetSize": float64(3),
+						"versions":   []interface{}{"v1"},
+					},
+					updateTime: time.Now(),
+				},
+			},
+			ttl: 5 * time.Minute,
+		}
+		m1, ok := cache.get(key)
+		if !ok {
+			t.Fatalf("get(%q) = false, want true", key)
+		}
+		m1["targetSize"] = float64(999)
+		m1["versions"].([]interface{})[0] = "mutated"
+
+		m2, ok := cache.get(key)
+		if !ok {
+			t.Fatalf("second get(%q) = false, want true", key)
+		}
+		if m2["targetSize"] != float64(3) || m2["versions"].([]interface{})[0] != "v1" {
+			t.Errorf("caller mutation corrupted igmCache: got %+v", m2)
+		}
+		if got, ok := cache.get("projects/proj-1/zones/us-central1-a/instanceGroupManagers/missing"); ok || got != nil {
+			t.Errorf("get(missing) = (%v, %v), want (nil, false)", got, ok)
+		}
+	})
+
+	t.Run("needsRefresh handles miss, fresh, expired, and ttl <= 0", func(t *testing.T) {
+		now := time.Now()
+		cache := &instanceGroupManagerCache{
+			instanceGroupManagers: map[string]*instanceGroupManagerWithUpdateTime{
+				"fresh":   {instanceGroupManager: map[string]interface{}{}, updateTime: now},
+				"expired": {instanceGroupManager: map[string]interface{}{}, updateTime: now.Add(-10 * time.Minute)},
+			},
+			ttl: 5 * time.Minute,
+		}
+		if !cache.needsRefresh("missing") {
+			t.Errorf("needsRefresh(missing) = false, want true")
+		}
+		if cache.needsRefresh("fresh") {
+			t.Errorf("needsRefresh(fresh) = true, want false")
+		}
+		if !cache.needsRefresh("expired") {
+			t.Errorf("needsRefresh(expired) = false, want true")
+		}
+		for _, ttl := range []time.Duration{0, -time.Second} {
+			zeroCache := &instanceGroupManagerCache{
+				instanceGroupManagers: map[string]*instanceGroupManagerWithUpdateTime{
+					"k": {instanceGroupManager: map[string]interface{}{}, updateTime: time.Now().Add(time.Second)},
+				},
+				ttl: ttl,
+			}
+			if !zeroCache.needsRefresh("k") {
+				t.Errorf("needsRefresh(k) with ttl=%v = false, want true", ttl)
+			}
+		}
+	})
+
+	t.Run("processList normalizes keys, skips bad items, enforces scope, and initializes nil map", func(t *testing.T) {
+		var cache instanceGroupManagerCache // zero value: nil map
+		cache.ttl = 5 * time.Minute
+		ts := time.Now()
+
+		otherZoneURL := "https://www.googleapis.com/compute/v1/projects/proj-1/zones/us-central1-b/instanceGroupManagers/mig-other-zone"
+		otherProjURL := "https://www.googleapis.com/compute/v1/projects/proj-2/zones/us-central1-a/instanceGroupManagers/mig-other-proj"
+		listed := cache.processList(ts, "proj-1", "us-central1-a", map[string]interface{}{
+			"items": []interface{}{
+				"non-map-before-valid",
+				nil,
+				map[string]interface{}{"name": "missing-selfLink", "targetSize": float64(1)},
+				map[string]interface{}{"selfLink": 123, "targetSize": float64(1)},
+				map[string]interface{}{"selfLink": "https://www.googleapis.com/compute/v1/projects/proj-1/regions/us-central1/instanceGroupManagers/regional", "targetSize": float64(1)},
+				map[string]interface{}{"selfLink": otherZoneURL, "targetSize": float64(99)},
+				map[string]interface{}{"selfLink": otherProjURL, "targetSize": float64(99)},
+				map[string]interface{}{
+					"selfLink":      fullURL,
+					"targetSize":    float64(4),
+					"instanceGroup": "https://www.googleapis.com/compute/v1/projects/proj-1/zones/us-central1-a/instanceGroups/mig-1",
+				},
+			},
+		})
+		if len(listed) != 1 || !listed[key] {
+			t.Fatalf("listed = %v, want only %q", listed, key)
+		}
+		if _, ok := cache.get(""); ok {
+			t.Errorf("empty-string key was inserted into cache")
+		}
+		if _, ok := cache.get(fullURL); ok {
+			t.Errorf("raw full URL key should not exist; cache must normalize to relative key")
+		}
+		got, ok := cache.get(key)
+		if !ok || got["targetSize"] != float64(4) {
+			t.Errorf("get(%q) = (%v, %v), want targetSize=4", key, got, ok)
+		}
+		if cache.needsRefresh(key) {
+			t.Errorf("needsRefresh(%q) = true immediately after processList, want false", key)
+		}
+	})
+
+	t.Run("invalidateItem evicts by full URL and ignores malformed/sub-resource URLs", func(t *testing.T) {
+		siblingKey := "projects/proj-1/zones/us-central1-a/instanceGroupManagers/mig-2"
+		cache := &instanceGroupManagerCache{
+			instanceGroupManagers: map[string]*instanceGroupManagerWithUpdateTime{
+				key:        {instanceGroupManager: map[string]interface{}{"targetSize": float64(3)}, updateTime: time.Now()},
+				siblingKey: {instanceGroupManager: map[string]interface{}{"targetSize": float64(5)}, updateTime: time.Now()},
+			},
+			ttl: 5 * time.Minute,
+		}
+
+		// Malformed and sub-resource URLs must be safe no-ops.
+		cache.invalidateItem("")
+		cache.invalidateItem("not-a-url")
+		cache.invalidateItem(fullURL + "/instances/vm-1")
+		if _, ok := cache.get(key); !ok {
+			t.Fatalf("malformed/sub-resource invalidateItem unexpectedly evicted %q", key)
+		}
+
+		// Valid full HTTPS URL evicts normalized relative key only.
+		cache.invalidateItem(fullURL)
+		if _, ok := cache.get(key); ok {
+			t.Errorf("expected %q to be evicted", key)
+		}
+		if _, ok := cache.get(siblingKey); !ok {
+			t.Errorf("sibling key %q was unexpectedly evicted", siblingKey)
+		}
+	})
+}
+
+func TestUnitIGMCacheRefreshBehavior(t *testing.T) {
+	t.Parallel()
+
+	t.Run("cold fetch verifies request, headers, and TTL caching", func(t *testing.T) {
+		const proj = "proj-igm-req"
+		const zone = "us-west1-b"
+		igmURL := fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/%s/instanceGroupManagers/mig-alpha", proj, zone)
+		igmKey := fmt.Sprintf("projects/%s/zones/%s/instanceGroupManagers/mig-alpha", proj, zone)
+
+		var calls atomic.Int32
+		var mu sync.Mutex
+		var gotMethod, gotPath, gotUA, gotUserProj string
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			mu.Lock()
+			gotMethod = r.Method
+			gotPath = r.URL.Path
+			gotUA = r.Header.Get("User-Agent")
+			gotUserProj = r.Header.Get("X-Goog-User-Project")
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"items": []interface{}{
+					map[string]interface{}{
+						"selfLink":      igmURL,
+						"targetSize":    float64(6),
+						"instanceGroup": fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/%s/instanceGroups/mig-alpha", proj, zone),
+					},
+				},
+			})
+		}))
+		defer srv.Close()
+
+		cfg := &transport_tpg.Config{
+			Client:              srv.Client(),
+			Context:             context.Background(),
+			CustomEndpoints:     map[string]string{"compute_custom_endpoint": srv.URL + "/compute/v1/"},
+			UserProjectOverride: true,
+		}
+		cache := &instanceGroupManagerCache{
+			instanceGroupManagers: make(map[string]*instanceGroupManagerWithUpdateTime),
+			ttl:                   5 * time.Minute,
+		}
+		d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{})
+
+		if err := cache.refreshIfNeeded(d, cfg, "igm-test-ua", "np", igmURL); err != nil {
+			t.Fatalf("first refreshIfNeeded error = %v", err)
+		}
+		if err := cache.refreshIfNeeded(d, cfg, "igm-test-ua", "np", igmURL); err != nil {
+			t.Fatalf("second refreshIfNeeded error = %v", err)
+		}
+		if got := calls.Load(); got != 1 {
+			t.Errorf("HTTP calls = %d, want 1", got)
+		}
+		mu.Lock()
+		method, path, ua, userProj := gotMethod, gotPath, gotUA, gotUserProj
+		mu.Unlock()
+		if method != http.MethodGet {
+			t.Errorf("method = %q, want GET", method)
+		}
+		wantPath := fmt.Sprintf("/compute/v1/projects/%s/zones/%s/instanceGroupManagers", proj, zone)
+		if path != wantPath {
+			t.Errorf("path = %q, want %q", path, wantPath)
+		}
+		if !strings.Contains(ua, "igm-test-ua") {
+			t.Errorf("User-Agent = %q, want to contain igm-test-ua", ua)
+		}
+		if userProj != proj {
+			t.Errorf("X-Goog-User-Project = %q, want %q", userProj, proj)
+		}
+		got, ok := cache.get(igmKey)
+		if !ok || got["targetSize"] != float64(6) {
+			t.Errorf("get(%q) = (%v, %v), want targetSize=6", igmKey, got, ok)
+		}
+
+		// Verify UserProjectOverride=false omits X-Goog-User-Project header.
+		cfgOff := &transport_tpg.Config{
+			Client:              srv.Client(),
+			Context:             context.Background(),
+			CustomEndpoints:     map[string]string{"compute_custom_endpoint": srv.URL + "/compute/v1/"},
+			UserProjectOverride: false,
+		}
+		cacheOff := &instanceGroupManagerCache{
+			instanceGroupManagers: make(map[string]*instanceGroupManagerWithUpdateTime),
+			ttl:                   0,
+		}
+		if err := cacheOff.refreshIfNeeded(d, cfgOff, "igm-test-ua", "np", igmURL); err != nil {
+			t.Fatalf("refreshIfNeeded(override=false) error = %v", err)
+		}
+		mu.Lock()
+		userProjOff := gotUserProj
+		mu.Unlock()
+		if userProjOff != "" {
+			t.Errorf("X-Goog-User-Project with override=false = %q, want empty", userProjOff)
+		}
+	})
+
+	t.Run("pagination fetches all pages and terminates on explicit empty nextPageToken", func(t *testing.T) {
+		const proj = "proj-igm-page"
+		const zone = "us-central1-a"
+		url1 := fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/%s/instanceGroupManagers/mig-1", proj, zone)
+		url2 := fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/%s/instanceGroupManagers/mig-2", proj, zone)
+		key1 := fmt.Sprintf("projects/%s/zones/%s/instanceGroupManagers/mig-1", proj, zone)
+		key2 := fmt.Sprintf("projects/%s/zones/%s/instanceGroupManagers/mig-2", proj, zone)
+
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			n := calls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			switch n {
+			case 1:
+				if r.URL.Query().Has("pageToken") {
+					t.Errorf("page 1 unexpectedly sent pageToken=%q", r.URL.Query().Get("pageToken"))
+				}
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{
+					"items":         []interface{}{map[string]interface{}{"selfLink": url1, "targetSize": float64(2)}},
+					"nextPageToken": "tok-page-2",
+				})
+			case 2:
+				if got := r.URL.Query().Get("pageToken"); got != "tok-page-2" {
+					t.Errorf("page 2 pageToken = %q, want tok-page-2", got)
+				}
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{
+					"items":         []interface{}{map[string]interface{}{"selfLink": url2, "targetSize": float64(5)}},
+					"nextPageToken": "",
+				})
+			default:
+				t.Errorf("unexpected extra pagination request #%d", n)
+				w.WriteHeader(http.StatusBadRequest)
+			}
+		}))
+		defer srv.Close()
+
+		cfg := &transport_tpg.Config{
+			Client:          srv.Client(),
+			Context:         context.Background(),
+			CustomEndpoints: map[string]string{"compute_custom_endpoint": srv.URL + "/"},
+		}
+		cache := &instanceGroupManagerCache{
+			instanceGroupManagers: make(map[string]*instanceGroupManagerWithUpdateTime),
+			ttl:                   5 * time.Minute,
+		}
+		d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{})
+		if err := cache.refreshIfNeeded(d, cfg, "ua", "np", url1); err != nil {
+			t.Fatalf("refreshIfNeeded error = %v", err)
+		}
+		if calls.Load() != 2 {
+			t.Errorf("pagination calls = %d, want 2", calls.Load())
+		}
+		if m1, ok := cache.get(key1); !ok || m1["targetSize"] != float64(2) {
+			t.Errorf("page 1 entry = (%v, %v), want targetSize=2", m1, ok)
+		}
+		if m2, ok := cache.get(key2); !ok || m2["targetSize"] != float64(5) {
+			t.Errorf("page 2 entry = (%v, %v), want targetSize=5", m2, ok)
+		}
+	})
+
+	t.Run("cyclic pagination token errors without looping or partial writes", func(t *testing.T) {
+		url1 := "https://www.googleapis.com/compute/v1/projects/proj-cyc/zones/us-central1-a/instanceGroupManagers/mig-1"
+		key1 := "projects/proj-cyc/zones/us-central1-a/instanceGroupManagers/mig-1"
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if calls.Add(1) > 6 {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			tok := "tok-a"
+			if r.URL.Query().Get("pageToken") == "tok-a" {
+				tok = "tok-b"
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"items":         []interface{}{map[string]interface{}{"selfLink": url1, "targetSize": float64(1)}},
+				"nextPageToken": tok,
+			})
+		}))
+		defer srv.Close()
+
+		cfg := &transport_tpg.Config{
+			Client:          srv.Client(),
+			Context:         context.Background(),
+			CustomEndpoints: map[string]string{"compute_custom_endpoint": srv.URL + "/"},
+		}
+		cache := &instanceGroupManagerCache{instanceGroupManagers: make(map[string]*instanceGroupManagerWithUpdateTime), ttl: 5 * time.Minute}
+		d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{})
+		if err := cache.refreshIfNeeded(d, cfg, "ua", "np", url1); err == nil {
+			t.Fatalf("expected error on cyclic pagination token")
+		}
+		if calls.Load() != 3 {
+			t.Errorf("calls = %d, want 3 (page 1 -> tok-a -> tok-b -> repeated tok-a)", calls.Load())
+		}
+		if _, ok := cache.get(key1); ok {
+			t.Errorf("cyclic pagination error leaked partial page-1 entry into cache")
+		}
+	})
+
+	t.Run("mid-pagination error does not commit partial cache", func(t *testing.T) {
+		url1 := "https://www.googleapis.com/compute/v1/projects/proj-mid/zones/us-central1-a/instanceGroupManagers/mig-1"
+		key1 := "projects/proj-mid/zones/us-central1-a/instanceGroupManagers/mig-1"
+		var page atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if page.Add(1) == 1 {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{
+					"items":         []interface{}{map[string]interface{}{"selfLink": url1, "targetSize": float64(7)}},
+					"nextPageToken": "page-2",
+				})
+				return
+			}
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error":{"code":403,"message":"forbidden"}}`))
+		}))
+		defer srv.Close()
+
+		cfg := &transport_tpg.Config{
+			Client:          srv.Client(),
+			Context:         context.Background(),
+			CustomEndpoints: map[string]string{"compute_custom_endpoint": srv.URL + "/"},
+		}
+		cache := &instanceGroupManagerCache{instanceGroupManagers: make(map[string]*instanceGroupManagerWithUpdateTime), ttl: 5 * time.Minute}
+		d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{})
+		if err := cache.refreshIfNeeded(d, cfg, "ua", "np", url1); err == nil {
+			t.Fatalf("expected error on page-2 HTTP 403")
+		}
+		if _, ok := cache.get(key1); ok {
+			t.Errorf("page-1 entry persisted after page-2 error")
+		}
+	})
+
+	t.Run("prunes deleted MIGs and rejects cross-zone injection", func(t *testing.T) {
+		urlA := "https://www.googleapis.com/compute/v1/projects/proj-prune/zones/us-central1-a/instanceGroupManagers/mig-a"
+		urlB := "https://www.googleapis.com/compute/v1/projects/proj-prune/zones/us-central1-a/instanceGroupManagers/mig-b"
+		keyA := "projects/proj-prune/zones/us-central1-a/instanceGroupManagers/mig-a"
+		keyB := "projects/proj-prune/zones/us-central1-a/instanceGroupManagers/mig-b"
+		victimURL := "https://www.googleapis.com/compute/v1/projects/victim-proj/zones/europe-west1-b/instanceGroupManagers/mig-v"
+		victimKey := "projects/victim-proj/zones/europe-west1-b/instanceGroupManagers/mig-v"
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"items": []interface{}{
+					map[string]interface{}{"selfLink": urlA, "targetSize": float64(2)},
+					map[string]interface{}{"selfLink": victimURL, "targetSize": float64(999)},
+				},
+			})
+		}))
+		defer srv.Close()
+
+		cfg := &transport_tpg.Config{
+			Client:          srv.Client(),
+			Context:         context.Background(),
+			CustomEndpoints: map[string]string{"compute_custom_endpoint": srv.URL + "/"},
+		}
+		cache := &instanceGroupManagerCache{
+			instanceGroupManagers: map[string]*instanceGroupManagerWithUpdateTime{
+				keyB:      {instanceGroupManager: map[string]interface{}{"selfLink": urlB, "targetSize": float64(5)}, updateTime: time.Now().Add(-10 * time.Minute)},
+				victimKey: {instanceGroupManager: map[string]interface{}{"selfLink": victimURL, "targetSize": float64(3)}, updateTime: time.Now()},
+			},
+			ttl: 5 * time.Minute,
+		}
+		d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{})
+		if err := cache.refreshIfNeeded(d, cfg, "ua", "np", urlB); err != nil {
+			t.Fatalf("refreshIfNeeded error = %v", err)
+		}
+		if _, ok := cache.get(keyB); ok {
+			t.Errorf("deleted MIG %q was not pruned", keyB)
+		}
+		if mA, ok := cache.get(keyA); !ok || mA["targetSize"] != float64(2) {
+			t.Errorf("listed MIG %q = (%v, %v), want targetSize=2", keyA, mA, ok)
+		}
+		if mV, ok := cache.get(victimKey); !ok || mV["targetSize"] != float64(3) {
+			t.Errorf("cross-zone victim entry corrupted: got (%v, %v), want targetSize=3", mV, ok)
+		}
+	})
+
+	t.Run("HTTP 404 and 403 return error without clearing ResourceData ID", func(t *testing.T) {
+		for _, code := range []int{http.StatusNotFound, http.StatusForbidden} {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(code)
+				_, _ = fmt.Fprintf(w, `{"error":{"code":%d,"message":"err"}}`, code)
+			}))
+			cfg := &transport_tpg.Config{
+				Client:          srv.Client(),
+				Context:         context.Background(),
+				CustomEndpoints: map[string]string{"compute_custom_endpoint": srv.URL + "/"},
+			}
+			cache := &instanceGroupManagerCache{instanceGroupManagers: make(map[string]*instanceGroupManagerWithUpdateTime), ttl: 5 * time.Minute}
+			d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{})
+			const origID = "projects/p/locations/us-central1-a/clusters/c/nodePools/np"
+			d.SetId(origID)
+			igmURL := "https://www.googleapis.com/compute/v1/projects/p/zones/us-central1-a/instanceGroupManagers/mig-1"
+
+			if err := cache.refreshIfNeeded(d, cfg, "ua", "np", igmURL); err == nil {
+				t.Errorf("HTTP %d returned nil error, want non-nil", code)
+			}
+			if d.Id() != origID {
+				t.Errorf("HTTP %d mutated d.Id() from %q to %q", code, origID, d.Id())
+			}
+			// Also verify nil ResourceData does not panic.
+			if err := cache.refreshIfNeeded(nil, cfg, "ua", "np", igmURL); err == nil {
+				t.Errorf("HTTP %d with nil d returned nil error, want non-nil", code)
+			}
+			srv.Close()
+		}
+	})
+
+	t.Run("updateTime anchored after slow pagination", func(t *testing.T) {
+		igmURL := "https://www.googleapis.com/compute/v1/projects/proj-slow/zones/us-central1-a/instanceGroupManagers/mig-1"
+		igmURL2 := "https://www.googleapis.com/compute/v1/projects/proj-slow/zones/us-central1-a/instanceGroupManagers/mig-2"
+		igmKey := "projects/proj-slow/zones/us-central1-a/instanceGroupManagers/mig-1"
+		igmKey2 := "projects/proj-slow/zones/us-central1-a/instanceGroupManagers/mig-2"
+		var page atomic.Int32
+		var page2Served time.Time
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if page.Add(1) == 1 {
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{
+					"items":         []interface{}{map[string]interface{}{"selfLink": igmURL, "targetSize": float64(3)}},
+					"nextPageToken": "p2",
+				})
+				return
+			}
+			<-time.After(40 * time.Millisecond)
+			page2Served = time.Now()
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"items": []interface{}{map[string]interface{}{"selfLink": igmURL2, "targetSize": float64(4)}},
+			})
+		}))
+		defer srv.Close()
+
+		cfg := &transport_tpg.Config{
+			Client:          srv.Client(),
+			Context:         context.Background(),
+			CustomEndpoints: map[string]string{"compute_custom_endpoint": srv.URL + "/"},
+		}
+		cache := &instanceGroupManagerCache{instanceGroupManagers: make(map[string]*instanceGroupManagerWithUpdateTime), ttl: 30 * time.Millisecond}
+		d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{})
+		if err := cache.refreshIfNeeded(d, cfg, "ua", "np", igmURL); err != nil {
+			t.Fatalf("refreshIfNeeded error = %v", err)
+		}
+		if cache.needsRefresh(igmKey) {
+			t.Errorf("freshly fetched entry expired immediately because updateTime was captured before pagination")
+		}
+		t1 := cache.instanceGroupManagers[igmKey].updateTime
+		t2 := cache.instanceGroupManagers[igmKey2].updateTime
+		if !t1.Equal(t2) {
+			t.Errorf("multi-page entries had different updateTimes: %v vs %v", t1, t2)
+		}
+		if t1.Before(page2Served) {
+			t.Errorf("updateTime %v predates page 2 completion %v", t1, page2Served)
+		}
+	})
+
+	t.Run("malformed URL and nil config return errors", func(t *testing.T) {
+		cache := &instanceGroupManagerCache{instanceGroupManagers: make(map[string]*instanceGroupManagerWithUpdateTime), ttl: 5 * time.Minute}
+		d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{})
+		for _, bad := range []string{
+			"",
+			"not-a-url",
+			"https://www.googleapis.com/compute/v1/projects/p/regions/us-central1/instanceGroupManagers/mig-1",
+			"https://www.googleapis.com/compute/v1/projects/p/zones//instanceGroupManagers/mig-1",
+			"https://www.googleapis.com/compute/v1/projects/p/zones/us-central1-a/instanceGroupManagers/",
+		} {
+			err := cache.refreshIfNeeded(d, &transport_tpg.Config{}, "ua", "np", bad)
+			if err == nil || !strings.Contains(err.Error(), "Error reading instance group manager URL") {
+				t.Errorf("refreshIfNeeded(%q) error = %v, want URL parse error", bad, err)
+			}
+		}
+		if err := cache.refreshIfNeeded(d, nil, "ua", "np", "https://www.googleapis.com/compute/v1/projects/p/zones/us-central1-a/instanceGroupManagers/mig-1"); err == nil {
+			t.Errorf("refreshIfNeeded(nil config) = nil, want error")
+		}
+	})
+}
+
+func TestUnitFlattenNodePoolIGMEdgeCases(t *testing.T) {
+	t.Run("cold fetch multi-zone averaging, stale IGM skip, and omitted targetSize/instanceGroup", func(t *testing.T) {
+		const proj = "unit-flatten-multi"
+		cleanupGlobalContainerCaches(t, proj)
+
+		urlA := fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/us-central1-a/instanceGroupManagers/mig-a", proj)
+		urlB := fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/us-central1-b/instanceGroupManagers/mig-b", proj)
+		urlC := fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/us-central1-c/instanceGroupManagers/mig-c", proj)
+		urlStale := fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/us-central1-a/instanceGroupManagers/mig-stale", proj)
+		igA := fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/us-central1-a/instanceGroups/mig-a", proj)
+		igB := fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/us-central1-b/instanceGroups/mig-b", proj)
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case strings.Contains(r.URL.Path, "/zones/us-central1-a/"):
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{
+					"items": []interface{}{
+						map[string]interface{}{"selfLink": urlA, "targetSize": float64(2), "instanceGroup": igA},
+					},
+				})
+			case strings.Contains(r.URL.Path, "/zones/us-central1-b/"):
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{
+					"items": []interface{}{
+						map[string]interface{}{"selfLink": urlB, "targetSize": float64(10), "instanceGroup": igB},
+					},
+				})
+			case strings.Contains(r.URL.Path, "/zones/us-central1-c/"):
+				// Omitted targetSize (0-node MIG) and missing instanceGroup.
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{
+					"items": []interface{}{
+						map[string]interface{}{"selfLink": urlC},
+					},
+				})
+			}
+		}))
+		defer srv.Close()
+
+		cfg := &transport_tpg.Config{
+			Client:          srv.Client(),
+			Context:         context.Background(),
+			CustomEndpoints: map[string]string{"compute_custom_endpoint": srv.URL + "/"},
+		}
+		d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{})
+		np := &container.NodePool{
+			Name:              "multi-pool",
+			InstanceGroupUrls: []string{urlA, urlB, urlC, urlStale},
+			Locations:         []string{"us-central1-a", "us-central1-b", "us-central1-c"},
+		}
+
+		res, err := flattenNodePool(d, cfg, np, "")
+		if err != nil {
+			t.Fatalf("flattenNodePool() error = %v", err)
+		}
+		// (2 + 10 + 0) / 3 == 4; stale URL is skipped.
+		if res["node_count"] != 4 {
+			t.Errorf("node_count = %v, want 4", res["node_count"])
+		}
+		if diff := cmp.Diff(res["instance_group_urls"], []string{urlA, urlB, urlC}); diff != "" {
+			t.Errorf("instance_group_urls diff:\n%s", diff)
+		}
+		if diff := cmp.Diff(res["managed_instance_group_urls"], []string{igA, igB}); diff != "" {
+			t.Errorf("managed_instance_group_urls diff (must omit empty instanceGroup):\n%s", diff)
+		}
+	})
+
+	t.Run("autopilot gk3 prefix skipped while non-autopilot short name gk is fetched", func(t *testing.T) {
+		const proj = "unit-flatten-gk3"
+		cleanupGlobalContainerCaches(t, proj)
+
+		autopilotURL := fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/us-central1-a/instanceGroupManagers/gk3-mycluster-nap-grp", proj)
+		shortURL := fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/us-central1-a/instanceGroupManagers/gk", proj)
+
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"items": []interface{}{
+					map[string]interface{}{
+						"selfLink":      shortURL,
+						"targetSize":    float64(3),
+						"instanceGroup": fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/us-central1-a/instanceGroups/gk", proj),
+					},
+				},
+			})
+		}))
+		defer srv.Close()
+
+		cfg := &transport_tpg.Config{
+			Client:          srv.Client(),
+			Context:         context.Background(),
+			CustomEndpoints: map[string]string{"compute_custom_endpoint": srv.URL + "/"},
+		}
+		d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{})
+
+		// Autopilot IGM makes 0 Compute API calls.
+		resAuto, err := flattenNodePool(d, cfg, &container.NodePool{
+			Name:              "autopilot-pool",
+			InstanceGroupUrls: []string{autopilotURL},
+			Locations:         []string{"us-central1-a"},
+		}, "")
+		if err != nil {
+			t.Fatalf("flattenNodePool(autopilot) error = %v", err)
+		}
+		if calls.Load() != 0 || resAuto["node_count"] != 0 {
+			t.Errorf("autopilot IGM: calls=%d node_count=%v, want 0 / 0", calls.Load(), resAuto["node_count"])
+		}
+
+		// Standard IGM named "gk" is NOT skipped and reads targetSize=3.
+		resShort, err := flattenNodePool(d, cfg, &container.NodePool{
+			Name:              "short-pool",
+			InstanceGroupUrls: []string{shortURL},
+			Locations:         []string{"us-central1-a"},
+		}, "")
+		if err != nil {
+			t.Fatalf("flattenNodePool(gk) error = %v", err)
+		}
+		if calls.Load() != 1 || resShort["node_count"] != 3 {
+			t.Errorf("standard IGM named gk: calls=%d node_count=%v, want 1 / 3", calls.Load(), resShort["node_count"])
+		}
+	})
+
+	t.Run("malformed URL, non-numeric targetSize, and Compute 404/500 errors", func(t *testing.T) {
+		const proj = "unit-flatten-errs"
+		cleanupGlobalContainerCaches(t, proj)
+		d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{})
+
+		if _, err := flattenNodePool(d, &transport_tpg.Config{}, &container.NodePool{
+			Name:              "bad-url",
+			InstanceGroupUrls: []string{"not-a-valid-igm-url"},
+		}, ""); err == nil {
+			t.Errorf("malformed IGM URL returned nil error, want error")
+		}
+
+		badSizeURL := fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/us-central1-a/instanceGroupManagers/mig-bad-size", proj)
+		badSizeKey := fmt.Sprintf("projects/%s/zones/us-central1-a/instanceGroupManagers/mig-bad-size", proj)
+		igmCache.mutex.Lock()
+		igmCache.instanceGroupManagers[badSizeKey] = &instanceGroupManagerWithUpdateTime{
+			instanceGroupManager: map[string]interface{}{"selfLink": badSizeURL, "targetSize": "not-a-number"},
+			updateTime:           time.Now(),
+		}
+		igmCache.mutex.Unlock()
+		if _, err := flattenNodePool(d, &transport_tpg.Config{}, &container.NodePool{
+			Name:              "bad-size",
+			InstanceGroupUrls: []string{badSizeURL},
+		}, ""); err == nil {
+			t.Errorf("non-numeric targetSize returned nil error, want error")
+		}
+
+		// Compute 404 via flattenClusterNodePools must return error and preserve cluster d.Id().
+		srv404 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":{"code":404,"message":"zone not found"}}`))
+		}))
+		defer srv404.Close()
+
+		cfg404 := &transport_tpg.Config{
+			Client:          srv404.Client(),
+			Context:         context.Background(),
+			CustomEndpoints: map[string]string{"compute_custom_endpoint": srv404.URL + "/"},
+		}
+		clusterD := schema.TestResourceDataRaw(t, ResourceContainerCluster().Schema, map[string]interface{}{
+			"name":     "my-cluster",
+			"location": "us-central1-a",
+			"project":  proj,
+		})
+		const clusterID = "projects/unit-flatten-errs/locations/us-central1-a/clusters/my-cluster"
+		clusterD.SetId(clusterID)
+		_, err := flattenClusterNodePools(clusterD, cfg404, []*container.NodePool{
+			{
+				Name:      "pool-1",
+				Locations: []string{"us-central1-a"},
+				InstanceGroupUrls: []string{
+					fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/us-central1-a/instanceGroupManagers/mig-404", proj),
+				},
+			},
+		})
+		if err == nil {
+			t.Errorf("flattenClusterNodePools on Compute 404 returned nil error, want error")
+		}
+		if clusterD.Id() != clusterID {
+			t.Errorf("flattenClusterNodePools on Compute 404 mutated cluster ID to %q, want %q", clusterD.Id(), clusterID)
+		}
+
+		// Compute 404 via resourceContainerNodePoolRead must also return error and preserve live node pool ID.
+		npReadSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.Contains(r.URL.Path, "/nodePools") {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(&container.ListNodePoolsResponse{
+					NodePools: []*container.NodePool{
+						{
+							Name:      "np-404",
+							Locations: []string{"us-central1-a"},
+							InstanceGroupUrls: []string{
+								fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/us-central1-a/instanceGroupManagers/mig-np-404", proj),
+							},
+						},
+					},
+				})
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":{"code":404,"message":"compute zone not found"}}`))
+		}))
+		defer npReadSrv.Close()
+
+		npKey := fmt.Sprintf("projects/%s/locations/us-central1-a/clusters/c1/nodePools/np-404", proj)
+		npD := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{
+			"project":  proj,
+			"location": "us-central1-a",
+			"cluster":  "c1",
+			"name":     "np-404",
+		})
+		npD.SetId(npKey)
+		npCfg := &transport_tpg.Config{
+			Client:  npReadSrv.Client(),
+			Context: context.Background(),
+			CustomEndpoints: map[string]string{
+				"container_custom_endpoint": npReadSrv.URL + "/v1/",
+				"compute_custom_endpoint":   npReadSrv.URL + "/compute/v1/",
+			},
+		}
+		if err := resourceContainerNodePoolRead(npD, npCfg); err == nil {
+			t.Errorf("resourceContainerNodePoolRead on Compute 404 returned nil error, want error")
+		}
+		if npD.Id() != npKey {
+			t.Errorf("resourceContainerNodePoolRead on Compute 404 mutated node pool ID to %q, want %q", npD.Id(), npKey)
+		}
+	})
+}
+
+func TestUnitNodePoolUpdateInvalidatesIGMCache(t *testing.T) {
+	const proj = "unit-upd-igm"
+	cleanupGlobalContainerCaches(t, proj)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(&container.Operation{Name: "op-upd", Status: "DONE"})
+	}))
+	defer srv.Close()
+
+	cfg := &transport_tpg.Config{
+		Client:          srv.Client(),
+		Context:         context.Background(),
+		CustomEndpoints: map[string]string{"container_custom_endpoint": srv.URL + "/v1/"},
+		PollInterval:    time.Millisecond,
+		SleepUnit:       time.Millisecond,
+	}
+	info := &NodePoolInformation{project: proj, location: "us-central1-a", cluster: "c1"}
+
+	t.Run("standalone node_count resize", func(t *testing.T) {
+		igmURL := fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/us-central1-a/instanceGroupManagers/mig-resize", proj)
+		igmKey := fmt.Sprintf("projects/%s/zones/us-central1-a/instanceGroupManagers/mig-resize", proj)
+		igmCache.mutex.Lock()
+		igmCache.instanceGroupManagers[igmKey] = &instanceGroupManagerWithUpdateTime{
+			instanceGroupManager: map[string]interface{}{"selfLink": igmURL, "targetSize": float64(2)},
+			updateTime:           time.Now(),
+		}
+		igmCache.mutex.Unlock()
+
+		state := &terraform.InstanceState{
+			ID: info.fullyQualifiedName("np-resize"),
+			Attributes: map[string]string{
+				"name":                  "np-resize",
+				"node_count":            "2",
+				"instance_group_urls.#": "1",
+				"instance_group_urls.0": igmURL,
+			},
+		}
+		diff := &terraform.InstanceDiff{
+			Attributes: map[string]*terraform.ResourceAttrDiff{
+				"node_count": {Old: "2", New: "5"},
+			},
+		}
+		d, err := schema.InternalMap(ResourceContainerNodePool().Schema).Data(state, diff)
+		if err != nil {
+			t.Fatalf("Data() error = %v", err)
+		}
+		if err := nodePoolUpdate(d, cfg, info, "", 10*time.Second); err != nil {
+			t.Fatalf("nodePoolUpdate() error = %v", err)
+		}
+		if _, ok := igmCache.get(igmKey); ok {
+			t.Errorf("igmCache entry %q was not invalidated on node_count resize", igmKey)
+		}
+	})
+
+	t.Run("inline cluster node_pool prefix resize", func(t *testing.T) {
+		igmURL := fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/us-central1-a/instanceGroupManagers/mig-inline", proj)
+		igmKey := fmt.Sprintf("projects/%s/zones/us-central1-a/instanceGroupManagers/mig-inline", proj)
+		npKey := info.fullyQualifiedName("inline-pool")
+
+		igmCache.mutex.Lock()
+		igmCache.instanceGroupManagers[igmKey] = &instanceGroupManagerWithUpdateTime{
+			instanceGroupManager: map[string]interface{}{"selfLink": igmURL, "targetSize": float64(1)},
+			updateTime:           time.Now(),
+		}
+		igmCache.mutex.Unlock()
+		npCache.mutex.Lock()
+		npCache.nodePools[npKey] = &nodePoolWithUpdateTime{
+			nodePool:   &container.NodePool{Name: "inline-pool"},
+			updateTime: time.Now(),
+		}
+		npCache.mutex.Unlock()
+
+		state := &terraform.InstanceState{
+			ID: info.parent(),
+			Attributes: map[string]string{
+				"node_pool.#":                     "1",
+				"node_pool.0.name":                "inline-pool",
+				"node_pool.0.node_count":          "1",
+				"node_pool.0.instance_group_urls.#": "1",
+				"node_pool.0.instance_group_urls.0": igmURL,
+			},
+		}
+		diff := &terraform.InstanceDiff{
+			Attributes: map[string]*terraform.ResourceAttrDiff{
+				"node_pool.0.node_count": {Old: "1", New: "3"},
+			},
+		}
+		d, err := schema.InternalMap(ResourceContainerCluster().Schema).Data(state, diff)
+		if err != nil {
+			t.Fatalf("Data() error = %v", err)
+		}
+		if err := nodePoolUpdate(d, cfg, info, "node_pool.0.", 10*time.Second); err != nil {
+			t.Fatalf("nodePoolUpdate(prefix) error = %v", err)
+		}
+		if _, ok := igmCache.get(igmKey); ok {
+			t.Errorf("igmCache entry %q was not invalidated for prefixed node_pool.0.", igmKey)
+		}
+		if _, err := npCache.get(npKey); err == nil {
+			t.Errorf("npCache entry %q was not invalidated for prefixed node_pool.0.", npKey)
+		}
+	})
+
+	t.Run("autoscaling update invalidates igmCache and npCache", func(t *testing.T) {
+		igmURL := fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/us-central1-a/instanceGroupManagers/mig-as", proj)
+		igmKey := fmt.Sprintf("projects/%s/zones/us-central1-a/instanceGroupManagers/mig-as", proj)
+		npKey := info.fullyQualifiedName("np-as")
+
+		igmCache.mutex.Lock()
+		igmCache.instanceGroupManagers[igmKey] = &instanceGroupManagerWithUpdateTime{
+			instanceGroupManager: map[string]interface{}{"selfLink": igmURL, "targetSize": float64(1)},
+			updateTime:           time.Now(),
+		}
+		igmCache.mutex.Unlock()
+		npCache.mutex.Lock()
+		npCache.nodePools[npKey] = &nodePoolWithUpdateTime{
+			nodePool:   &container.NodePool{Name: "np-as"},
+			updateTime: time.Now(),
+		}
+		npCache.mutex.Unlock()
+
+		state := &terraform.InstanceState{
+			ID: npKey,
+			Attributes: map[string]string{
+				"name":                         "np-as",
+				"instance_group_urls.#":        "1",
+				"instance_group_urls.0":        igmURL,
+				"autoscaling.#":                "1",
+				"autoscaling.0.min_node_count": "1",
+				"autoscaling.0.max_node_count": "10",
+			},
+		}
+		diff := &terraform.InstanceDiff{
+			Attributes: map[string]*terraform.ResourceAttrDiff{
+				"autoscaling.0.min_node_count": {Old: "1", New: "5"},
+			},
+		}
+		d, err := schema.InternalMap(ResourceContainerNodePool().Schema).Data(state, diff)
+		if err != nil {
+			t.Fatalf("Data() error = %v", err)
+		}
+		if err := nodePoolUpdate(d, cfg, info, "", 10*time.Second); err != nil {
+			t.Fatalf("nodePoolUpdate(autoscaling) error = %v", err)
+		}
+		if _, ok := igmCache.get(igmKey); ok {
+			t.Errorf("igmCache entry %q was not invalidated on autoscaling update", igmKey)
+		}
+		if _, err := npCache.get(npKey); err == nil {
+			t.Errorf("npCache entry %q was not invalidated on autoscaling update", npKey)
+		}
+	})
+}
+
+func TestUnitIGMCacheConcurrentAccess(t *testing.T) {
+	t.Parallel()
+
+	igmURL := "https://www.googleapis.com/compute/v1/projects/proj-igm-race/zones/us-central1-a/instanceGroupManagers/mig-live"
+	igmKey := "projects/proj-igm-race/zones/us-central1-a/instanceGroupManagers/mig-live"
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"items": []interface{}{
+				map[string]interface{}{
+					"selfLink":      igmURL,
+					"targetSize":    float64(5),
+					"instanceGroup": "https://www.googleapis.com/compute/v1/projects/proj-igm-race/zones/us-central1-a/instanceGroups/mig-live",
+					"versions":      []interface{}{"v1"},
+				},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	cfg := &transport_tpg.Config{
+		Client:          srv.Client(),
+		Context:         context.Background(),
+		CustomEndpoints: map[string]string{"compute_custom_endpoint": srv.URL + "/"},
+	}
+	cache := &instanceGroupManagerCache{
+		instanceGroupManagers: make(map[string]*instanceGroupManagerWithUpdateTime),
+		ttl:                   5 * time.Minute,
+	}
+
+	var stop atomic.Bool
+	var bgWG sync.WaitGroup
+	bgWG.Add(2)
+	go func() {
+		defer bgWG.Done()
+		for !stop.Load() {
+			cache.invalidateItem(igmURL)
+		}
+	}()
+	go func() {
+		defer bgWG.Done()
+		for !stop.Load() {
+			if m, ok := cache.get(igmKey); ok {
+				if v, ok := m["versions"].([]interface{}); ok && len(v) > 0 {
+					v[0] = "caller-mutated"
+				}
+			}
+		}
+	}()
+
+	var readerWG sync.WaitGroup
+	const readers = 4
+	readerWG.Add(readers)
+	for i := 0; i < readers; i++ {
+		go func() {
+			defer readerWG.Done()
+			d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{})
+			for j := 0; j < 100; j++ {
+				igm, ok, err := cache.getOrRefresh(d, cfg, "race-ua", "np", igmURL)
+				if err != nil {
+					t.Errorf("getOrRefresh() error = %v", err)
+					return
+				}
+				if !ok || igm["targetSize"] != float64(5) {
+					t.Errorf("TOCTOU miss or corruption on live IGM: ok=%v igm=%v", ok, igm)
+					return
+				}
+				if v, ok := igm["versions"].([]interface{}); !ok || len(v) != 1 || v[0] != "v1" {
+					t.Errorf("shared nested slice mutated across callers: versions=%v", igm["versions"])
+					return
+				}
+				if j%10 == 0 {
+					_ = cache.refreshIfNeeded(d, cfg, "race-ua", "np", igmURL)
+				}
+			}
+		}()
+	}
+
+	readerWG.Wait()
+	stop.Store(true)
+	bgWG.Wait()
 }
