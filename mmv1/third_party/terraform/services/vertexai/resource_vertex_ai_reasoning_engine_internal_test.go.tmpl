@@ -1,0 +1,648 @@
+package vertexai
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
+	transport_tpg "github.com/hashicorp/terraform-provider-google/google/transport"
+)
+
+type recordedReasoningEnginePatchReq struct {
+	updateMask string
+	body       map[string]interface{}
+}
+
+func buildReasoningEngineUpdateData(t *testing.T, oldCfg, newCfg map[string]interface{}, extraStateAttrs map[string]string) *schema.ResourceData {
+	t.Helper()
+	res := ResourceVertexAIReasoningEngine()
+	sm := schema.InternalMap(res.Schema)
+
+	initDiff, err := sm.Diff(context.Background(), nil, terraform.NewResourceConfigRaw(oldCfg), nil, nil, true)
+	if err != nil {
+		t.Fatalf("initial diff error: %v", err)
+	}
+	initData, err := sm.Data(nil, initDiff)
+	if err != nil {
+		t.Fatalf("initial data error: %v", err)
+	}
+	initData.SetId("projects/test-project/locations/us-central1/reasoningEngines/123456789")
+	if err := initData.Set("name", "123456789"); err != nil {
+		t.Fatalf("failed setting name: %v", err)
+	}
+
+	state := initData.State()
+	for k, v := range extraStateAttrs {
+		state.Attributes[k] = v
+	}
+
+	diff, err := sm.Diff(context.Background(), state, terraform.NewResourceConfigRaw(newCfg), nil, nil, false)
+	if err != nil {
+		t.Fatalf("update diff error: %v", err)
+	}
+	if diff.RequiresNew() {
+		t.Fatalf("expected in-place update, got RequiresNew: %#v", diff.Attributes)
+	}
+	d, err := sm.Data(state, diff)
+	if err != nil {
+		t.Fatalf("update data error: %v", err)
+	}
+	return d
+}
+
+func newReasoningEngineUpdateTestServer(t *testing.T) (*[]recordedReasoningEnginePatchReq, *transport_tpg.Config) {
+	t.Helper()
+	var reqs []recordedReasoningEnginePatchReq
+	const resourcePath = "/v1/projects/test-project/locations/us-central1/reasoningEngines/123456789"
+	const opPath = "/v1/projects/test-project/locations/us-central1/reasoningEngines/123456789/operations/op-1"
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case req.Method == http.MethodPatch && req.URL.Path == resourcePath:
+			var body map[string]interface{}
+			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+				t.Errorf("failed decoding PATCH body: %v", err)
+			}
+			reqs = append(reqs, recordedReasoningEnginePatchReq{
+				updateMask: req.URL.Query().Get("updateMask"),
+				body:       body,
+			})
+			_, _ = w.Write([]byte(`{"name":"projects/test-project/locations/us-central1/reasoningEngines/123456789/operations/op-1","done":true}`))
+		case req.Method == http.MethodGet && req.URL.Path == opPath:
+			_, _ = w.Write([]byte(`{"name":"projects/test-project/locations/us-central1/reasoningEngines/123456789/operations/op-1","done":true}`))
+		case req.Method == http.MethodGet && req.URL.Path == resourcePath:
+			_, _ = w.Write([]byte(`{"name":"projects/test-project/locations/us-central1/reasoningEngines/123456789","displayName":"test-engine"}`))
+		default:
+			t.Errorf("unexpected HTTP request: %s %s", req.Method, req.URL.String())
+			http.NotFound(w, req)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	cfg := &transport_tpg.Config{
+		Context:      context.Background(),
+		Client:       server.Client(),
+		Project:      "test-project",
+		Region:       "us-central1",
+		PollInterval: time.Millisecond,
+		SleepUnit:    0,
+		CustomEndpoints: map[string]string{
+			"vertex_ai_custom_endpoint": server.URL + "/v1/",
+		},
+	}
+	return &reqs, cfg
+}
+
+func assertMapHasOnlyKeys(t *testing.T, label string, m map[string]interface{}, wantKeys ...string) {
+	t.Helper()
+	want := make(map[string]bool, len(wantKeys))
+	for _, k := range wantKeys {
+		want[k] = true
+		if _, ok := m[k]; !ok {
+			t.Errorf("%s: missing expected key %q (got keys in %#v)", label, k, m)
+		}
+	}
+	for k := range m {
+		if !want[k] {
+			t.Errorf("%s: unexpected key %q with value %#v", label, k, m[k])
+		}
+	}
+}
+
+func TestUnitVertexAIReasoningEngineUpdate_SpecUpdateMaskAndBodyFiltering(t *testing.T) {
+	t.Parallel()
+
+	baseSpec := func(minInstances int, envVal string) map[string]interface{} {
+		return map[string]interface{}{
+			"agent_framework": "google-adk",
+			"class_methods":   `[{"name":"query"}]`,
+			"service_account": "re-sa@test-project.iam.gserviceaccount.com",
+			"identity_type":   "SERVICE_ACCOUNT",
+			"deployment_spec": []interface{}{
+				map[string]interface{}{
+					"min_instances": minInstances,
+					"env": []interface{}{
+						map[string]interface{}{
+							"name":  "MODE",
+							"value": envVal,
+						},
+					},
+				},
+			},
+			"package_spec": []interface{}{
+				map[string]interface{}{
+					"python_version": "3.11",
+				},
+			},
+			"source_code_spec": []interface{}{
+				map[string]interface{}{
+					"inline_source": []interface{}{
+						map[string]interface{}{
+							"source_archive": "c291cmNl",
+						},
+					},
+					"python_spec": []interface{}{
+						map[string]interface{}{
+							"entrypoint_module": "agent",
+							"entrypoint_object": "root_agent",
+						},
+					},
+				},
+			},
+			"build_spec": []interface{}{
+				map[string]interface{}{
+					"worker_pool":     "projects/test-project/locations/us-central1/workerPools/my-pool",
+					"service_account": "build-sa@test-project.iam.gserviceaccount.com",
+				},
+			},
+		}
+	}
+
+	t.Run("deployment_spec change preserves buildSpec and strips unchanged spec fields and effectiveIdentity", func(t *testing.T) {
+		t.Parallel()
+		oldCfg := map[string]interface{}{
+			"project":      "test-project",
+			"region":       "us-central1",
+			"display_name": "test-engine",
+			"description":  "initial",
+			"spec":         []interface{}{baseSpec(1, "v1")},
+		}
+		newCfg := map[string]interface{}{
+			"project":      "test-project",
+			"region":       "us-central1",
+			"display_name": "test-engine",
+			"description":  "initial",
+			"spec":         []interface{}{baseSpec(2, "v2")},
+		}
+
+		d := buildReasoningEngineUpdateData(t, oldCfg, newCfg, map[string]string{
+			"spec.0.effective_identity": "service-123@gcp-sa-aiplatform-re.iam.gserviceaccount.com",
+		})
+		reqs, cfg := newReasoningEngineUpdateTestServer(t)
+
+		if err := resourceVertexAIReasoningEngineUpdate(d, cfg); err != nil {
+			t.Fatalf("resourceVertexAIReasoningEngineUpdate failed: %v", err)
+		}
+		if len(*reqs) != 1 {
+			t.Fatalf("expected 1 PATCH request, got %d", len(*reqs))
+		}
+		req := (*reqs)[0]
+		if req.updateMask != "spec.deploymentSpec" {
+			t.Errorf("updateMask = %q, want %q", req.updateMask, "spec.deploymentSpec")
+		}
+
+		specBody, ok := req.body["spec"].(map[string]interface{})
+		if !ok {
+			t.Fatalf("expected body.spec map, got %T (%#v)", req.body["spec"], req.body["spec"])
+		}
+		assertMapHasOnlyKeys(t, "body.spec", specBody, "deploymentSpec", "buildSpec")
+
+		wantBuildSpec := map[string]interface{}{
+			"workerPool":     "projects/test-project/locations/us-central1/workerPools/my-pool",
+			"serviceAccount": "build-sa@test-project.iam.gserviceaccount.com",
+		}
+		if !reflect.DeepEqual(specBody["buildSpec"], wantBuildSpec) {
+			t.Errorf("body.spec.buildSpec = %#v, want %#v", specBody["buildSpec"], wantBuildSpec)
+		}
+
+		depSpec, ok := specBody["deploymentSpec"].(map[string]interface{})
+		if !ok {
+			t.Fatalf("expected deploymentSpec map, got %T", specBody["deploymentSpec"])
+		}
+		if depSpec["minInstances"] != float64(2) {
+			t.Errorf("body.spec.deploymentSpec.minInstances = %#v, want 2", depSpec["minInstances"])
+		}
+	})
+
+	t.Run("multiple spec subfields and top-level display_name change preserve order and buildSpec", func(t *testing.T) {
+		t.Parallel()
+		oldSpec := baseSpec(1, "v1")
+		newSpec := baseSpec(3, "v1")
+		newSpec["agent_framework"] = "langchain"
+
+		oldCfg := map[string]interface{}{
+			"project":      "test-project",
+			"region":       "us-central1",
+			"display_name": "old-name",
+			"description":  "same-desc",
+			"spec":         []interface{}{oldSpec},
+		}
+		newCfg := map[string]interface{}{
+			"project":      "test-project",
+			"region":       "us-central1",
+			"display_name": "new-name",
+			"description":  "same-desc",
+			"spec":         []interface{}{newSpec},
+		}
+
+		d := buildReasoningEngineUpdateData(t, oldCfg, newCfg, map[string]string{
+			"spec.0.effective_identity": "service-123@gcp-sa-aiplatform-re.iam.gserviceaccount.com",
+		})
+		reqs, cfg := newReasoningEngineUpdateTestServer(t)
+
+		if err := resourceVertexAIReasoningEngineUpdate(d, cfg); err != nil {
+			t.Fatalf("resourceVertexAIReasoningEngineUpdate failed: %v", err)
+		}
+		if len(*reqs) != 1 {
+			t.Fatalf("expected 1 PATCH request, got %d", len(*reqs))
+		}
+		req := (*reqs)[0]
+		if req.updateMask != "displayName,spec.agentFramework,spec.deploymentSpec" {
+			t.Errorf("updateMask = %q, want %q", req.updateMask, "displayName,spec.agentFramework,spec.deploymentSpec")
+		}
+		if req.body["displayName"] != "new-name" {
+			t.Errorf("body.displayName = %#v, want %q", req.body["displayName"], "new-name")
+		}
+
+		specBody, ok := req.body["spec"].(map[string]interface{})
+		if !ok {
+			t.Fatalf("expected body.spec map, got %T", req.body["spec"])
+		}
+		assertMapHasOnlyKeys(t, "body.spec", specBody, "agentFramework", "deploymentSpec", "buildSpec")
+		if specBody["agentFramework"] != "langchain" {
+			t.Errorf("body.spec.agentFramework = %#v, want %q", specBody["agentFramework"], "langchain")
+		}
+	})
+
+	t.Run("build_spec change includes spec.buildSpec in updateMask and body", func(t *testing.T) {
+		t.Parallel()
+		oldSpec := baseSpec(1, "v1")
+		newSpec := baseSpec(1, "v1")
+		newSpec["build_spec"] = []interface{}{
+			map[string]interface{}{
+				"worker_pool":     "projects/test-project/locations/us-central1/workerPools/updated-pool",
+				"service_account": "build-sa@test-project.iam.gserviceaccount.com",
+			},
+		}
+
+		oldCfg := map[string]interface{}{
+			"project":      "test-project",
+			"region":       "us-central1",
+			"display_name": "test-engine",
+			"spec":         []interface{}{oldSpec},
+		}
+		newCfg := map[string]interface{}{
+			"project":      "test-project",
+			"region":       "us-central1",
+			"display_name": "test-engine",
+			"spec":         []interface{}{newSpec},
+		}
+
+		d := buildReasoningEngineUpdateData(t, oldCfg, newCfg, map[string]string{
+			"spec.0.effective_identity": "service-123@gcp-sa-aiplatform-re.iam.gserviceaccount.com",
+		})
+		reqs, cfg := newReasoningEngineUpdateTestServer(t)
+
+		if err := resourceVertexAIReasoningEngineUpdate(d, cfg); err != nil {
+			t.Fatalf("resourceVertexAIReasoningEngineUpdate failed: %v", err)
+		}
+		if len(*reqs) != 1 {
+			t.Fatalf("expected 1 PATCH request, got %d", len(*reqs))
+		}
+		req := (*reqs)[0]
+		if req.updateMask != "spec.buildSpec" {
+			t.Errorf("updateMask = %q, want %q", req.updateMask, "spec.buildSpec")
+		}
+
+		specBody, ok := req.body["spec"].(map[string]interface{})
+		if !ok {
+			t.Fatalf("expected body.spec map, got %T", req.body["spec"])
+		}
+		assertMapHasOnlyKeys(t, "body.spec", specBody, "buildSpec")
+
+		wantBuildSpec := map[string]interface{}{
+			"workerPool":     "projects/test-project/locations/us-central1/workerPools/updated-pool",
+			"serviceAccount": "build-sa@test-project.iam.gserviceaccount.com",
+		}
+		if !reflect.DeepEqual(specBody["buildSpec"], wantBuildSpec) {
+			t.Errorf("body.spec.buildSpec = %#v, want %#v", specBody["buildSpec"], wantBuildSpec)
+		}
+	})
+
+	t.Run("spec unchanged strips entire spec from request body", func(t *testing.T) {
+		t.Parallel()
+		oldCfg := map[string]interface{}{
+			"project":      "test-project",
+			"region":       "us-central1",
+			"display_name": "test-engine",
+			"description":  "before",
+			"spec":         []interface{}{baseSpec(1, "v1")},
+		}
+		newCfg := map[string]interface{}{
+			"project":      "test-project",
+			"region":       "us-central1",
+			"display_name": "test-engine",
+			"description":  "after",
+			"spec":         []interface{}{baseSpec(1, "v1")},
+		}
+
+		d := buildReasoningEngineUpdateData(t, oldCfg, newCfg, map[string]string{
+			"spec.0.effective_identity": "service-123@gcp-sa-aiplatform-re.iam.gserviceaccount.com",
+		})
+		reqs, cfg := newReasoningEngineUpdateTestServer(t)
+
+		if err := resourceVertexAIReasoningEngineUpdate(d, cfg); err != nil {
+			t.Fatalf("resourceVertexAIReasoningEngineUpdate failed: %v", err)
+		}
+		if len(*reqs) != 1 {
+			t.Fatalf("expected 1 PATCH request, got %d", len(*reqs))
+		}
+		req := (*reqs)[0]
+		if req.updateMask != "description" {
+			t.Errorf("updateMask = %q, want %q", req.updateMask, "description")
+		}
+		if _, hasSpec := req.body["spec"]; hasSpec {
+			t.Errorf("expected body.spec to be omitted when spec is unchanged, got %#v", req.body["spec"])
+		}
+		if req.body["description"] != "after" {
+			t.Errorf("body.description = %#v, want %q", req.body["description"], "after")
+		}
+	})
+
+	t.Run("container_spec and identity_type change strips unchanged deploymentSpec and effectiveIdentity", func(t *testing.T) {
+		t.Parallel()
+		oldCfg := map[string]interface{}{
+			"project":      "test-project",
+			"region":       "us-central1",
+			"display_name": "test-engine",
+			"spec": []interface{}{
+				map[string]interface{}{
+					"identity_type": "SERVICE_ACCOUNT",
+					"container_spec": []interface{}{
+						map[string]interface{}{
+							"image_uri": "us-docker.pkg.dev/cloudrun/container/hello",
+							"port":      8000,
+						},
+					},
+					"deployment_spec": []interface{}{
+						map[string]interface{}{
+							"min_instances": 1,
+						},
+					},
+				},
+			},
+		}
+		newCfg := map[string]interface{}{
+			"project":      "test-project",
+			"region":       "us-central1",
+			"display_name": "test-engine",
+			"spec": []interface{}{
+				map[string]interface{}{
+					"identity_type": "AGENT_IDENTITY",
+					"container_spec": []interface{}{
+						map[string]interface{}{
+							"image_uri": "us-docker.pkg.dev/cloudrun/container/hello",
+							"port":      9000,
+						},
+					},
+					"deployment_spec": []interface{}{
+						map[string]interface{}{
+							"min_instances": 1,
+						},
+					},
+				},
+			},
+		}
+
+		d := buildReasoningEngineUpdateData(t, oldCfg, newCfg, map[string]string{
+			"spec.0.effective_identity": "service-123@gcp-sa-aiplatform-re.iam.gserviceaccount.com",
+		})
+		reqs, cfg := newReasoningEngineUpdateTestServer(t)
+
+		if err := resourceVertexAIReasoningEngineUpdate(d, cfg); err != nil {
+			t.Fatalf("resourceVertexAIReasoningEngineUpdate failed: %v", err)
+		}
+		if len(*reqs) != 1 {
+			t.Fatalf("expected 1 PATCH request, got %d", len(*reqs))
+		}
+		req := (*reqs)[0]
+		if req.updateMask != "spec.containerSpec,spec.identityType" {
+			t.Errorf("updateMask = %q, want %q", req.updateMask, "spec.containerSpec,spec.identityType")
+		}
+
+		specBody, ok := req.body["spec"].(map[string]interface{})
+		if !ok {
+			t.Fatalf("expected body.spec map, got %T", req.body["spec"])
+		}
+		assertMapHasOnlyKeys(t, "body.spec", specBody, "containerSpec", "identityType")
+	})
+
+	t.Run("spec emptied safely clears changed subfield without effectiveIdentity", func(t *testing.T) {
+		t.Parallel()
+		oldCfg := map[string]interface{}{
+			"project":      "test-project",
+			"region":       "us-central1",
+			"display_name": "test-engine",
+			"spec": []interface{}{
+				map[string]interface{}{
+					"agent_framework": "google-adk",
+				},
+			},
+		}
+		newCfg := map[string]interface{}{
+			"project":      "test-project",
+			"region":       "us-central1",
+			"display_name": "test-engine",
+			"spec":         []interface{}{map[string]interface{}{}},
+		}
+
+		d := buildReasoningEngineUpdateData(t, oldCfg, newCfg, map[string]string{
+			"spec.0.effective_identity": "service-123@gcp-sa-aiplatform-re.iam.gserviceaccount.com",
+		})
+		reqs, cfg := newReasoningEngineUpdateTestServer(t)
+
+		if err := resourceVertexAIReasoningEngineUpdate(d, cfg); err != nil {
+			t.Fatalf("resourceVertexAIReasoningEngineUpdate failed: %v", err)
+		}
+		if len(*reqs) != 1 {
+			t.Fatalf("expected 1 PATCH request, got %d", len(*reqs))
+		}
+		req := (*reqs)[0]
+		if req.updateMask != "spec.agentFramework" {
+			t.Errorf("updateMask = %q, want %q", req.updateMask, "spec.agentFramework")
+		}
+		if specBody, ok := req.body["spec"].(map[string]interface{}); ok {
+			assertMapHasOnlyKeys(t, "body.spec", specBody)
+		}
+	})
+
+	t.Run("empty spec added falls back to spec mask without panicking", func(t *testing.T) {
+		t.Parallel()
+		oldCfg := map[string]interface{}{
+			"project":      "test-project",
+			"region":       "us-central1",
+			"display_name": "test-engine",
+		}
+		newCfg := map[string]interface{}{
+			"project":      "test-project",
+			"region":       "us-central1",
+			"display_name": "test-engine",
+			"spec":         []interface{}{map[string]interface{}{}},
+		}
+
+		d := buildReasoningEngineUpdateData(t, oldCfg, newCfg, nil)
+		reqs, cfg := newReasoningEngineUpdateTestServer(t)
+
+		if err := resourceVertexAIReasoningEngineUpdate(d, cfg); err != nil {
+			t.Fatalf("resourceVertexAIReasoningEngineUpdate failed: %v", err)
+		}
+		if len(*reqs) != 1 {
+			t.Fatalf("expected 1 PATCH request, got %d", len(*reqs))
+		}
+		req := (*reqs)[0]
+		if req.updateMask != "spec" {
+			t.Errorf("updateMask = %q, want %q", req.updateMask, "spec")
+		}
+	})
+
+	t.Run("spec block removed handles absent obj spec without panicking", func(t *testing.T) {
+		t.Parallel()
+		res := ResourceVertexAIReasoningEngine()
+		sm := schema.InternalMap(res.Schema)
+		state := &terraform.InstanceState{
+			ID: "projects/test-project/locations/us-central1/reasoningEngines/123456789",
+			Attributes: map[string]string{
+				"project":                   "test-project",
+				"region":                    "us-central1",
+				"name":                      "123456789",
+				"display_name":              "test-engine",
+				"spec.#":                    "1",
+				"spec.0.agent_framework":    "google-adk",
+				"spec.0.effective_identity": "service-123@gcp-sa-aiplatform-re.iam.gserviceaccount.com",
+			},
+		}
+		diff := &terraform.InstanceDiff{
+			Attributes: map[string]*terraform.ResourceAttrDiff{
+				"spec.#":                 {Old: "1", New: "0"},
+				"spec.0.agent_framework": {Old: "google-adk", New: ""},
+			},
+		}
+		d, err := sm.Data(state, diff)
+		if err != nil {
+			t.Fatalf("failed building ResourceData: %v", err)
+		}
+		reqs, cfg := newReasoningEngineUpdateTestServer(t)
+
+		if err := resourceVertexAIReasoningEngineUpdate(d, cfg); err != nil {
+			t.Fatalf("resourceVertexAIReasoningEngineUpdate failed: %v", err)
+		}
+		if len(*reqs) != 1 {
+			t.Fatalf("expected 1 PATCH request, got %d", len(*reqs))
+		}
+		req := (*reqs)[0]
+		if req.updateMask != "spec.agentFramework" {
+			t.Errorf("updateMask = %q, want %q", req.updateMask, "spec.agentFramework")
+		}
+		if _, hasSpec := req.body["spec"]; hasSpec {
+			t.Errorf("expected body.spec to be absent when spec block is removed, got %#v", req.body["spec"])
+		}
+	})
+{{- if ne $.TargetVersionName "ga" }}
+
+	t.Run("beta example_store change updates spec.exampleStore and strips unchanged fields", func(t *testing.T) {
+		t.Parallel()
+		oldSpec := baseSpec(1, "v1")
+		oldSpec["example_store"] = "projects/test-project/locations/us-central1/exampleStores/store-1"
+		oldSpec["agent_card"] = `{"name":"agent-v1"}`
+
+		newSpec := baseSpec(1, "v1")
+		newSpec["example_store"] = "projects/test-project/locations/us-central1/exampleStores/store-2"
+		newSpec["agent_card"] = `{"name":"agent-v1"}`
+
+		oldCfg := map[string]interface{}{
+			"project":      "test-project",
+			"region":       "us-central1",
+			"display_name": "test-engine",
+			"spec":         []interface{}{oldSpec},
+		}
+		newCfg := map[string]interface{}{
+			"project":      "test-project",
+			"region":       "us-central1",
+			"display_name": "test-engine",
+			"spec":         []interface{}{newSpec},
+		}
+
+		d := buildReasoningEngineUpdateData(t, oldCfg, newCfg, map[string]string{
+			"spec.0.effective_identity": "service-123@gcp-sa-aiplatform-re.iam.gserviceaccount.com",
+		})
+		reqs, cfg := newReasoningEngineUpdateTestServer(t)
+
+		if err := resourceVertexAIReasoningEngineUpdate(d, cfg); err != nil {
+			t.Fatalf("resourceVertexAIReasoningEngineUpdate failed: %v", err)
+		}
+		if len(*reqs) != 1 {
+			t.Fatalf("expected 1 PATCH request, got %d", len(*reqs))
+		}
+		req := (*reqs)[0]
+		if req.updateMask != "spec.exampleStore" {
+			t.Errorf("updateMask = %q, want %q", req.updateMask, "spec.exampleStore")
+		}
+
+		specBody, ok := req.body["spec"].(map[string]interface{})
+		if !ok {
+			t.Fatalf("expected body.spec map, got %T", req.body["spec"])
+		}
+		assertMapHasOnlyKeys(t, "body.spec", specBody, "exampleStore", "buildSpec")
+		if specBody["exampleStore"] != "projects/test-project/locations/us-central1/exampleStores/store-2" {
+			t.Errorf("body.spec.exampleStore = %#v, want updated store", specBody["exampleStore"])
+		}
+	})
+
+	t.Run("beta agent_card change updates spec.agentCard and strips unchanged fields", func(t *testing.T) {
+		t.Parallel()
+		oldSpec := baseSpec(1, "v1")
+		oldSpec["example_store"] = "projects/test-project/locations/us-central1/exampleStores/store-1"
+		oldSpec["agent_card"] = `{"name":"agent-v1"}`
+
+		newSpec := baseSpec(1, "v1")
+		newSpec["example_store"] = "projects/test-project/locations/us-central1/exampleStores/store-1"
+		newSpec["agent_card"] = `{"name":"agent-v2"}`
+
+		oldCfg := map[string]interface{}{
+			"project":      "test-project",
+			"region":       "us-central1",
+			"display_name": "test-engine",
+			"spec":         []interface{}{oldSpec},
+		}
+		newCfg := map[string]interface{}{
+			"project":      "test-project",
+			"region":       "us-central1",
+			"display_name": "test-engine",
+			"spec":         []interface{}{newSpec},
+		}
+
+		d := buildReasoningEngineUpdateData(t, oldCfg, newCfg, map[string]string{
+			"spec.0.effective_identity": "service-123@gcp-sa-aiplatform-re.iam.gserviceaccount.com",
+		})
+		reqs, cfg := newReasoningEngineUpdateTestServer(t)
+
+		if err := resourceVertexAIReasoningEngineUpdate(d, cfg); err != nil {
+			t.Fatalf("resourceVertexAIReasoningEngineUpdate failed: %v", err)
+		}
+		if len(*reqs) != 1 {
+			t.Fatalf("expected 1 PATCH request, got %d", len(*reqs))
+		}
+		req := (*reqs)[0]
+		if req.updateMask != "spec.agentCard" {
+			t.Errorf("updateMask = %q, want %q", req.updateMask, "spec.agentCard")
+		}
+
+		specBody, ok := req.body["spec"].(map[string]interface{})
+		if !ok {
+			t.Fatalf("expected body.spec map, got %T", req.body["spec"])
+		}
+		assertMapHasOnlyKeys(t, "body.spec", specBody, "agentCard", "buildSpec")
+		wantCard := map[string]interface{}{"name": "agent-v2"}
+		if !reflect.DeepEqual(specBody["agentCard"], wantCard) {
+			t.Errorf("body.spec.agentCard = %#v, want %#v", specBody["agentCard"], wantCard)
+		}
+	})
+{{- end }}
+}

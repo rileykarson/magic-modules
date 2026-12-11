@@ -22,13 +22,64 @@ if !d.HasChange("traffic_config") {
 if !d.HasChange("spec") {
 	delete(obj, "spec")
 } else {
-	// If spec changed, check if deployment_spec inside it changed.
-	// If deployment_spec didn't change, remove it from spec map.
-	if specList, ok := obj["spec"].([]interface{}); ok && len(specList) > 0 {
-		if specMap, ok := specList[0].(map[string]interface{}); ok {
-			if !d.HasChange("spec.0.deployment_spec") {
-				delete(specMap, "deploymentSpec")
+	// Rewrite top-level "spec" in updateMask to only the changed spec.* sub-fields
+	// so unchanged sub-blocks (e.g. ignore_changes on source_code_spec) are not
+	// overwritten by full-message replace semantics on update.
+	specSubFields := []struct {
+		tfKey   string
+		jsonKey string
+	}{
+		{tfKey: "spec.0.agent_framework", jsonKey: "agentFramework"},
+		{tfKey: "spec.0.class_methods", jsonKey: "classMethods"},
+		{tfKey: "spec.0.deployment_spec", jsonKey: "deploymentSpec"},
+		{tfKey: "spec.0.package_spec", jsonKey: "packageSpec"},
+		{tfKey: "spec.0.container_spec", jsonKey: "containerSpec"},
+		{tfKey: "spec.0.source_code_spec", jsonKey: "sourceCodeSpec"},
+		{tfKey: "spec.0.service_account", jsonKey: "serviceAccount"},
+		{tfKey: "spec.0.identity_type", jsonKey: "identityType"},
+		{tfKey: "spec.0.build_spec", jsonKey: "buildSpec"},
+{{- if ne $.TargetVersionName "ga" }}
+		{tfKey: "spec.0.example_store", jsonKey: "exampleStore"},
+		{tfKey: "spec.0.agent_card", jsonKey: "agentCard"},
+{{- end }}
+	}
+
+	var specMasks []string
+	for _, f := range specSubFields {
+		if d.HasChange(f.tfKey) {
+			specMasks = append(specMasks, "spec."+f.jsonKey)
+		}
+	}
+
+	if len(specMasks) > 0 {
+		var newUpdateMask []string
+		for _, mask := range updateMask {
+			if mask == "spec" {
+				newUpdateMask = append(newUpdateMask, specMasks...)
+				continue
+			}
+			newUpdateMask = append(newUpdateMask, mask)
+		}
+		updateMask = newUpdateMask
+		url, err = transport_tpg.AddQueryParams(url, map[string]string{"updateMask": strings.Join(updateMask, ",")})
+		if err != nil {
+			return err
+		}
+	}
+
+	if specMap, ok := obj["spec"].(map[string]interface{}); ok {
+		if len(specMasks) > 0 {
+			for _, f := range specSubFields {
+				// Preserve buildSpec in the request body even when spec.buildSpec is
+				// omitted from updateMask: the API requires spec.build_spec.worker_pool
+				// in the request body to validate worker pool configuration on Cloud Build
+				// redeploys.
+				if !d.HasChange(f.tfKey) && f.jsonKey != "buildSpec" {
+					delete(specMap, f.jsonKey)
+				}
 			}
 		}
+		// effectiveIdentity is output-only and must not be sent on update.
+		delete(specMap, "effectiveIdentity")
 	}
 }
