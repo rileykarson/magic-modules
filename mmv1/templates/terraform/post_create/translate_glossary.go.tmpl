@@ -19,10 +19,23 @@ if v, ok := d.GetOk("display_name"); ok && v.(string) != "" && v.(string) != d.G
 	if err != nil {
 		return fmt.Errorf("Error updating Glossary display_name after creation: %s", err)
 	}
-	err = TranslateOperationWaitTime(
-		config, opRes, project, "Updating Glossary", userAgent,
-		d.Timeout(schema.TimeoutCreate))
-	if err != nil {
-		return fmt.Errorf("Error waiting to update Glossary display_name after creation: %s", err)
+	// UpdateGlossary handles displayName-only updates synchronously and returns
+	// metadata.state == "SUCCEEDED" with a fabricated operation name that is not
+	// persisted in the backend and omits done == true. Skip polling in that case.
+	waitForOp := true
+	if opRes["error"] == nil {
+		if metaMap, ok := opRes["metadata"].(map[string]interface{}); ok {
+			if state, ok := metaMap["state"].(string); ok && state == "SUCCEEDED" {
+				waitForOp = false
+			}
+		}
+	}
+	if waitForOp {
+		err = TranslateOperationWaitTime(
+			config, opRes, project, "Updating Glossary", userAgent,
+			d.Timeout(schema.TimeoutCreate))
+		if err != nil {
+			return fmt.Errorf("Error waiting to update Glossary display_name after creation: %s", err)
+		}
 	}
 }

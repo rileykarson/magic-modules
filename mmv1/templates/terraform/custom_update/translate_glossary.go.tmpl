@@ -1,0 +1,113 @@
+userAgent, err := tpgresource.GenerateUserAgentString(d, config.UserAgent)
+if err != nil {
+	return err
+}
+
+identity, err := d.Identity()
+if err == nil && identity != nil {
+	if locationValue, ok := d.GetOk("location"); ok && locationValue.(string) != "" {
+		if err = identity.Set("location", locationValue.(string)); err != nil {
+			return fmt.Errorf("Error setting location: %s", err)
+		}
+	}
+	if glossaryIdValue, ok := d.GetOk("glossary_id"); ok && glossaryIdValue.(string) != "" {
+		if err = identity.Set("glossary_id", glossaryIdValue.(string)); err != nil {
+			return fmt.Errorf("Error setting glossary_id: %s", err)
+		}
+	}
+	if projectValue, ok := d.GetOk("project"); ok && projectValue.(string) != "" {
+		if err = identity.Set("project", projectValue.(string)); err != nil {
+			return fmt.Errorf("Error setting project: %s", err)
+		}
+	}
+} else {
+	log.Printf("[DEBUG] (Update) identity not set: %s", err)
+}
+
+project, err := tpgresource.GetProject(d, config)
+if err != nil {
+	return fmt.Errorf("Error fetching project for Glossary: %s", err)
+}
+billingProject := project
+
+obj := make(map[string]interface{})
+displayNameProp, err := expandTranslateGlossaryDisplayName(d.Get("display_name"), d, config)
+if err != nil {
+	return err
+} else if v, ok := d.GetOkExists("display_name"); !tpgresource.IsEmptyValue(reflect.ValueOf(v)) && (ok || !reflect.DeepEqual(v, displayNameProp)) {
+	obj["displayName"] = displayNameProp
+}
+inputConfigProp, err := expandTranslateGlossaryInputConfig(d.Get("input_config"), d, config)
+if err != nil {
+	return err
+} else if v, ok := d.GetOkExists("input_config"); !tpgresource.IsEmptyValue(reflect.ValueOf(v)) && (ok || !reflect.DeepEqual(v, inputConfigProp)) {
+	obj["inputConfig"] = inputConfigProp
+}
+
+obj, err = resourceTranslateGlossaryEncoder(d, meta, obj)
+if err != nil {
+	return err
+}
+
+url, err := tpgresource.ReplaceVars(d, config, transport_tpg.BaseUrl(Product, config)+"projects/{{"{{"}}project{{"}}"}}/locations/{{"{{"}}location{{"}}"}}/glossaries/{{"{{"}}glossary_id{{"}}"}}")
+if err != nil {
+	return err
+}
+
+log.Printf("[DEBUG] Updating Glossary %q: %#v", d.Id(), obj)
+headers := make(http.Header)
+updateMask := []string{}
+if d.HasChange("display_name") {
+	updateMask = append(updateMask, "displayName")
+}
+if d.HasChange("input_config") {
+	updateMask = append(updateMask, "inputConfig")
+}
+
+url, err = transport_tpg.AddQueryParams(url, map[string]string{"updateMask": strings.Join(updateMask, ",")})
+if err != nil {
+	return err
+}
+
+if bp, err := tpgresource.GetBillingProject(d, config); err == nil {
+	billingProject = bp
+}
+
+if len(updateMask) > 0 {
+	res, err := transport_tpg.SendRequest(transport_tpg.SendRequestOptions{
+		Config:    config,
+		Method:    "PATCH",
+		Project:   billingProject,
+		RawURL:    url,
+		UserAgent: userAgent,
+		Body:      obj,
+		Timeout:   d.Timeout(schema.TimeoutUpdate),
+		Headers:   headers,
+	})
+	if err != nil {
+		return fmt.Errorf("Error updating Glossary %q: %s", d.Id(), err)
+	}
+	log.Printf("[DEBUG] Finished updating Glossary %q: %#v", d.Id(), res)
+
+	// UpdateGlossary handles displayName-only updates synchronously and returns
+	// metadata.state == "SUCCEEDED" with a fabricated operation name that is not
+	// persisted in the backend and omits done == true. Skip polling in that case.
+	waitForOp := true
+	if res["error"] == nil {
+		if metaMap, ok := res["metadata"].(map[string]interface{}); ok {
+			if state, ok := metaMap["state"].(string); ok && state == "SUCCEEDED" {
+				waitForOp = false
+			}
+		}
+	}
+	if waitForOp {
+		err = TranslateOperationWaitTime(
+			config, res, project, "Updating Glossary", userAgent,
+			d.Timeout(schema.TimeoutUpdate))
+		if err != nil {
+			return err
+		}
+	}
+}
+
+return resourceTranslateGlossaryRead(d, meta)
