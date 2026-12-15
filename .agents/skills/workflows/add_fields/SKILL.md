@@ -46,21 +46,24 @@ Field tests should exist according to the following rules:
 - Every mutable field must have its value altered in an update step.
 - It's preferable for optional fields to be missing in at least one step to ensure that they're truly optional.
 
-Because you're adding fields to an existing resource, try to modify existing tests if possible rather than adding new tests. For MMv1 resources, prefer MMv1 `samples` over handwritten `*_test.go` tests unless `samples` cannot express what you need.
+Because you're adding fields to an existing resource, extend existing `samples:` (using multi-step `vars:` with `null` for scalar unsets, or per-step `.tf.tmpl` files for nested blocks) or an existing handwritten update test rather than adding new tests.
+
+- For MMv1 resources, do **not** add a handwritten `*_test.go` when multi-step `samples:` cover create/update/unset natively—reserve handwritten `*_test.go` strictly for tests requiring custom Go `Check` functions or dynamic logic that `samples:` cannot express.
+- When extending or authoring a handwritten `*_test.go`, collapse step variants into a single `acctest.Nprintf` template helper accepting only `context map[string]interface{}` (for `tools/test-reader`) using `nil` in `context` (renders unquoted HCL `null`) with `plancheck.ResourceActionUpdate` on update/unset steps rather than duplicating full HCL functions per step.
 
 **Test Locations**:
 
-- MMv1 samples (preferred): `mmv1/templates/terraform/samples/services/<PRODUCT>/`
-- Handwritten resources (or MMv1 fallback): `mmv1/third_party/terraform/services/<PRODUCT>/resource_<product>_<resource>_test.go`
+- MMv1 samples (required for MMv1 resources unless custom Go logic is needed): `mmv1/templates/terraform/samples/services/<PRODUCT>/`
+- Handwritten resources (or MMv1 custom-check fallback): `mmv1/third_party/terraform/services/<PRODUCT>/resource_<product>_<resource>_test.go`
 
 ### 4. Run Pre-Gen Checks
 
 - Use [run-pre-gen-checks](.agents/skills/utils/run-pre-gen-checks/SKILL.md). If issues are found, analyze and fix them.
 
-### 5. Generate Provider
+### 5. Generate & Validate Provider
 
-- Use [generate-provider](.agents/skills/operations/generate-provider/SKILL.md).
-- Confirm that the provider was generated successfully.
+- Use [generate-provider](.agents/skills/operations/generate-provider/SKILL.md) and confirm the provider was generated successfully.
+- Run [validate-provider-changes](.agents/skills/utils/validate-provider-changes/SKILL.md) with `--exhaustive` to verify `SET`/`MODIFY`/`UNSET` test coverage, docs, and schema compatibility.
 
 ### 6. Test and Debug
 

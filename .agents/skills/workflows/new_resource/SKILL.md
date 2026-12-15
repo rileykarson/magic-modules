@@ -34,3 +34,11 @@ There are two ways to generate the initial YAML definition for the resource:
 *   Consult `.agents/knowledge/index.md` for the topics the resource touches and open the relevant sources.
 *   Follow the standard process to draft the YAML definition in `mmv1/products/...` based on API documentation and repository patterns.
 *   **Handoff:** Once the YAML is drafted, enter the **Default Workflow** ([default/SKILL.md](../default/SKILL.md)) at **Step 3 (Generate)** to compile the provider and continue with testing.
+
+---
+
+## Test Hygiene Rules
+
+*   Follow `docs/content/test/exhaustive-testing.md` and `docs/content/reference/sample.md`, and run [`validate-provider-changes`](../../utils/validate-provider-changes/SKILL.md) with `--exhaustive`.
+*   For MMv1 resources, put multi-step create/update/unset tests in YAML `samples:` (`vars:` with `null` for scalar unsets; separate `.tf.tmpl` steps for nested blocks; separate minimal sample for `ForceNew` omission). Do **not** add a handwritten `*_test.go` unless custom Go `Check` functions or dynamic logic that `samples:` cannot express are genuinely required.
+*   When a handwritten `*_test.go` is genuinely required, collapse step variants into a single `acctest.Nprintf` template helper accepting only `context map[string]interface{}` using `nil` in `context` (renders unquoted HCL `null`) with `plancheck.ResourceActionUpdate` on update/unset steps rather than duplicating full HCL functions per step.
