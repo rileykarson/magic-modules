@@ -1864,3 +1864,514 @@ func TestDetectExhaustiveMissingTests_EmptySingleItemBlock(t *testing.T) {
 		}
 	})
 }
+
+func TestDetectExhaustiveMissingTests_DataBlockModify(t *testing.T) {
+	t.Run("iam_policy data block change with and without ResourceActionUpdate", func(t *testing.T) {
+		schemaDiff := diff.SchemaDiff{
+			"google_example_widget_iam_policy": {
+				Fields: map[string]diff.FieldDiff{
+					"widget": {
+						New: &schema.Schema{Type: schema.TypeString, Required: true, ForceNew: true},
+					},
+					"policy_data": {
+						New: &schema.Schema{Type: schema.TypeString, Required: true},
+					},
+				},
+			},
+		}
+
+		src := `package service_test
+
+import (
+	"testing"
+
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+	"github.com/hashicorp/terraform-provider-google-beta/google-beta/acctest"
+)
+
+func TestAccExampleWidgetIamPolicy_withPlanCheck(t *testing.T) {
+	acctest.VcrTest(t, resource.TestCase{
+		Steps: []resource.TestStep{
+			{
+				Config: ` + "`" + `
+data "google_iam_policy" "foo" {
+  binding {
+    role    = "roles/viewer"
+    members = ["user:admin@hashicorptest.com"]
+  }
+}
+
+resource "google_example_widget_iam_policy" "foo" {
+  widget      = "my-widget"
+  policy_data = data.google_iam_policy.foo.policy_data
+}
+` + "`" + `,
+			},
+			{
+				Config: ` + "`" + `
+data "google_iam_policy" "foo" {
+}
+
+resource "google_example_widget_iam_policy" "foo" {
+  widget      = "my-widget"
+  policy_data = data.google_iam_policy.foo.policy_data
+}
+` + "`" + `,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("google_example_widget_iam_policy.foo", plancheck.ResourceActionUpdate),
+					},
+				},
+			},
+		},
+	})
+}
+
+func TestAccExampleWidgetIamPolicy_withoutPlanCheck(t *testing.T) {
+	acctest.VcrTest(t, resource.TestCase{
+		Steps: []resource.TestStep{
+			{
+				Config: ` + "`" + `
+data "google_iam_policy" "foo" {
+  binding {
+    role    = "roles/viewer"
+    members = ["user:admin@hashicorptest.com"]
+  }
+}
+
+resource "google_example_widget_iam_policy" "foo" {
+  widget      = "my-widget"
+  policy_data = data.google_iam_policy.foo.policy_data
+}
+` + "`" + `,
+			},
+			{
+				Config: ` + "`" + `
+data "google_iam_policy" "foo" {
+}
+
+resource "google_example_widget_iam_policy" "foo" {
+  widget      = "my-widget"
+  policy_data = data.google_iam_policy.foo.policy_data
+}
+` + "`" + `,
+			},
+		},
+	})
+}
+`
+		testFile := filepath.Join(t.TempDir(), "resource_example_widget_iam_test.go")
+		if err := os.WriteFile(testFile, []byte(src), 0o600); err != nil {
+			t.Fatalf("error writing temp test file: %v", err)
+		}
+		parsedTests, errs := reader.ReadTestFiles([]string{testFile})
+		if len(errs) > 0 {
+			t.Fatalf("unexpected ReadTestFiles errors: %v", errs)
+		}
+
+		var withPlanCheck, withoutPlanCheck []*reader.Test
+		for _, tc := range parsedTests {
+			switch tc.Name {
+			case "TestAccExampleWidgetIamPolicy_withPlanCheck":
+				withPlanCheck = append(withPlanCheck, tc)
+			case "TestAccExampleWidgetIamPolicy_withoutPlanCheck":
+				withoutPlanCheck = append(withoutPlanCheck, tc)
+			}
+		}
+
+		// With ResourceActionUpdate: policy_data MODIFY is COVERED.
+		gotCovered, err := DetectExhaustiveTests(schemaDiff, nil, withPlanCheck, ExhaustiveOptions{IncludeCovered: true})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		infoCovered := gotCovered["google_example_widget_iam_policy"]
+		if infoCovered == nil {
+			t.Fatalf("expected google_example_widget_iam_policy in IncludeCovered results")
+		}
+		if len(infoCovered.IncompleteFields) != 0 {
+			t.Errorf("expected 0 IncompleteFields with ResourceActionUpdate, got %v:\n%s", infoCovered.IncompleteFields, FormatExhaustiveMarkdown(gotCovered))
+		}
+		policyStatus := infoCovered.Fields["policy_data"]
+		if policyStatus.Modify.Status != StatusCovered || policyStatus.Modify.CoveredBy != "TestAccExampleWidgetIamPolicy_withPlanCheck (step 1 -> 2)" {
+			t.Errorf("policy_data.Modify = %+v, want COVERED (step 1 -> 2)", policyStatus.Modify)
+		}
+
+		// Without ResourceActionUpdate: policy_data MODIFY is MISSING and step is recorded in SkippedUpdateSteps.
+		gotMissing, err := DetectExhaustiveMissingTests(schemaDiff, nil, withoutPlanCheck, false)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		infoMissing := gotMissing["google_example_widget_iam_policy"]
+		if infoMissing == nil {
+			t.Fatalf("expected google_example_widget_iam_policy to be incomplete without ResourceActionUpdate")
+		}
+		if diffStr := cmp.Diff([]string{"policy_data"}, infoMissing.IncompleteFields); diffStr != "" {
+			t.Errorf("IncompleteFields mismatch (-want +got):\n%s", diffStr)
+		}
+		if infoMissing.Fields["policy_data"].Modify.Status != StatusMissing {
+			t.Errorf("policy_data.Modify = %+v, want MISSING", infoMissing.Fields["policy_data"].Modify)
+		}
+		wantSkipped := []string{
+			"TestAccExampleWidgetIamPolicy_withoutPlanCheck (step 1 -> 2: missing plancheck.ResourceActionUpdate on google_example_widget_iam_policy.foo)",
+		}
+		if diffStr := cmp.Diff(wantSkipped, infoMissing.SkippedUpdateSteps); diffStr != "" {
+			t.Errorf("SkippedUpdateSteps mismatch (-want +got):\n%s", diffStr)
+		}
+	})
+
+	t.Run("unchanged data blocks and literal strings do not false-positive", func(t *testing.T) {
+		schemaDiff := diff.SchemaDiff{
+			"google_example_widget": {
+				Fields: map[string]diff.FieldDiff{
+					"name": {
+						New: &schema.Schema{Type: schema.TypeString, Required: true, ForceNew: true},
+					},
+					"project_ref": {
+						New: &schema.Schema{Type: schema.TypeString, Required: true},
+					},
+					"interpolated_unchanged": {
+						New: &schema.Schema{Type: schema.TypeString, Required: true},
+					},
+					"literal_string": {
+						New: &schema.Schema{Type: schema.TypeString, Required: true},
+					},
+					"null_attr_data_ref": {
+						New: &schema.Schema{Type: schema.TypeString, Required: true},
+					},
+					"other": {
+						New: &schema.Schema{Type: schema.TypeString, Required: true},
+					},
+				},
+			},
+		}
+
+		src := `package service_test
+
+import (
+	"testing"
+
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+	"github.com/hashicorp/terraform-provider-google-beta/google-beta/acctest"
+)
+
+func TestAccExampleWidget_unchangedDataBlocks(t *testing.T) {
+	acctest.VcrTest(t, resource.TestCase{
+		Steps: []resource.TestStep{
+			{
+				Config: ` + "`" + `
+data "google_project" "project" {}
+
+data "google_client_config" "current" {
+  project = "my-proj"
+}
+
+data "google_iam_policy" "changing" {
+  binding {
+    role    = "roles/viewer"
+    members = ["user:a@example.com"]
+  }
+}
+
+data "google_custom_source" "null_equiv" {
+  opt = null
+}
+
+resource "google_example_widget" "primary" {
+  name                   = "w1"
+  project_ref            = data.google_project.project.project_id
+  interpolated_unchanged = "prefix-${data.google_client_config.current.project}"
+  literal_string         = "data.google_iam_policy.changing.policy_data"
+  null_attr_data_ref     = data.google_custom_source.null_equiv.val
+  other                  = "v1"
+}
+` + "`" + `,
+			},
+			{
+				Config: ` + "`" + `
+data "google_project" "project" {}
+
+data "google_client_config" "current" {
+  project = "my-proj"
+}
+
+data "google_iam_policy" "changing" {}
+
+data "google_custom_source" "null_equiv" {}
+
+resource "google_example_widget" "primary" {
+  name                   = "w1"
+  project_ref            = data.google_project.project.project_id
+  interpolated_unchanged = "prefix-${data.google_client_config.current.project}"
+  literal_string         = "data.google_iam_policy.changing.policy_data"
+  null_attr_data_ref     = data.google_custom_source.null_equiv.val
+  other                  = "v2"
+}
+` + "`" + `,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("google_example_widget.primary", plancheck.ResourceActionUpdate),
+					},
+				},
+			},
+		},
+	})
+}
+`
+		testFile := filepath.Join(t.TempDir(), "resource_example_widget_test.go")
+		if err := os.WriteFile(testFile, []byte(src), 0o600); err != nil {
+			t.Fatalf("error writing temp test file: %v", err)
+		}
+		parsedTests, errs := reader.ReadTestFiles([]string{testFile})
+		if len(errs) > 0 {
+			t.Fatalf("unexpected ReadTestFiles errors: %v", errs)
+		}
+
+		got, err := DetectExhaustiveMissingTests(schemaDiff, nil, parsedTests, false)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		info := got["google_example_widget"]
+		if info == nil {
+			t.Fatalf("expected unchanged data-block references to remain incomplete")
+		}
+		wantIncomplete := []string{
+			"interpolated_unchanged",
+			"literal_string",
+			"null_attr_data_ref",
+			"project_ref",
+		}
+		if diffStr := cmp.Diff(wantIncomplete, info.IncompleteFields); diffStr != "" {
+			t.Errorf("IncompleteFields mismatch (-want +got):\n%s", diffStr)
+		}
+		for _, fp := range wantIncomplete {
+			if info.Fields[fp].Modify.Status != StatusMissing {
+				t.Errorf("%s.Modify = %+v, want MISSING", fp, info.Fields[fp].Modify)
+			}
+		}
+		if info.Fields["other"].Modify.Status != StatusCovered {
+			t.Errorf("other.Modify = %+v, want COVERED", info.Fields["other"].Modify)
+		}
+	})
+
+	t.Run("nested field, function-wrapped, multiple, heredoc, transitive, and one-sided data blocks", func(t *testing.T) {
+		schemaDiff := diff.SchemaDiff{
+			"google_example_widget": {
+				Fields: map[string]diff.FieldDiff{
+					"name": {
+						New: &schema.Schema{Type: schema.TypeString, Required: true, ForceNew: true},
+					},
+					"config": {
+						New: &schema.Schema{
+							Type:     schema.TypeList,
+							Required: true,
+							MaxItems: 1,
+							Elem:     &schema.Resource{},
+						},
+					},
+					"config.payload": {
+						New: &schema.Schema{Type: schema.TypeString, Required: true},
+					},
+					"config.unchanged_sibling": {
+						New: &schema.Schema{Type: schema.TypeString, Required: true},
+					},
+					"multi_ref": {
+						New: &schema.Schema{Type: schema.TypeString, Required: true},
+					},
+					"heredoc_ref": {
+						New: &schema.Schema{Type: schema.TypeString, Required: true},
+					},
+					"transitive_ref": {
+						New: &schema.Schema{Type: schema.TypeString, Required: true},
+					},
+					"cyclic_unchanged": {
+						New: &schema.Schema{Type: schema.TypeString, Required: true},
+					},
+					"one_sided_ref": {
+						New: &schema.Schema{Type: schema.TypeString, Required: true},
+					},
+				},
+			},
+		}
+
+		src := `package service_test
+
+import (
+	"testing"
+
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+	"github.com/hashicorp/terraform-provider-google-beta/google-beta/acctest"
+)
+
+func TestAccExampleWidget_complexDataRefs(t *testing.T) {
+	acctest.VcrTest(t, resource.TestCase{
+		Steps: []resource.TestStep{
+			{
+				Config: ` + "`" + `
+data "google_project" "project" {}
+
+data "google_custom_source" "my-src" {
+  input = "v1"
+}
+
+data "google_custom_source" "leaf" {
+  input = "leaf-1"
+}
+
+data "google_custom_source" "wrapper" {
+  input = data.google_custom_source.leaf.val
+}
+
+data "google_custom_source" "cycle_a" {
+  ref = data.google_custom_source.cycle_b.val
+}
+
+data "google_custom_source" "cycle_b" {
+  ref = data.google_custom_source.cycle_a.val
+}
+
+data "google_custom_source" "only_step_1" {
+  input = "present"
+}
+
+resource "google_example_widget" "primary" {
+  name = "w1"
+  config {
+    payload           = jsonencode(data.google_custom_source.my-src[0].val)
+    unchanged_sibling = "static"
+  }
+  multi_ref = "${data.google_project.project.project_id}:${data.google_custom_source.my-src.val}"
+  heredoc_ref = <<EOF
+value=${data.google_custom_source.my-src.val}
+EOF
+  transitive_ref   = data.google_custom_source.wrapper.val
+  cyclic_unchanged = data.google_custom_source.cycle_a.val
+  one_sided_ref    = data.google_custom_source.only_step_1.val
+}
+` + "`" + `,
+			},
+			{
+				Config: ` + "`" + `
+data "google_project" "project" {}
+
+data "google_custom_source" "my-src" {
+  input = "v2"
+}
+
+data "google_custom_source" "leaf" {
+  input = "leaf-2"
+}
+
+data "google_custom_source" "wrapper" {
+  input = data.google_custom_source.leaf.val
+}
+
+data "google_custom_source" "cycle_a" {
+  ref = data.google_custom_source.cycle_b.val
+}
+
+data "google_custom_source" "cycle_b" {
+  ref = data.google_custom_source.cycle_a.val
+}
+
+resource "google_example_widget" "primary" {
+  name = "w1"
+  config {
+    payload           = jsonencode(data.google_custom_source.my-src[0].val)
+    unchanged_sibling = "static"
+  }
+  multi_ref = "${data.google_project.project.project_id}:${data.google_custom_source.my-src.val}"
+  heredoc_ref = <<EOF
+value=${data.google_custom_source.my-src.val}
+EOF
+  transitive_ref   = data.google_custom_source.wrapper.val
+  cyclic_unchanged = data.google_custom_source.cycle_a.val
+  one_sided_ref    = data.google_custom_source.only_step_1.val
+}
+` + "`" + `,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("google_example_widget.primary", plancheck.ResourceActionUpdate),
+					},
+				},
+			},
+		},
+	})
+}
+`
+		testFile := filepath.Join(t.TempDir(), "resource_example_widget_complex_test.go")
+		if err := os.WriteFile(testFile, []byte(src), 0o600); err != nil {
+			t.Fatalf("error writing temp test file: %v", err)
+		}
+		parsedTests, errs := reader.ReadTestFiles([]string{testFile})
+		if len(errs) > 0 {
+			t.Fatalf("unexpected ReadTestFiles errors: %v", errs)
+		}
+
+		got, err := DetectExhaustiveMissingTests(schemaDiff, nil, parsedTests, false)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		info := got["google_example_widget"]
+		if info == nil {
+			t.Fatalf("expected unchanged_sibling and cyclic_unchanged to remain incomplete")
+		}
+		wantIncomplete := []string{"config.unchanged_sibling", "cyclic_unchanged"}
+		if diffStr := cmp.Diff(wantIncomplete, info.IncompleteFields); diffStr != "" {
+			t.Errorf("IncompleteFields mismatch (-want +got):\n%s", diffStr)
+		}
+		for _, coveredFP := range []string{"config", "config.payload", "multi_ref", "heredoc_ref", "transitive_ref", "one_sided_ref"} {
+			if info.Fields[coveredFP].Modify.Status != StatusCovered {
+				t.Errorf("%s.Modify = %+v, want COVERED", coveredFP, info.Fields[coveredFP].Modify)
+			}
+		}
+	})
+
+	t.Run("synthetic nil step safety and fallback extraction boundaries", func(t *testing.T) {
+		prev := stepBlockRecord{
+			block: reader.Block{"policy_data": "data.google_iam_policy.foo.policy_data"},
+		}
+		currSame := stepBlockRecord{
+			block: reader.Block{"policy_data": "data.google_iam_policy.foo.policy_data"},
+		}
+		currDiff := stepBlockRecord{
+			block: reader.Block{"policy_data": "data.google_iam_policy.bar.policy_data"},
+		}
+		if isFieldModified(prev, currSame, "policy_data") {
+			t.Errorf("expected nil-step identical expression not to report modified")
+		}
+		if !isFieldModified(prev, currDiff, "policy_data") {
+			t.Errorf("expected nil-step distinct expression to report modified")
+		}
+
+		// Verify fallback extraction for non-standalone expression fragments respects boundaries
+		// and does not match `.data.` or `my-data.` or `my_data.`.
+		gotRefs := extractDataRefsFromValue("foo.data.google_iam_policy.a.val + my_data.google_iam_policy.b.val + my-data.google_iam_policy.c.val + data.google_iam_policy.valid-one.policy_data +")
+		wantRefs := []dataBlockRef{{dataType: "google_iam_policy", label: "valid-one"}}
+		if diffStr := cmp.Diff(wantRefs, gotRefs, cmp.AllowUnexported(dataBlockRef{})); diffStr != "" {
+			t.Errorf("extractDataRefsFromValue fallback mismatch (-want +got):\n%s", diffStr)
+		}
+
+		// Verify repeated-block "\x00"-delimited values extract all referenced data blocks.
+		gotRepeated := extractDataRefsFromValue("data.google_foo.first.val\x00data.google_bar.second.val")
+		wantRepeated := []dataBlockRef{
+			{dataType: "google_foo", label: "first"},
+			{dataType: "google_bar", label: "second"},
+		}
+		if diffStr := cmp.Diff(wantRepeated, gotRepeated, cmp.AllowUnexported(dataBlockRef{})); diffStr != "" {
+			t.Errorf("extractDataRefsFromValue repeated mismatch (-want +got):\n%s", diffStr)
+		}
+
+		// Verify heredocs parse as HCL (literal text does not match; interpolation does).
+		if gotHeredocLit := extractDataRefsFromValue("<<EOF\ndata.google_foo.first.val\nEOF"); len(gotHeredocLit) != 0 {
+			t.Errorf("expected plain heredoc literal not to match data ref, got %+v", gotHeredocLit)
+		}
+		gotHeredocInterp := extractDataRefsFromValue("<<EOF\n${data.google_foo.first.val}\nEOF")
+		wantHeredocInterp := []dataBlockRef{{dataType: "google_foo", label: "first"}}
+		if diffStr := cmp.Diff(wantHeredocInterp, gotHeredocInterp, cmp.AllowUnexported(dataBlockRef{})); diffStr != "" {
+			t.Errorf("extractDataRefsFromValue interpolated heredoc mismatch (-want +got):\n%s", diffStr)
+		}
+	})
+}
