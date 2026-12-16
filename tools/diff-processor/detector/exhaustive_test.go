@@ -1864,3 +1864,400 @@ func TestDetectExhaustiveMissingTests_EmptySingleItemBlock(t *testing.T) {
 		}
 	})
 }
+
+func TestDetectExhaustiveMissingTests_IAMStandardFields(t *testing.T) {
+	dummyCRUD := func(d *schema.ResourceData, meta interface{}) error { return nil }
+	updatableRes := &schema.Resource{
+		Create: dummyCRUD,
+		Read:   dummyCRUD,
+		Update: dummyCRUD,
+		Delete: dummyCRUD,
+	}
+
+	assertExempt := func(t *testing.T, name string, tr TransitionResult, wantCode string) {
+		t.Helper()
+		if tr.Status != StatusExempt || tr.ExemptCode != wantCode {
+			t.Errorf("%s = %+v, want EXEMPT (%s)", name, tr, wantCode)
+		}
+	}
+	assertMissing := func(t *testing.T, name string, tr TransitionResult) {
+		t.Helper()
+		if tr.Status != StatusMissing {
+			t.Errorf("%s = %+v, want MISSING", name, tr)
+		}
+	}
+
+	t.Run("exemptions and boundaries without tests", func(t *testing.T) {
+		schemaDiff := diff.SchemaDiff{
+			"google_example_widget_iam_binding": {
+				Fields: map[string]diff.FieldDiff{
+					"zone": {
+						New: &schema.Schema{Type: schema.TypeString, Optional: true, Computed: true, ForceNew: true},
+					},
+					"widget": {
+						New: &schema.Schema{Type: schema.TypeString, Required: true, ForceNew: true},
+					},
+					"role": {
+						New: &schema.Schema{Type: schema.TypeString, Required: true, ForceNew: true},
+					},
+					"members": {
+						New: &schema.Schema{Type: schema.TypeSet, Required: true, Elem: &schema.Schema{Type: schema.TypeString}},
+					},
+					"mutable_parent_param": {
+						New: &schema.Schema{Type: schema.TypeString, Optional: true},
+					},
+					"policy_data": {
+						New: &schema.Schema{Type: schema.TypeString, Required: true},
+					},
+					"nested": {
+						New: &schema.Schema{Type: schema.TypeList, Optional: true, MaxItems: 1, Elem: &schema.Resource{}},
+					},
+					"nested.members": {
+						New: &schema.Schema{Type: schema.TypeSet, Required: true, Elem: &schema.Schema{Type: schema.TypeString}},
+					},
+				},
+			},
+			"google_example_widget_iam_policy": {
+				Fields: map[string]diff.FieldDiff{
+					"zone": {
+						New: &schema.Schema{Type: schema.TypeString, Optional: true, Computed: true, ForceNew: true},
+					},
+					"widget": {
+						New: &schema.Schema{Type: schema.TypeString, Required: true, ForceNew: true},
+					},
+					"policy_data": {
+						New: &schema.Schema{Type: schema.TypeString, Required: true},
+					},
+					"mutable_parent_param": {
+						New: &schema.Schema{Type: schema.TypeString, Optional: true},
+					},
+					"members": {
+						New: &schema.Schema{Type: schema.TypeSet, Required: true, Elem: &schema.Schema{Type: schema.TypeString}},
+					},
+					"nested": {
+						New: &schema.Schema{Type: schema.TypeList, Optional: true, MaxItems: 1, Elem: &schema.Resource{}},
+					},
+					"nested.policy_data": {
+						New: &schema.Schema{Type: schema.TypeString, Required: true},
+					},
+				},
+			},
+			"google_example_widget_iam_member": {
+				Fields: map[string]diff.FieldDiff{
+					"member": {
+						New: &schema.Schema{Type: schema.TypeString, Required: true},
+					},
+					"members": {
+						New: &schema.Schema{Type: schema.TypeSet, Required: true, Elem: &schema.Schema{Type: schema.TypeString}},
+					},
+					"policy_data": {
+						New: &schema.Schema{Type: schema.TypeString, Required: true},
+					},
+				},
+			},
+			"google_example_widget": {
+				Fields: map[string]diff.FieldDiff{
+					"members": {
+						New: &schema.Schema{Type: schema.TypeSet, Required: true, Elem: &schema.Schema{Type: schema.TypeString}},
+					},
+					"policy_data": {
+						New: &schema.Schema{Type: schema.TypeString, Required: true},
+					},
+				},
+			},
+		}
+
+		resourceMap := map[string]*schema.Resource{
+			"google_example_widget_iam_binding": updatableRes,
+			"google_example_widget_iam_policy":  updatableRes,
+			"google_example_widget_iam_member":  updatableRes,
+			"google_example_widget":             updatableRes,
+		}
+
+		got, err := DetectExhaustiveMissingTests(schemaDiff, resourceMap, nil, false)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		binding := got["google_example_widget_iam_binding"]
+		if binding == nil {
+			t.Fatalf("expected google_example_widget_iam_binding in results")
+		}
+		assertMissing(t, "iam_binding.members.Set", binding.Fields["members"].Set)
+		assertExempt(t, "iam_binding.members.Modify", binding.Fields["members"].Modify, "iam_standard_field")
+		assertExempt(t, "iam_binding.members.Unset", binding.Fields["members"].Unset, "required")
+		assertMissing(t, "iam_binding.widget.Set", binding.Fields["widget"].Set)
+		assertExempt(t, "iam_binding.widget.Modify", binding.Fields["widget"].Modify, "force_new")
+		assertMissing(t, "iam_binding.mutable_parent_param.Modify", binding.Fields["mutable_parent_param"].Modify)
+		assertMissing(t, "iam_binding.policy_data.Modify", binding.Fields["policy_data"].Modify)
+		assertMissing(t, "iam_binding.nested.members.Modify", binding.Fields["nested.members"].Modify)
+
+		policy := got["google_example_widget_iam_policy"]
+		if policy == nil {
+			t.Fatalf("expected google_example_widget_iam_policy in results")
+		}
+		assertMissing(t, "iam_policy.policy_data.Set", policy.Fields["policy_data"].Set)
+		assertExempt(t, "iam_policy.policy_data.Modify", policy.Fields["policy_data"].Modify, "iam_standard_field")
+		assertExempt(t, "iam_policy.policy_data.Unset", policy.Fields["policy_data"].Unset, "required")
+		assertMissing(t, "iam_policy.widget.Set", policy.Fields["widget"].Set)
+		assertExempt(t, "iam_policy.widget.Modify", policy.Fields["widget"].Modify, "force_new")
+		assertMissing(t, "iam_policy.mutable_parent_param.Modify", policy.Fields["mutable_parent_param"].Modify)
+		assertMissing(t, "iam_policy.members.Modify", policy.Fields["members"].Modify)
+		assertMissing(t, "iam_policy.nested.policy_data.Modify", policy.Fields["nested.policy_data"].Modify)
+
+		member := got["google_example_widget_iam_member"]
+		if member == nil {
+			t.Fatalf("expected google_example_widget_iam_member in results")
+		}
+		assertMissing(t, "iam_member.member.Modify", member.Fields["member"].Modify)
+		assertMissing(t, "iam_member.members.Modify", member.Fields["members"].Modify)
+		assertMissing(t, "iam_member.policy_data.Modify", member.Fields["policy_data"].Modify)
+
+		nonIAM := got["google_example_widget"]
+		if nonIAM == nil {
+			t.Fatalf("expected google_example_widget in results")
+		}
+		assertMissing(t, "non_iam.members.Modify", nonIAM.Fields["members"].Modify)
+		assertMissing(t, "non_iam.policy_data.Modify", nonIAM.Fields["policy_data"].Modify)
+	})
+
+	t.Run("generated IAM test patterns cover binding and policy while enforcing SET", func(t *testing.T) {
+		schemaDiff := diff.SchemaDiff{
+			"google_compute_instant_snapshot_group_iam_binding": {
+				Fields: map[string]diff.FieldDiff{
+					"project": {
+						New: &schema.Schema{Type: schema.TypeString, Optional: true, Computed: true, ForceNew: true},
+					},
+					"zone": {
+						New: &schema.Schema{Type: schema.TypeString, Optional: true, Computed: true, ForceNew: true},
+					},
+					"instant_snapshot_group": {
+						New: &schema.Schema{Type: schema.TypeString, Required: true, ForceNew: true},
+					},
+					"role": {
+						New: &schema.Schema{Type: schema.TypeString, Required: true, ForceNew: true},
+					},
+					"members": {
+						New: &schema.Schema{Type: schema.TypeSet, Required: true, Elem: &schema.Schema{Type: schema.TypeString}},
+					},
+					"condition": {
+						New: &schema.Schema{Type: schema.TypeList, Optional: true, MaxItems: 1, ForceNew: true, Elem: &schema.Resource{}},
+					},
+					"etag": {
+						New: &schema.Schema{Type: schema.TypeString, Computed: true},
+					},
+				},
+			},
+			"google_compute_instant_snapshot_group_iam_policy": {
+				Fields: map[string]diff.FieldDiff{
+					"project": {
+						New: &schema.Schema{Type: schema.TypeString, Optional: true, Computed: true, ForceNew: true},
+					},
+					"zone": {
+						New: &schema.Schema{Type: schema.TypeString, Optional: true, Computed: true, ForceNew: true},
+					},
+					"instant_snapshot_group": {
+						New: &schema.Schema{Type: schema.TypeString, Required: true, ForceNew: true},
+					},
+					"policy_data": {
+						New: &schema.Schema{Type: schema.TypeString, Required: true},
+					},
+					"etag": {
+						New: &schema.Schema{Type: schema.TypeString, Computed: true},
+					},
+				},
+			},
+		}
+
+		resourceMap := map[string]*schema.Resource{
+			"google_compute_instant_snapshot_group_iam_binding": updatableRes,
+			"google_compute_instant_snapshot_group_iam_policy":  updatableRes,
+		}
+
+		// Mirrors iam_test_file.go.tmpl: binding update omits plancheck.ResourceActionUpdate,
+		// and policy steps reuse identical `data.google_iam_policy.foo.policy_data` expressions.
+		generatedTests := []*reader.Test{
+			{
+				Name: "TestAccComputeInstantSnapshotGroupIamBindingGenerated",
+				Steps: []reader.Step{
+					{
+						reader.ResourceBlock: {
+							"google_compute_instant_snapshot_group_iam_binding": {
+								"foo": {
+									"zone":                   `"us-central1-a"`,
+									"instant_snapshot_group": `"group-1"`,
+									"role":                   `"roles/viewer"`,
+									"members":                `["user:admin@hashicorptest.com"]`,
+								},
+							},
+						},
+					},
+					{
+						reader.ResourceBlock: {
+							"google_compute_instant_snapshot_group_iam_binding": {
+								"foo": {
+									"zone":                   `"us-central1-a"`,
+									"instant_snapshot_group": `"group-1"`,
+									"role":                   `"roles/viewer"`,
+									"members":                `["user:admin@hashicorptest.com", "user:gterraformtest1@gmail.com"]`,
+								},
+							},
+						},
+					},
+				},
+				PlanChecks: []reader.StepPlanChecks{{}, {}},
+			},
+			{
+				Name: "TestAccComputeInstantSnapshotGroupIamPolicyGenerated",
+				Steps: []reader.Step{
+					{
+						reader.ResourceBlock: {
+							"google_compute_instant_snapshot_group_iam_policy": {
+								"foo": {
+									"zone":                   `"us-central1-a"`,
+									"instant_snapshot_group": `"group-1"`,
+									"policy_data":            `data.google_iam_policy.foo.policy_data`,
+								},
+							},
+						},
+					},
+					{
+						reader.ResourceBlock: {
+							"google_compute_instant_snapshot_group_iam_policy": {
+								"foo": {
+									"zone":                   `"us-central1-a"`,
+									"instant_snapshot_group": `"group-1"`,
+									"policy_data":            `data.google_iam_policy.foo.policy_data`,
+								},
+							},
+						},
+					},
+				},
+				PlanChecks: []reader.StepPlanChecks{{}, {}},
+			},
+		}
+
+		gotMissing, err := DetectExhaustiveMissingTests(schemaDiff, resourceMap, generatedTests, false)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(gotMissing) != 0 {
+			t.Errorf("expected 0 incomplete fields for standard generated IAM tests, got:\n%s", FormatExhaustiveMarkdown(gotMissing))
+		}
+
+		gotAll, err := DetectExhaustiveTests(schemaDiff, resourceMap, generatedTests, ExhaustiveOptions{IncludeCovered: true})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		bindingInfo := gotAll["google_compute_instant_snapshot_group_iam_binding"]
+		if bindingInfo == nil {
+			t.Fatalf("expected binding resource in IncludeCovered output")
+		}
+		if len(bindingInfo.SkippedUpdateSteps) != 0 {
+			t.Errorf("expected no SkippedUpdateSteps for exempt members MODIFY, got %v", bindingInfo.SkippedUpdateSteps)
+		}
+		if bindingInfo.Fields["members"].Set.Status != StatusCovered {
+			t.Errorf("expected members.Set COVERED, got %+v", bindingInfo.Fields["members"].Set)
+		}
+		assertExempt(t, "binding.members.Modify", bindingInfo.Fields["members"].Modify, "iam_standard_field")
+
+		policyInfo := gotAll["google_compute_instant_snapshot_group_iam_policy"]
+		if policyInfo == nil {
+			t.Fatalf("expected policy resource in IncludeCovered output")
+		}
+		if len(policyInfo.SkippedUpdateSteps) != 0 {
+			t.Errorf("expected no SkippedUpdateSteps for policy resource, got %v", policyInfo.SkippedUpdateSteps)
+		}
+		if policyInfo.Fields["policy_data"].Set.Status != StatusCovered {
+			t.Errorf("expected policy_data.Set COVERED, got %+v", policyInfo.Fields["policy_data"].Set)
+		}
+		assertExempt(t, "policy.policy_data.Modify", policyInfo.Fields["policy_data"].Modify, "iam_standard_field")
+
+		md := FormatExhaustiveMarkdown(gotAll)
+		if !strings.Contains(md, "EXEMPT (iam_standard_field)") {
+			t.Errorf("expected markdown to render EXEMPT (iam_standard_field), got:\n%s", md)
+		}
+
+		// Omitting members / policy_data / parent params must still fail SET.
+		incompleteTests := []*reader.Test{
+			{
+				Name: "TestAccComputeInstantSnapshotGroupIamBinding_missingFields",
+				Steps: []reader.Step{
+					{
+						reader.ResourceBlock: {
+							"google_compute_instant_snapshot_group_iam_binding": {
+								"foo": {
+									"instant_snapshot_group": `"group-1"`,
+									"role":                   `"roles/viewer"`,
+								},
+							},
+						},
+					},
+				},
+			},
+			{
+				Name: "TestAccComputeInstantSnapshotGroupIamPolicy_missingFields",
+				Steps: []reader.Step{
+					{
+						reader.ResourceBlock: {
+							"google_compute_instant_snapshot_group_iam_policy": {
+								"foo": {
+									"zone":                   `"us-central1-a"`,
+									"instant_snapshot_group": `"group-1"`,
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+
+		gotIncomplete, err := DetectExhaustiveMissingTests(schemaDiff, resourceMap, incompleteTests, false)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if diffStr := cmp.Diff([]string{"members", "zone"}, gotIncomplete["google_compute_instant_snapshot_group_iam_binding"].IncompleteFields); diffStr != "" {
+			t.Errorf("binding IncompleteFields mismatch (-want +got):\n%s", diffStr)
+		}
+		if diffStr := cmp.Diff([]string{"policy_data"}, gotIncomplete["google_compute_instant_snapshot_group_iam_policy"].IncompleteFields); diffStr != "" {
+			t.Errorf("policy IncompleteFields mismatch (-want +got):\n%s", diffStr)
+		}
+	})
+
+	t.Run("resource_not_updatable and force_new take precedence", func(t *testing.T) {
+		schemaDiff := diff.SchemaDiff{
+			"google_example_widget_iam_binding": {
+				Fields: map[string]diff.FieldDiff{
+					"members": {
+						New: &schema.Schema{Type: schema.TypeSet, Required: true, ForceNew: true, Elem: &schema.Schema{Type: schema.TypeString}},
+					},
+					"mutable_field": {
+						New: &schema.Schema{Type: schema.TypeString, Optional: true},
+					},
+				},
+			},
+			"google_example_widget_iam_policy": {
+				Fields: map[string]diff.FieldDiff{
+					"policy_data": {
+						New: &schema.Schema{Type: schema.TypeString, Required: true},
+					},
+				},
+			},
+		}
+		resourceMap := map[string]*schema.Resource{
+			"google_example_widget_iam_binding": updatableRes,
+			"google_example_widget_iam_policy": {
+				Create: dummyCRUD,
+				Read:   dummyCRUD,
+				Delete: dummyCRUD,
+			},
+		}
+
+		got, err := DetectExhaustiveMissingTests(schemaDiff, resourceMap, nil, false)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		assertExempt(t, "force_new members.Modify", got["google_example_widget_iam_binding"].Fields["members"].Modify, "force_new")
+		assertExempt(t, "no-update policy_data.Modify", got["google_example_widget_iam_policy"].Fields["policy_data"].Modify, "resource_not_updatable")
+	})
+}

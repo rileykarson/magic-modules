@@ -14,7 +14,7 @@ const (
 	enumErrEnd   = "], got " + enumProbeVal
 )
 
-func initialModifyStatus(fieldPath string, field *schema.Schema, fullSchema map[string]*schema.Schema, hasUpdate bool) TransitionResult {
+func initialModifyStatus(resourceName, fieldPath string, field *schema.Schema, fullSchema map[string]*schema.Schema, hasUpdate bool) TransitionResult {
 	if !hasUpdate {
 		return TransitionResult{Status: StatusExempt, ExemptCode: "resource_not_updatable"}
 	}
@@ -36,7 +36,21 @@ func initialModifyStatus(fieldPath string, field *schema.Schema, fullSchema map[
 	if isEmptySingleItemBlock(fieldPath, field, fullSchema) && field.Required {
 		return TransitionResult{Status: StatusExempt, ExemptCode: "empty_block"}
 	}
+	// Exempt MODIFY (not SET) on the shared tpgiamresource mutable payload
+	// fields (`members` on *_iam_binding and `policy_data` on *_iam_policy).
+	// Generated IAM tests omit plancheck.ResourceActionUpdate on binding update
+	// steps and reuse identical `data.google_iam_policy.foo.policy_data`
+	// expressions across policy steps, while all IAM resources share the
+	// centralized tpgiamresource CRUD implementation.
+	if isIAMStandardModifyExemptField(resourceName, fieldPath) {
+		return TransitionResult{Status: StatusExempt, ExemptCode: "iam_standard_field"}
+	}
 	return TransitionResult{Status: StatusMissing}
+}
+
+func isIAMStandardModifyExemptField(resourceName, fieldPath string) bool {
+	return (strings.HasSuffix(resourceName, "_iam_binding") && fieldPath == "members") ||
+		(strings.HasSuffix(resourceName, "_iam_policy") && fieldPath == "policy_data")
 }
 
 func initialUnsetStatus(fieldPath string, field *schema.Schema) TransitionResult {

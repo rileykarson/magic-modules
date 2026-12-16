@@ -196,7 +196,7 @@ func getExhaustiveTargetFields(
 			FieldPath:     fieldName,
 			IsNestedBlock: isNestedBlock,
 			Set:           TransitionResult{Status: StatusMissing},
-			Modify:        initialModifyStatus(fieldName, newField, fullSchema, hasUpdate),
+			Modify:        initialModifyStatus(resourceName, fieldName, newField, fullSchema, hasUpdate),
 			Unset:         initialUnsetStatus(fieldName, newField),
 		}
 	}
