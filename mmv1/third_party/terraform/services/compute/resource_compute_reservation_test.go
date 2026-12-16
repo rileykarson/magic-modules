@@ -232,10 +232,21 @@ resource "google_compute_reservation" "reservation" {
 // Standard on-demand reservations omit enableEmergentMaintenance on GET (requiring
 // ImportStateVerifyIgnore when configured true), whereas Hypercompute Cluster (DENSE)
 // reservations return explicit true/false on GET (tested in resource_compute_reservation_internal_test.go).
+// Standard on-demand reservations also ForceNew via CustomizeDiff when toggling
+// enable_emergent_maintenance (in-place PATCH is only supported on DENSE reservations,
+// which cannot be created directly in acceptance tests).
 func TestAccComputeReservation_enableEmergentMaintenance(t *testing.T) {
 	t.Parallel()
 
-	reservationName := fmt.Sprintf("tf-test-%s", acctest.RandString(t, 10))
+	randomSuffix := acctest.RandString(t, 10)
+	contextTrue := map[string]interface{}{
+		"random_suffix":               randomSuffix,
+		"enable_emergent_maintenance": true,
+	}
+	contextFalse := map[string]interface{}{
+		"random_suffix":               randomSuffix,
+		"enable_emergent_maintenance": false,
+	}
 
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
@@ -243,7 +254,7 @@ func TestAccComputeReservation_enableEmergentMaintenance(t *testing.T) {
 		CheckDestroy:             testAccCheckComputeReservationDestroyProducer(t),
 		Steps: []resource.TestStep{
 			{
-				Config: testAccComputeReservation_enableEmergentMaintenance(reservationName, "true"),
+				Config: testAccComputeReservation_enableEmergentMaintenance(contextTrue),
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckResourceAttr("google_compute_reservation.reservation", "enable_emergent_maintenance", "true"),
 					resource.TestCheckResourceAttr("google_compute_reservation.reservation", "deployment_type", ""),
@@ -261,7 +272,7 @@ func TestAccComputeReservation_enableEmergentMaintenance(t *testing.T) {
 						plancheck.ExpectResourceAction("google_compute_reservation.reservation", plancheck.ResourceActionDestroyBeforeCreate),
 					},
 				},
-				Config: testAccComputeReservation_enableEmergentMaintenance(reservationName, "false"),
+				Config: testAccComputeReservation_enableEmergentMaintenance(contextFalse),
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckResourceAttr("google_compute_reservation.reservation", "enable_emergent_maintenance", "false"),
 					resource.TestCheckResourceAttr("google_compute_reservation.reservation", "deployment_type", ""),
@@ -276,12 +287,12 @@ func TestAccComputeReservation_enableEmergentMaintenance(t *testing.T) {
 	})
 }
 
-func testAccComputeReservation_enableEmergentMaintenance(reservationName, enableEmergentMaintenance string) string {
-	return fmt.Sprintf(`
+func testAccComputeReservation_enableEmergentMaintenance(context map[string]interface{}) string {
+	return acctest.Nprintf(`
 resource "google_compute_reservation" "reservation" {
-  name                        = %q
+  name                        = "tf-test-%{random_suffix}"
   zone                        = "us-central1-c"
-  enable_emergent_maintenance = %s
+  enable_emergent_maintenance = %{enable_emergent_maintenance}
 
   specific_reservation {
     count = 1
@@ -290,7 +301,7 @@ resource "google_compute_reservation" "reservation" {
     }
   }
 }
-`, reservationName, enableEmergentMaintenance)
+`, context)
 }
 
 // Standard on-demand reservations omit earlyAccessMaintenance on GET (requiring
