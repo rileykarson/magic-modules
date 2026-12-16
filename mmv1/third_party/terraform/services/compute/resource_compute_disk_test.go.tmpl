@@ -718,6 +718,8 @@ func TestAccComputeDisk_encryptionKMSUpdate(t *testing.T) {
 		},
 	})
 
+	acctest.AssertRequestApiVersion(t, "projects/{{ "{{" }}project{{ "}}" }}/zones/{{ "{{" }}zone{{ "}}" }}/disks", tpgcompute.ComputeDiskApiVersion)
+
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
@@ -853,14 +855,19 @@ func TestAccComputeDisk_encryptionKMSUpdateWithServiceAccount(t *testing.T) {
 func testAccComputeDiskUpdateKmsKeyOutOfBand(t *testing.T, project, zone, diskName, kmsKey string) func() {
 	return func() {
 		config := acctest.GoogleProviderConfig(t)
-		url := fmt.Sprintf("%sprojects/%s/zones/%s/disks/%s/updateKmsKey", transport_tpg.BaseUrl(tpgcompute.Product, config), project, zone, diskName)
+		baseUrl := transport_tpg.BaseUrl(tpgcompute.Product, config)
+		if tpgcompute.ComputeDiskApiVersion != "" {
+			baseUrl = transport_tpg.VersionedUrl(tpgcompute.Product, config)
+		}
+		url := fmt.Sprintf("%sprojects/%s/zones/%s/disks/%s/updateKmsKey", baseUrl, project, zone, diskName)
 		res, err := transport_tpg.SendRequest(transport_tpg.SendRequestOptions{
-			Config:    config,
-			Method:    "POST",
-			Project:   project,
-			RawURL:    url,
-			UserAgent: config.UserAgent,
-			Body:      map[string]interface{}{"kmsKeyName": kmsKey},
+			Config:     config,
+			Method:     "POST",
+			Project:    project,
+			RawURL:     url,
+			UserAgent:  config.UserAgent,
+			Body:       map[string]interface{}{"kmsKeyName": kmsKey},
+			ApiVersion: tpgcompute.ComputeDiskApiVersion,
 		})
 		if err != nil {
 			t.Fatalf("Error updating the KMS key of disk %s: %s", diskName, err)
@@ -1110,14 +1117,19 @@ func testAccCheckComputeDiskExists(t *testing.T, n, p string, disk *map[string]i
 
 		config := acctest.GoogleProviderConfig(t)
 
+		baseUrl := transport_tpg.BaseUrl(tpgcompute.Product, config)
+		if tpgcompute.ComputeDiskApiVersion != "" {
+			baseUrl = transport_tpg.VersionedUrl(tpgcompute.Product, config)
+		}
 		url := fmt.Sprintf("%sprojects/%s/zones/%s/disks/%s",
-			transport_tpg.BaseUrl(tpgcompute.Product, config), p, rs.Primary.Attributes["zone"], rs.Primary.Attributes["name"])
+			baseUrl, p, rs.Primary.Attributes["zone"], rs.Primary.Attributes["name"])
 		found, err := transport_tpg.SendRequest(transport_tpg.SendRequestOptions{
-			Config:    config,
-			Method:    "GET",
-			Project:   p,
-			RawURL:    url,
-			UserAgent: config.UserAgent,
+			Config:     config,
+			Method:     "GET",
+			Project:    p,
+			RawURL:     url,
+			UserAgent:  config.UserAgent,
+			ApiVersion: tpgcompute.ComputeDiskApiVersion,
 		})
 		if err != nil {
 			return err

@@ -36,6 +36,15 @@ references:
   api: 'https://cloud.google.com/compute/docs/reference/v1/disks'
 docs:
 base_url: 'projects/{{project}}/zones/{{zone}}/disks'
+api_version:
+  ga: '2026-11-01'
+  # Keep beta+ on legacy /compute/beta/ for alpha,beta-only multi_writer, erase_windows_vss_signature, and interface.
+  beta: ''
+# Generated tests create google_compute_instance resources, which read their
+# boot disks at .../zones/{zone}/disks/{disk} without an API version header and
+# match this resource's base_url. Remove once google_compute_instance sends
+# ComputeDiskApiVersion when reading disks.
+exclude_api_version_test: true
 has_self_link: true
 immutable: true
 generate_list_resource: true
@@ -110,7 +119,6 @@ samples:
           disk_name: 'test-disk-features'
   - name: 'disk_source_machine_image'
     primary_resource_id: 'default'
-    min_version: 'beta'
     bootstrap_iam:
       - member: 'serviceAccount:service-{project_number}@compute-system.iam.gserviceaccount.com'
         role: 'roles/cloudkms.cryptoKeyEncrypterDecrypter'
@@ -126,6 +134,17 @@ samples:
           kms_key_name: 'projects/keys-project/locations/global/keyRings/key-ring/cryptoKeys/crypto-key'
         test_vars_overrides:
           kms_key_name: 'kms.BootstrapKMSKey(t).CryptoKey.Name'
+  - name: 'disk_source_machine_image_csek'
+    primary_resource_id: 'default'
+    exclude_basic_doc: true
+    steps:
+      - name: 'disk_source_machine_image_csek'
+        resource_id_vars:
+          disk_name: 'my-disk'
+          rsa_disk_name: 'my-rsa-disk'
+          vm_name: 'my-vm'
+          machine_image_name: 'my-machine-image'
+          disk_device_name: 'my-disk-device'
 parameters:
   - name: 'zone'
     type: ResourceRef
@@ -335,7 +354,8 @@ properties:
     output: true
   - name: 'sourceMachineImage'
     type: String
-    min_version: 'beta'
+    # sourceMachineImage is not present in CAI asset
+    is_missing_in_cai: true
     description: |
       The source machine image used to create this disk. If the source machine image is
       encrypted with a customer-managed encryption key, you must also specify the
@@ -351,7 +371,8 @@ properties:
     diff_suppress_func: 'tpgresource.CompareSelfLinkOrResourceName'
   - name: 'sourceMachineImageDiskDeviceName'
     type: String
-    min_version: 'beta'
+    # sourceMachineImageDiskDeviceName is not present in CAI asset
+    is_missing_in_cai: true
     description: |
       The device name of the disk in the source machine image to restore from. If
       `source_machine_image` is set, this field is required. Otherwise, setting this
@@ -359,14 +380,34 @@ properties:
     immutable: true
   - name: 'sourceMachineImageEncryptionKey'
     type: NestedObject
-    min_version: 'beta'
     description: |
-      The customer-managed encryption key (CMEK) of the source machine image. Required if
-      the source machine image is protected by a customer-managed encryption key.
+      The customer-supplied encryption key of the source machine image. Required if
+      the source machine image is protected by a customer-supplied encryption key.
     immutable: true
     # The Compute API does not return sourceMachineImageEncryptionKey on GET responses.
     ignore_read: true
     properties:
+      - name: 'rawKey'
+        type: String
+        description: |
+          Specifies a 256-bit customer-supplied encryption key, encoded in
+          RFC 4648 base64 to either encrypt or decrypt this resource.
+        sensitive: true
+        is_missing_in_cai: true
+      - name: 'rsaEncryptedKey'
+        type: String
+        description: |
+          Specifies an RFC 4648 base64 encoded, RSA-wrapped 2048-bit
+          customer-supplied encryption key to either encrypt or decrypt
+          this resource. You can provide either the `raw_key` or the `rsa_encrypted_key`.
+        sensitive: true
+        is_missing_in_cai: true
+      - name: 'sha256'
+        type: String
+        description: |
+          The RFC 4648 base64 encoded SHA-256 hash of the customer-supplied
+          encryption key that protects this resource.
+        output: true
       - name: 'kmsKeyName'
         type: String
         description: |
@@ -378,7 +419,6 @@ properties:
           If absent, the Compute Engine Service Agent service account is used.
   - name: 'sourceMachineImageId'
     type: String
-    min_version: 'beta'
     description: |
       The ID value of the machine image used to create this disk. This value
       identifies the exact machine image that was used to create this persistent
