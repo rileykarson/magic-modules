@@ -1,0 +1,13 @@
+resource "google_compute_region_backend_service" "{{$.PrimaryResourceId}}" {
+  name                  = "{{index $.ResourceIdVars "region_backend_service_name"}}"
+  region                = "us-central1"
+  description           = "{{index $.Vars "description"}}"
+  load_balancing_scheme = "INTERNAL_SELF_MANAGED"
+  protocol              = "HTTP2"
+  dynamic_forwarding {
+    forward_proxy {
+      enabled    = false
+      proxy_mode = "CLOUD_RUN"
+    }
+  }
+}

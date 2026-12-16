@@ -183,6 +183,18 @@ samples:
       - name: 'region_backend_service_dynamic_forwarding'
         resource_id_vars:
           region_backend_service_name: 'region-service'
+  - name: 'region_backend_service_dynamic_forwarding_disabled'
+    primary_resource_id: 'default'
+    exclude_basic_doc: true
+    resource_id_vars:
+      region_backend_service_name: 'region-service'
+    steps:
+      - name: 'region_backend_service_dynamic_forwarding_disabled'
+        vars:
+          description: 'initial description'
+      - name: 'region_backend_service_dynamic_forwarding_disabled'
+        vars:
+          description: 'updated description'
   - name: 'region_backend_service_dynamic_forwarding_forward_proxy_cloud_run'
     primary_resource_id: 'default'
     steps:
@@ -195,6 +207,18 @@ samples:
       - name: 'region_backend_service_dynamic_forwarding_forward_proxy_direct_forwarding'
         resource_id_vars:
           region_backend_service_name: 'region-service'
+  - name: 'region_backend_service_dynamic_forwarding_forward_proxy_disabled'
+    primary_resource_id: 'default'
+    exclude_basic_doc: true
+    resource_id_vars:
+      region_backend_service_name: 'region-service'
+    steps:
+      - name: 'region_backend_service_dynamic_forwarding_forward_proxy_disabled'
+        vars:
+          description: 'initial description'
+      - name: 'region_backend_service_dynamic_forwarding_forward_proxy_disabled'
+        vars:
+          description: 'updated description'
   - name: 'region_backend_service_ha_policy'
     primary_resource_id: 'default'
     steps:
@@ -1649,6 +1673,7 @@ properties:
     description: |
       Dynamic forwarding configuration. This field is used to configure the backend service with dynamic forwarding
       feature which together with Service Extension allows customized and complex routing logic.
+    diff_suppress_func: 'regionBackendServiceDynamicForwardingDiffSuppress'
     properties:
       - name: 'ipPortSelection'
         type: NestedObject
@@ -1660,6 +1685,7 @@ properties:
             description: |
               A boolean flag enabling IP:PORT based dynamic forwarding.
             immutable: true
+            send_empty_value: true
       - name: 'forwardProxy'
         type: NestedObject
         description: |
@@ -1671,6 +1697,7 @@ properties:
               A boolean flag enabling dynamic forwarding proxy.
             immutable: true
             required: true
+            send_empty_value: true
           - name: 'proxyMode'
             type: Enum
             description: |

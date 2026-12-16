@@ -98,3 +98,56 @@ func customDiffRegionBackendService(_ context.Context, d *schema.ResourceDiff, m
 		return validateManagedBackendServiceBackends(backends, d)
 	}
 }
+
+// Compute Engine omits dynamicForwarding from GET responses whenever dynamic
+// forwarding is disabled (ip_port_selection.enabled = false or
+// forward_proxy.enabled = false). For existing resources (d.Id() != ""),
+// suppress diffs between an absent dynamic_forwarding block and a disabled one,
+// while preserving diffs (and ForceNew replacement) for transitions to or from
+// enabled = true. On create (d.Id() == ""), diffs are not suppressed so
+// enabled = false is still serialized in POST via send_empty_value.
+func regionBackendServiceDynamicForwardingDiffSuppress(_, _, _ string, d *schema.ResourceData) bool {
+	if d.Id() == "" {
+		return false
+	}
+	if raw := d.GetRawConfig(); !raw.IsNull() && raw.IsKnown() && raw.Type().IsObjectType() && raw.Type().HasAttribute("dynamic_forwarding") {
+		if !raw.GetAttr("dynamic_forwarding").IsWhollyKnown() {
+			return false
+		}
+	}
+	o, n := d.GetChange("dynamic_forwarding")
+	return regionBackendServiceDynamicForwardingDisabledDiffSuppressLogic(o, n)
+}
+
+func regionBackendServiceDynamicForwardingDisabledDiffSuppressLogic(o, n interface{}) bool {
+	return isRegionBackendServiceDynamicForwardingDisabled(o) && isRegionBackendServiceDynamicForwardingDisabled(n)
+}
+
+func isRegionBackendServiceDynamicForwardingDisabled(v interface{}) bool {
+	if v == nil {
+		return true
+	}
+	l, ok := v.([]interface{})
+	if !ok || len(l) == 0 || l[0] == nil {
+		return true
+	}
+	df, ok := l[0].(map[string]interface{})
+	if !ok || len(df) == 0 {
+		return true
+	}
+	if ipsList, ok := df["ip_port_selection"].([]interface{}); ok && len(ipsList) > 0 && ipsList[0] != nil {
+		if ips, ok := ipsList[0].(map[string]interface{}); ok {
+			if enabled, ok := ips["enabled"].(bool); ok && enabled {
+				return false
+			}
+		}
+	}
+	if fpList, ok := df["forward_proxy"].([]interface{}); ok && len(fpList) > 0 && fpList[0] != nil {
+		if fp, ok := fpList[0].(map[string]interface{}); ok {
+			if enabled, ok := fp["enabled"].(bool); ok && enabled {
+				return false
+			}
+		}
+	}
+	return true
+}
