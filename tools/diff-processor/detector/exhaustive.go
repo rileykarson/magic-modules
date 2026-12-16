@@ -7,6 +7,8 @@ import (
 
 	"github.com/GoogleCloudPlatform/magic-modules/tools/diff-processor/diff"
 	"github.com/GoogleCloudPlatform/magic-modules/tools/test-reader/reader"
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 )
 
@@ -208,6 +210,7 @@ func getExhaustiveTargetFields(
 type stepBlockRecord struct {
 	testName   string
 	stepIndex  int // 1-based step number
+	step       reader.Step
 	block      reader.Block
 	planChecks *reader.StepPlanChecks
 }
@@ -279,6 +282,7 @@ func evaluateResourceTests(
 				rec := stepBlockRecord{
 					testName:   test.Name,
 					stepIndex:  stepIdx + 1,
+					step:       step,
 					block:      block,
 					planChecks: stepPlanChecksAt(test.PlanChecks, stepIdx),
 				}
@@ -340,7 +344,7 @@ func evaluateResourceTests(
 								if f2t {
 									skippedBoolF2T = append(skippedBoolF2T, fieldPath)
 								}
-							} else if isModifiedInUpdateStep(prev.block, curr.block, prevPresent, currPresent, fieldPath, fullSchema) {
+							} else if isModifiedInUpdateStep(prev, curr, prevPresent, currPresent, fieldPath, fullSchema) {
 								skippedModify = append(skippedModify, fieldPath)
 							}
 						}
@@ -378,7 +382,7 @@ func evaluateResourceTests(
 								tracker.falseToTrueCoveredBy = transitionLabel
 							}
 						}
-					} else if st.Modify.Status == StatusMissing && isModifiedInUpdateStep(prev.block, curr.block, prevPresent, currPresent, fieldPath, fullSchema) {
+					} else if st.Modify.Status == StatusMissing && isModifiedInUpdateStep(prev, curr, prevPresent, currPresent, fieldPath, fullSchema) {
 						st.Modify = TransitionResult{
 							Status:    StatusCovered,
 							CoveredBy: transitionLabel,
@@ -767,8 +771,150 @@ func getFieldTreeValue(block reader.Block, fieldPath string) string {
 	return b.String()
 }
 
-func isFieldModified(prevBlock, currBlock reader.Block, fieldPath string) bool {
-	return getFieldTreeValue(prevBlock, fieldPath) != getFieldTreeValue(currBlock, fieldPath)
+type dataBlockRef struct {
+	dataType string
+	label    string
+}
+
+func isDataBlockMetaArg(key string) bool {
+	return key == "depends_on" || key == "provider" || key == "lifecycle" || strings.HasPrefix(key, "lifecycle.")
+}
+
+// isReferencedDataModified reports whether any same-step `data.<type>.<label>`
+// block referenced (directly or transitively) by fieldPath changed between
+// prev and curr. Called only when the resource attribute's own HCL snapshot
+// is unchanged across steps.
+func isReferencedDataModified(prev, curr stepBlockRecord, fieldPath string) bool {
+	if len(prev.step) == 0 && len(curr.step) == 0 {
+		return false
+	}
+	queue := extractFieldTreeDataRefs(prev.block, fieldPath, false)
+	if len(queue) == 0 {
+		return false
+	}
+
+	visited := make(map[dataBlockRef]bool)
+	for len(queue) > 0 {
+		ref := queue[0]
+		queue = queue[1:]
+		if visited[ref] {
+			continue
+		}
+		visited[ref] = true
+
+		prevData, prevOK := lookupDataBlock(prev.step, ref.dataType, ref.label)
+		currData, currOK := lookupDataBlock(curr.step, ref.dataType, ref.label)
+		if !prevOK && !currOK {
+			continue
+		}
+		if prevOK != currOK {
+			return true
+		}
+		if snapshotDataBlock(prevData) != snapshotDataBlock(currData) {
+			return true
+		}
+		for _, nestedRef := range extractFieldTreeDataRefs(prevData, "", true) {
+			if !visited[nestedRef] {
+				queue = append(queue, nestedRef)
+			}
+		}
+	}
+	return false
+}
+
+func lookupDataBlock(step reader.Step, dataType, label string) (reader.Block, bool) {
+	if len(step) == 0 {
+		return nil, false
+	}
+	typeBlocks, ok := step[reader.DataBlock][dataType]
+	if !ok {
+		return nil, false
+	}
+	dataBlock, ok := typeBlocks[label]
+	return dataBlock, ok
+}
+
+func snapshotDataBlock(dataBlock reader.Block) string {
+	keys := make([]string, 0, len(dataBlock))
+	vals := make(map[string]string, len(dataBlock))
+	for k, v := range dataBlock {
+		if isDataBlockMetaArg(k) {
+			continue
+		}
+		if nv, ok := nonNullValue(v); ok {
+			keys = append(keys, k)
+			vals[k] = nv
+		}
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for _, k := range keys {
+		fmt.Fprintf(&b, "%s=%q\n", k, vals[k])
+	}
+	return b.String()
+}
+
+func extractFieldTreeDataRefs(block reader.Block, fieldPath string, skipMetaArgs bool) []dataBlockRef {
+	prefix := fieldPath + "."
+	var keys []string
+	for k := range block {
+		if skipMetaArgs && isDataBlockMetaArg(k) {
+			continue
+		}
+		if fieldPath == "" || k == fieldPath || strings.HasPrefix(k, prefix) {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	var refs []dataBlockRef
+	for _, k := range keys {
+		if nv, ok := nonNullValue(block[k]); ok {
+			refs = append(refs, extractDataBlockRefs(nv)...)
+		}
+	}
+	return refs
+}
+
+func extractDataBlockRefs(exprStr string) []dataBlockRef {
+	if !strings.Contains(exprStr, "data") {
+		return nil
+	}
+	var refs []dataBlockRef
+	for _, part := range strings.Split(exprStr, "\x00") {
+		part = strings.TrimSpace(part)
+		if part == "" || !strings.Contains(part, "data") {
+			continue
+		}
+		expr, diags := hclsyntax.ParseExpression([]byte(part), "", hcl.Pos{Line: 1, Column: 1})
+		if diags.HasErrors() && strings.HasPrefix(part, "<<") && !strings.HasSuffix(part, "\n") {
+			expr, diags = hclsyntax.ParseExpression([]byte(part+"\n"), "", hcl.Pos{Line: 1, Column: 1})
+		}
+		if diags.HasErrors() || expr == nil {
+			continue
+		}
+		for _, tr := range expr.Variables() {
+			if len(tr) < 3 {
+				continue
+			}
+			root, ok0 := tr[0].(hcl.TraverseRoot)
+			typeAttr, ok1 := tr[1].(hcl.TraverseAttr)
+			labelAttr, ok2 := tr[2].(hcl.TraverseAttr)
+			if ok0 && ok1 && ok2 && root.Name == "data" {
+				refs = append(refs, dataBlockRef{
+					dataType: typeAttr.Name,
+					label:    labelAttr.Name,
+				})
+			}
+		}
+	}
+	return refs
+}
+
+func isFieldModified(prev, curr stepBlockRecord, fieldPath string) bool {
+	if getFieldTreeValue(prev.block, fieldPath) != getFieldTreeValue(curr.block, fieldPath) {
+		return true
+	}
+	return isReferencedDataModified(prev, curr, fieldPath)
 }
 
 // isModifiedInUpdateStep reports whether an in-place update step modifies
@@ -778,17 +924,17 @@ func isFieldModified(prevBlock, currBlock reader.Block, fieldPath string) bool {
 // sole present value) and therefore satisfy MODIFY via an in-place
 // absent -> present transition.
 func isModifiedInUpdateStep(
-	prevBlock, currBlock reader.Block,
+	prev, curr stepBlockRecord,
 	prevPresent, currPresent bool,
 	fieldPath string,
 	fullSchema map[string]*schema.Schema,
 ) bool {
 	if prevPresent && currPresent {
-		return isFieldModified(prevBlock, currBlock, fieldPath)
+		return isFieldModified(prev, curr, fieldPath)
 	}
 	if !prevPresent && currPresent &&
 		(isSingleValueEnum(fullSchema[fieldPath]) || isEmptySingleItemBlock(fieldPath, fullSchema[fieldPath], fullSchema)) {
-		return isParentOrSoleChildAncestorPresent(prevBlock, fieldPath, fullSchema)
+		return isParentOrSoleChildAncestorPresent(prev.block, fieldPath, fullSchema)
 	}
 	return false
 }

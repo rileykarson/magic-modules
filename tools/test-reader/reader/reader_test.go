@@ -754,6 +754,10 @@ resource "my_resource" "primary" {
     name = "second"
   }
 }
+
+data "my_data" "primary" {
+  empty_filter {}
+}
 ` + "`" + `,
 			},
 		},
@@ -776,6 +780,12 @@ resource "my_resource" "primary" {
 	}
 	if got := tests[0].Steps[0][ResourceBlock]["my_resource"]["primary"]; !reflect.DeepEqual(got, expected) {
 		t.Errorf("got %#v, expected %#v", got, expected)
+	}
+	expectedData := Block{
+		"empty_filter": "{}",
+	}
+	if gotData := tests[0].Steps[0][DataBlock]["my_data"]["primary"]; !reflect.DeepEqual(gotData, expectedData) {
+		t.Errorf("data got %#v, expected %#v", gotData, expectedData)
 	}
 }
 

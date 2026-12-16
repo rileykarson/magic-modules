@@ -2195,3 +2195,636 @@ func TestDetectExhaustiveMissingTests_BoolRepeatedBlocksEndToEnd(t *testing.T) {
 		})
 	}
 }
+
+func TestDetectExhaustiveMissingTests_IAMAndDataBlockReferences(t *testing.T) {
+	dummyCRUD := func(d *schema.ResourceData, meta interface{}) error { return nil }
+
+	iamSchemaDiff := diff.SchemaDiff{
+		"google_widget_iam_policy": {
+			Fields: map[string]diff.FieldDiff{
+				"widget": {
+					New: &schema.Schema{Type: schema.TypeString, Required: true, ForceNew: true},
+				},
+				"policy_data": {
+					New: &schema.Schema{Type: schema.TypeString, Required: true},
+				},
+				"etag": {
+					New: &schema.Schema{Type: schema.TypeString, Computed: true},
+				},
+			},
+		},
+		"google_widget_iam_binding": {
+			Fields: map[string]diff.FieldDiff{
+				"widget": {
+					New: &schema.Schema{Type: schema.TypeString, Required: true, ForceNew: true},
+				},
+				"role": {
+					New: &schema.Schema{Type: schema.TypeString, Required: true, ForceNew: true},
+				},
+				"members": {
+					New: &schema.Schema{
+						Type:     schema.TypeSet,
+						Required: true,
+						Elem:     &schema.Schema{Type: schema.TypeString},
+					},
+				},
+				"condition": {
+					New: &schema.Schema{
+						Type:     schema.TypeList,
+						Optional: true,
+						MaxItems: 1,
+						ForceNew: true,
+						Elem:     &schema.Resource{},
+					},
+				},
+				"condition.expression": {
+					New: &schema.Schema{Type: schema.TypeString, Required: true, ForceNew: true},
+				},
+			},
+		},
+		"google_widget_iam_member": {
+			Fields: map[string]diff.FieldDiff{
+				"widget": {
+					New: &schema.Schema{Type: schema.TypeString, Required: true, ForceNew: true},
+				},
+				"role": {
+					New: &schema.Schema{Type: schema.TypeString, Required: true, ForceNew: true},
+				},
+				"member": {
+					New: &schema.Schema{Type: schema.TypeString, Required: true, ForceNew: true},
+				},
+				"condition": {
+					New: &schema.Schema{
+						Type:     schema.TypeList,
+						Optional: true,
+						MaxItems: 1,
+						ForceNew: true,
+						Elem:     &schema.Resource{},
+					},
+				},
+				"condition.title": {
+					New: &schema.Schema{Type: schema.TypeString, Required: true, ForceNew: true},
+				},
+			},
+		},
+	}
+
+	iamResourceMap := map[string]*schema.Resource{
+		"google_widget_iam_policy": {
+			Create: dummyCRUD,
+			Read:   dummyCRUD,
+			Update: dummyCRUD,
+			Delete: dummyCRUD,
+		},
+		"google_widget_iam_binding": {
+			Create: dummyCRUD,
+			Read:   dummyCRUD,
+			Update: dummyCRUD,
+			Delete: dummyCRUD,
+		},
+		"google_widget_iam_member": {
+			Create: dummyCRUD,
+			Read:   dummyCRUD,
+			Delete: dummyCRUD,
+		},
+	}
+
+	parseTest := func(t *testing.T, src string) []*reader.Test {
+		t.Helper()
+		testFile := filepath.Join(t.TempDir(), "iam_widget_test.go")
+		if err := os.WriteFile(testFile, []byte(src), 0o600); err != nil {
+			t.Fatalf("error writing temp test file: %v", err)
+		}
+		tests, errs := reader.ReadTestFiles([]string{testFile})
+		if len(errs) > 0 {
+			t.Fatalf("unexpected ReadTestFiles errors: %v", errs)
+		}
+		return tests
+	}
+
+	t.Run("iam_policy data block change with ResourceActionUpdate passes, binding and member covered", func(t *testing.T) {
+		src := `package service_test
+
+import (
+	"testing"
+
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+	"github.com/hashicorp/terraform-provider-google-beta/google-beta/acctest"
+)
+
+func TestAccWidgetIamPolicyGenerated(t *testing.T) {
+	acctest.VcrTest(t, resource.TestCase{
+		Steps: []resource.TestStep{
+			{
+				Config: ` + "`" + `
+data "google_iam_policy" "foo" {
+  binding {
+    role    = "roles/viewer"
+    members = ["user:admin@hashicorptest.com"]
+  }
+}
+
+resource "google_widget_iam_policy" "foo" {
+  widget      = "w1"
+  policy_data = data.google_iam_policy.foo.policy_data
+}
+` + "`" + `,
+			},
+			{
+				ResourceName:      "google_widget_iam_policy.foo",
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+			{
+				Config: ` + "`" + `
+data "google_iam_policy" "foo" {
+}
+
+resource "google_widget_iam_policy" "foo" {
+  widget      = "w1"
+  policy_data = data.google_iam_policy.foo.policy_data
+}
+` + "`" + `,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("google_widget_iam_policy.foo", plancheck.ResourceActionUpdate),
+					},
+				},
+			},
+		},
+	})
+}
+
+func TestAccWidgetIamBindingGenerated(t *testing.T) {
+	acctest.VcrTest(t, resource.TestCase{
+		Steps: []resource.TestStep{
+			{
+				Config: ` + "`" + `
+resource "google_widget_iam_binding" "foo" {
+  widget  = "w1"
+  role    = "roles/viewer"
+  members = ["user:admin@hashicorptest.com"]
+}
+` + "`" + `,
+			},
+			{
+				Config: ` + "`" + `
+resource "google_widget_iam_binding" "foo" {
+  widget  = "w1"
+  role    = "roles/viewer"
+  members = ["user:admin@hashicorptest.com", "user:gterraformtest1@gmail.com"]
+}
+` + "`" + `,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("google_widget_iam_binding.foo", plancheck.ResourceActionUpdate),
+					},
+				},
+			},
+		},
+	})
+}
+
+func TestAccWidgetIamMemberGenerated(t *testing.T) {
+	acctest.VcrTest(t, resource.TestCase{
+		Steps: []resource.TestStep{
+			{
+				Config: ` + "`" + `
+resource "google_widget_iam_member" "foo" {
+  widget = "w1"
+  role   = "roles/viewer"
+  member = "user:admin@hashicorptest.com"
+}
+` + "`" + `,
+			},
+		},
+	})
+}
+`
+		tests := parseTest(t, src)
+		got, err := DetectExhaustiveTests(iamSchemaDiff, iamResourceMap, tests, ExhaustiveOptions{IncludeCovered: true})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		for _, resName := range []string{"google_widget_iam_policy", "google_widget_iam_binding", "google_widget_iam_member"} {
+			info := got[resName]
+			if info == nil {
+				t.Fatalf("expected %s in IncludeCovered results", resName)
+			}
+			if len(info.IncompleteFields) != 0 {
+				t.Errorf("%s unexpected IncompleteFields: %v (skipped=%v)", resName, info.IncompleteFields, info.SkippedUpdateSteps)
+			}
+		}
+
+		if polMod := got["google_widget_iam_policy"].Fields["policy_data"].Modify; polMod.Status != StatusCovered || polMod.CoveredBy != "TestAccWidgetIamPolicyGenerated (step 1 -> 2)" {
+			t.Errorf("policy_data.Modify = %+v, want COVERED (step 1 -> 2)", polMod)
+		}
+		if bndMod := got["google_widget_iam_binding"].Fields["members"].Modify; bndMod.Status != StatusCovered || bndMod.CoveredBy != "TestAccWidgetIamBindingGenerated (step 1 -> 2)" {
+			t.Errorf("members.Modify = %+v, want COVERED (step 1 -> 2)", bndMod)
+		}
+		memFields := got["google_widget_iam_member"].Fields
+		if _, hasCond := memFields["condition"]; hasCond {
+			t.Errorf("expected IAM condition field to be skipped")
+		}
+		if memFields["member"].Modify.Status != StatusExempt || memFields["member"].Modify.ExemptCode != "resource_not_updatable" {
+			t.Errorf("member.Modify = %+v, want EXEMPT (resource_not_updatable)", memFields["member"].Modify)
+		}
+		if memFields["member"].Unset.Status != StatusExempt || memFields["member"].Unset.ExemptCode != "required" {
+			t.Errorf("member.Unset = %+v, want EXEMPT (required)", memFields["member"].Unset)
+		}
+	})
+
+	t.Run("iam_policy and iam_binding without ResourceActionUpdate report skipped plancheck", func(t *testing.T) {
+		src := `package service_test
+
+import (
+	"testing"
+
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-provider-google-beta/google-beta/acctest"
+)
+
+func TestAccWidgetIamPolicyGenerated(t *testing.T) {
+	acctest.VcrTest(t, resource.TestCase{
+		Steps: []resource.TestStep{
+			{
+				Config: ` + "`" + `
+data "google_iam_policy" "foo" {
+  binding {
+    role    = "roles/viewer"
+    members = ["user:admin@hashicorptest.com"]
+  }
+}
+
+resource "google_widget_iam_policy" "foo" {
+  widget      = "w1"
+  policy_data = data.google_iam_policy.foo.policy_data
+}
+` + "`" + `,
+			},
+			{
+				Config: ` + "`" + `
+data "google_iam_policy" "foo" {
+}
+
+resource "google_widget_iam_policy" "foo" {
+  widget      = "w1"
+  policy_data = data.google_iam_policy.foo.policy_data
+}
+` + "`" + `,
+			},
+		},
+	})
+}
+
+func TestAccWidgetIamBindingGenerated(t *testing.T) {
+	acctest.VcrTest(t, resource.TestCase{
+		Steps: []resource.TestStep{
+			{
+				Config: ` + "`" + `
+resource "google_widget_iam_binding" "foo" {
+  widget  = "w1"
+  role    = "roles/viewer"
+  members = ["user:admin@hashicorptest.com"]
+}
+` + "`" + `,
+			},
+			{
+				Config: ` + "`" + `
+resource "google_widget_iam_binding" "foo" {
+  widget  = "w1"
+  role    = "roles/viewer"
+  members = ["user:admin@hashicorptest.com", "user:gterraformtest1@gmail.com"]
+}
+` + "`" + `,
+			},
+		},
+	})
+}
+`
+		tests := parseTest(t, src)
+		got, err := DetectExhaustiveMissingTests(iamSchemaDiff, iamResourceMap, tests, false)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		polInfo := got["google_widget_iam_policy"]
+		if polInfo == nil {
+			t.Fatalf("expected google_widget_iam_policy missing MODIFY without plancheck")
+		}
+		if diffStr := cmp.Diff([]string{"policy_data"}, polInfo.IncompleteFields); diffStr != "" {
+			t.Errorf("policy IncompleteFields mismatch (-want +got):\n%s", diffStr)
+		}
+		wantPolSkipped := []string{
+			"TestAccWidgetIamPolicyGenerated (step 1 -> 2: missing plancheck.ResourceActionUpdate on google_widget_iam_policy.foo)",
+		}
+		if diffStr := cmp.Diff(wantPolSkipped, polInfo.SkippedUpdateSteps); diffStr != "" {
+			t.Errorf("policy SkippedUpdateSteps mismatch (-want +got):\n%s", diffStr)
+		}
+
+		bndInfo := got["google_widget_iam_binding"]
+		if bndInfo == nil {
+			t.Fatalf("expected google_widget_iam_binding missing MODIFY without plancheck")
+		}
+		if diffStr := cmp.Diff([]string{"members"}, bndInfo.IncompleteFields); diffStr != "" {
+			t.Errorf("binding IncompleteFields mismatch (-want +got):\n%s", diffStr)
+		}
+		wantBndSkipped := []string{
+			"TestAccWidgetIamBindingGenerated (step 1 -> 2: missing plancheck.ResourceActionUpdate on google_widget_iam_binding.foo)",
+		}
+		if diffStr := cmp.Diff(wantBndSkipped, bndInfo.SkippedUpdateSteps); diffStr != "" {
+			t.Errorf("binding SkippedUpdateSteps mismatch (-want +got):\n%s", diffStr)
+		}
+	})
+
+	t.Run("iam_policy with unchanged data block body remains MODIFY MISSING", func(t *testing.T) {
+		src := `package service_test
+
+import (
+	"testing"
+
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+	"github.com/hashicorp/terraform-provider-google-beta/google-beta/acctest"
+)
+
+func TestAccWidgetIamPolicyUnchangedData(t *testing.T) {
+	acctest.VcrTest(t, resource.TestCase{
+		Steps: []resource.TestStep{
+			{
+				Config: ` + "`" + `
+data "google_iam_policy" "foo" {
+  binding {
+    role    = "roles/viewer"
+    members = ["user:admin@hashicorptest.com"]
+  }
+}
+
+resource "google_widget_iam_policy" "foo" {
+  widget      = "w1"
+  policy_data = data.google_iam_policy.foo.policy_data
+}
+` + "`" + `,
+			},
+			{
+				Config: ` + "`" + `
+data "google_iam_policy" "foo" {
+  binding {
+    role    = "roles/viewer"
+    members = ["user:admin@hashicorptest.com"]
+  }
+}
+
+resource "google_widget_iam_policy" "foo" {
+  widget      = "w1"
+  policy_data = data.google_iam_policy.foo.policy_data
+}
+` + "`" + `,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("google_widget_iam_policy.foo", plancheck.ResourceActionUpdate),
+					},
+				},
+			},
+		},
+	})
+}
+`
+		tests := parseTest(t, src)
+		got, err := DetectExhaustiveMissingTests(iamSchemaDiff, iamResourceMap, tests, false)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		polInfo := got["google_widget_iam_policy"]
+		if polInfo == nil {
+			t.Fatalf("expected google_widget_iam_policy MODIFY to remain MISSING when data block is unchanged")
+		}
+		if diffStr := cmp.Diff([]string{"policy_data"}, polInfo.IncompleteFields); diffStr != "" {
+			t.Errorf("IncompleteFields mismatch (-want +got):\n%s", diffStr)
+		}
+		if len(polInfo.SkippedUpdateSteps) != 0 {
+			t.Errorf("expected no SkippedUpdateSteps, got %v", polInfo.SkippedUpdateSteps)
+		}
+	})
+
+	t.Run("transitive data references, cycles, empty blocks, heredocs, meta-args, and bool", func(t *testing.T) {
+		schemaDiff := diff.SchemaDiff{
+			"google_example_data_ref": {
+				Fields: map[string]diff.FieldDiff{
+					"from_transitive":  {New: &schema.Schema{Type: schema.TypeString, Required: true}},
+					"from_cycle":       {New: &schema.Schema{Type: schema.TypeString, Required: true}},
+					"from_empty_block": {New: &schema.Schema{Type: schema.TypeString, Required: true}},
+					"from_heredoc":     {New: &schema.Schema{Type: schema.TypeString, Required: true}},
+					"from_indented_hd": {New: &schema.Schema{Type: schema.TypeString, Required: true}},
+					"from_indexed":     {New: &schema.Schema{Type: schema.TypeString, Required: true}},
+					"from_for_each":    {New: &schema.Schema{Type: schema.TypeString, Required: true}},
+					"literal_text":     {New: &schema.Schema{Type: schema.TypeString, Required: true}},
+					"literal_heredoc":  {New: &schema.Schema{Type: schema.TypeString, Required: true}},
+					"meta_arg_only":    {New: &schema.Schema{Type: schema.TypeString, Required: true}},
+					"null_equiv_data":  {New: &schema.Schema{Type: schema.TypeString, Required: true}},
+					"unchanged_cycle":  {New: &schema.Schema{Type: schema.TypeString, Required: true}},
+					"bool_from_data":   {New: &schema.Schema{Type: schema.TypeBool, Required: true}},
+				},
+			},
+		}
+
+		src := `package service_test
+
+import (
+	"testing"
+
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+	"github.com/hashicorp/terraform-provider-google-beta/google-beta/acctest"
+)
+
+func TestAccExampleDataRef_update(t *testing.T) {
+	acctest.VcrTest(t, resource.TestCase{
+		Steps: []resource.TestStep{
+			{
+				Config: ` + "`" + `
+data "google_leaf" "leaf" {
+  val = "v1"
+}
+data "google_mid" "mid" {
+  ref = data.google_leaf.leaf.id
+}
+data "google_cycle" "a" {
+  other = data.google_cycle.b.id
+}
+data "google_cycle" "b" {
+  other = data.google_cycle.a.id
+  tag   = "one"
+}
+data "google_cycle" "c1" {
+  other = data.google_cycle.c2.id
+}
+data "google_cycle" "c2" {
+  other = data.google_cycle.c1.id
+}
+data "google_empty" "e" {
+  empty_filter {}
+}
+data "google_leaf" "indexed" {
+  count = 1
+  val   = "idx-v1"
+}
+data "google_leaf" "mapped" {
+  for_each = toset(["k"])
+  val      = "map-v1"
+}
+data "google_leaf" "meta_only" {
+  provider   = google
+  depends_on = [data.google_leaf.leaf]
+  val        = "stable"
+  lifecycle {
+    precondition {
+      condition     = true
+      error_message = "v1"
+    }
+  }
+}
+data "google_leaf" "null_equiv" {
+  val = "stable"
+  opt = null
+}
+
+resource "google_example_data_ref" "primary" {
+  from_transitive  = data.google_mid.mid.out
+  from_cycle       = data.google_cycle.a.out
+  from_empty_block = data.google_empty.e.out
+  from_heredoc     = <<EOF
+{"id": "${data.google_leaf.leaf.id}"}
+EOF
+  from_indented_hd = <<-EOT
+    {"id": "${data.google_leaf.leaf.id}"}
+  EOT
+  from_indexed     = data.google_leaf.indexed[0].out
+  from_for_each    = data.google_leaf.mapped["k"].out
+  literal_text     = "data.google_leaf.leaf.id"
+  literal_heredoc  = <<EOF
+{"id": "data.google_leaf.leaf.id"}
+EOF
+  meta_arg_only    = data.google_leaf.meta_only.out
+  null_equiv_data  = data.google_leaf.null_equiv.out
+  unchanged_cycle  = data.google_cycle.c1.out
+  bool_from_data   = data.google_leaf.leaf.flag
+}
+` + "`" + `,
+			},
+			{
+				Config: ` + "`" + `
+data "google_leaf" "leaf" {
+  val = "v2"
+}
+data "google_mid" "mid" {
+  ref = data.google_leaf.leaf.id
+}
+data "google_cycle" "a" {
+  other = data.google_cycle.b.id
+}
+data "google_cycle" "b" {
+  other = data.google_cycle.a.id
+  tag   = "two"
+}
+data "google_cycle" "c1" {
+  other = data.google_cycle.c2.id
+}
+data "google_cycle" "c2" {
+  other = data.google_cycle.c1.id
+}
+data "google_empty" "e" {
+}
+data "google_leaf" "indexed" {
+  count = 1
+  val   = "idx-v2"
+}
+data "google_leaf" "mapped" {
+  for_each = toset(["k"])
+  val      = "map-v2"
+}
+data "google_leaf" "meta_only" {
+  provider   = google-beta
+  depends_on = [data.google_leaf.leaf]
+  val        = "stable"
+  lifecycle {
+    precondition {
+      condition     = true
+      error_message = "v2"
+    }
+  }
+}
+data "google_leaf" "null_equiv" {
+  val = "stable"
+}
+
+resource "google_example_data_ref" "primary" {
+  from_transitive  = data.google_mid.mid.out
+  from_cycle       = data.google_cycle.a.out
+  from_empty_block = data.google_empty.e.out
+  from_heredoc     = <<EOF
+{"id": "${data.google_leaf.leaf.id}"}
+EOF
+  from_indented_hd = <<-EOT
+    {"id": "${data.google_leaf.leaf.id}"}
+  EOT
+  from_indexed     = data.google_leaf.indexed[0].out
+  from_for_each    = data.google_leaf.mapped["k"].out
+  literal_text     = "data.google_leaf.leaf.id"
+  literal_heredoc  = <<EOF
+{"id": "data.google_leaf.leaf.id"}
+EOF
+  meta_arg_only    = data.google_leaf.meta_only.out
+  null_equiv_data  = data.google_leaf.null_equiv.out
+  unchanged_cycle  = data.google_cycle.c1.out
+  bool_from_data   = data.google_leaf.leaf.flag
+}
+` + "`" + `,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("google_example_data_ref.primary", plancheck.ResourceActionUpdate),
+					},
+				},
+			},
+		},
+	})
+}
+`
+		tests := parseTest(t, src)
+		got, err := DetectExhaustiveMissingTests(schemaDiff, nil, tests, false)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		info := got["google_example_data_ref"]
+		if info == nil {
+			t.Fatalf("expected incomplete fields to remain MISSING")
+		}
+		wantIncomplete := []string{
+			"bool_from_data",
+			"literal_heredoc",
+			"literal_text",
+			"meta_arg_only",
+			"null_equiv_data",
+			"unchanged_cycle",
+		}
+		if diffStr := cmp.Diff(wantIncomplete, info.IncompleteFields); diffStr != "" {
+			t.Errorf("IncompleteFields mismatch (-want +got):\n%s", diffStr)
+		}
+		for _, coveredField := range []string{
+			"from_transitive",
+			"from_cycle",
+			"from_empty_block",
+			"from_heredoc",
+			"from_indented_hd",
+			"from_indexed",
+			"from_for_each",
+		} {
+			if st := info.Fields[coveredField].Modify; st.Status != StatusCovered {
+				t.Errorf("%s.Modify = %+v, want COVERED", coveredField, st)
+			}
+		}
+		if st := info.Fields["bool_from_data"]; st.Set.Status != StatusMissing || st.Modify.Status != StatusMissing {
+			t.Errorf("bool_from_data = %+v, want SET and MODIFY MISSING", st)
+		}
+	})
+}
