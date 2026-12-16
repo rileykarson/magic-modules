@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-provider-google/google/acctest"
 	_ "github.com/hashicorp/terraform-provider-google/google/services/tags"
@@ -2140,6 +2141,12 @@ func TestAccComputeInstanceTemplate_gracefulShutdown(t *testing.T) {
 		"seconds":       1,
 		"nanos":         1000000,
 	}
+	acceptableByApi_2 := map[string]interface{}{
+		"instance_name": instanceName,
+		"enabled":       false,
+		"seconds":       1,
+		"nanos":         1000000,
+	}
 	invalid_1 := map[string]interface{}{
 		"instance_name": instanceName,
 		"enabled":       true,
@@ -2195,6 +2202,20 @@ func TestAccComputeInstanceTemplate_gracefulShutdown(t *testing.T) {
 					resource.TestCheckResourceAttr("google_compute_instance_template.foobar", "scheduling.0.graceful_shutdown.0.max_duration.0.nanos", "1000000"),
 				),
 			},
+			{
+				Config: testAccComputeInstanceTemplate_gracefulShutdown(acceptableByApi_2),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("google_compute_instance_template.foobar", plancheck.ResourceActionReplace),
+					},
+				},
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckComputeInstanceTemplateExists(t, "google_compute_instance_template.foobar", &instanceTemplate),
+					resource.TestCheckResourceAttr("google_compute_instance_template.foobar", "scheduling.0.graceful_shutdown.0.enabled", "false"),
+					resource.TestCheckResourceAttr("google_compute_instance_template.foobar", "scheduling.0.graceful_shutdown.0.max_duration.0.seconds", "1"),
+					resource.TestCheckResourceAttr("google_compute_instance_template.foobar", "scheduling.0.graceful_shutdown.0.max_duration.0.nanos", "1000000"),
+				),
+			},
 		},
 	})
 }
@@ -2206,8 +2227,12 @@ func TestAccComputeInstanceTemplate_schedulingSkipGuestOSShutdown(t *testing.T) 
 	instanceName := fmt.Sprintf("tf-test-instance-%s", acctest.RandString(t, 10))
 
 	variant_1 := map[string]interface{}{
-		"instance_name": instanceName,
+		"instance_name":          instanceName,
 		"skip_guest_os_shutdown": true,
+	}
+	variant_2 := map[string]interface{}{
+		"instance_name":          instanceName,
+		"skip_guest_os_shutdown": false,
 	}
 
 	acctest.VcrTest(t, resource.TestCase{
@@ -2224,9 +2249,28 @@ func TestAccComputeInstanceTemplate_schedulingSkipGuestOSShutdown(t *testing.T) 
 				),
 			},
 			{
-				ResourceName:      "google_compute_instance_template.foobar",
-				ImportState:       true,
-				ImportStateVerify: true,
+				ResourceName:            "google_compute_instance_template.foobar",
+				ImportState:             true,
+				ImportStateVerify:       true,
+				ImportStateVerifyIgnore: []string{"labels", "terraform_labels"},
+			},
+			{
+				Config: testAccComputeInstanceTemplate_schedulingSkipGuestOSShutdown(variant_2),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("google_compute_instance_template.foobar", plancheck.ResourceActionReplace),
+					},
+				},
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckComputeInstanceTemplateExists(
+						t, "google_compute_instance_template.foobar", &instanceTemplate),
+					resource.TestCheckResourceAttr("google_compute_instance_template.foobar", "scheduling.0.skip_guest_os_shutdown", "false"),
+				),
+			},
+			{
+				ResourceName:            "google_compute_instance_template.foobar",
+				ImportState:             true,
+				ImportStateVerify:       true,
 				ImportStateVerifyIgnore: []string{"labels", "terraform_labels"},
 			},
 		},
