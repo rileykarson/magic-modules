@@ -88,6 +88,9 @@ samples:
       - name: vertex_ai_publisher_model_config_full_update
         resource_id_vars:
           dataset_id: publisher_model_logs
+      - name: vertex_ai_publisher_model_config_full
+        resource_id_vars:
+          dataset_id: publisher_model_logs
       - name: vertex_ai_publisher_model_config_full_logging_destination_only
         resource_id_vars:
           dataset_id: publisher_model_logs
@@ -219,6 +222,9 @@ properties:
     description: Configuration for Claude-specific features on Anthropic publisher models.
     diff_suppress_func: 'tpgresource.EmptyOrUnsetBlockDiffSuppress'
     properties:
+      # Test organizations enforce customConstraints/custom.vertexDenyPublisherModelAdvancedAi,
+      # which blocks setting advanced_ai_enabled = true (same third-party data-retention
+      # policy class as data_sharing_enabled_provider), so acceptance tests only set false.
       - name: advancedAiEnabled
         type: Boolean
         description: |-
