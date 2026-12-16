@@ -1796,6 +1796,102 @@ func TestTypeValidateEnumAndSendEmptyValue(t *testing.T) {
 			resource:  "MyResource",
 			wantError: "property state cannot set both send_empty_value and output in resource MyResource",
 		},
+		{
+			description: "Map with send_empty_value fails",
+			prop: &Type{
+				Name:           "entries",
+				Type:           "Map",
+				KeyName:        "key",
+				SendEmptyValue: true,
+				ValueType: &Type{
+					Type:       "NestedObject",
+					Properties: []*Type{{Name: "val", Type: "String"}},
+				},
+			},
+			resource:  "MyResource",
+			wantError: "property entries of type Map cannot set send_empty_value in resource MyResource",
+		},
+		{
+			description: "nested Map with send_empty_value fails with full lineage path",
+			prop: &Type{
+				Name: "config",
+				Type: "NestedObject",
+				Properties: []*Type{
+					{
+						Name:           "entries",
+						Type:           "Map",
+						KeyName:        "key",
+						SendEmptyValue: true,
+						ValueType: &Type{
+							Type:       "NestedObject",
+							Properties: []*Type{{Name: "val", Type: "String"}},
+						},
+					},
+				},
+			},
+			resource:  "MyResource",
+			wantError: "property config.entries of type Map cannot set send_empty_value in resource MyResource",
+		},
+		{
+			description: "Map without send_empty_value succeeds",
+			prop: &Type{
+				Name:    "entries",
+				Type:    "Map",
+				KeyName: "key",
+				ValueType: &Type{
+					Type:       "NestedObject",
+					Properties: []*Type{{Name: "val", Type: "String"}},
+				},
+			},
+			resource:  "MyResource",
+			wantError: "",
+		},
+		{
+			description: "excluded Map with send_empty_value succeeds",
+			prop: &Type{
+				Name:           "entries",
+				Type:           "Map",
+				KeyName:        "key",
+				SendEmptyValue: true,
+				Exclude:        true,
+				ValueType: &Type{
+					Type:       "NestedObject",
+					Properties: []*Type{{Name: "val", Type: "String"}},
+				},
+			},
+			resource:  "MyResource",
+			wantError: "",
+		},
+		{
+			description: "String with send_empty_value succeeds",
+			prop: &Type{
+				Name:           "label",
+				Type:           "String",
+				SendEmptyValue: true,
+			},
+			resource:  "MyResource",
+			wantError: "",
+		},
+		{
+			description: "Integer with send_empty_value succeeds",
+			prop: &Type{
+				Name:           "count",
+				Type:           "Integer",
+				SendEmptyValue: true,
+			},
+			resource:  "MyResource",
+			wantError: "",
+		},
+		{
+			description: "KeyValuePairs with send_empty_value succeeds",
+			prop: &Type{
+				Name:           "attrs",
+				Type:           "KeyValuePairs",
+				SendEmptyValue: true,
+			},
+			resource:  "MyResource",
+			wantError: "",
+		},
 	}
 
 	for _, tc := range cases {

@@ -561,6 +561,13 @@ func (t *Type) Validate(rName string) (es []error) {
 		es = append(es, fmt.Errorf("property %s cannot set both send_empty_value and output in resource %s", fullFieldPath, rName))
 	}
 
+	// Map properties use schema.TypeSet in Terraform while expand<Map> returns a Go map,
+	// so send_empty_value causes !reflect.DeepEqual to always evaluate true (and nested
+	// expanders to emit unconditionally), sending {} even when the field is omitted.
+	if !t.isExcluded() && t.SendEmptyValue && t.IsA("Map") {
+		es = append(es, fmt.Errorf("property %s of type Map cannot set send_empty_value in resource %s", fullFieldPath, rName))
+	}
+
 	if t.DefaultFromApi && t.Required {
 		es = append(es, fmt.Errorf("property %s cannot set both default_from_api and required in resource %s", fullFieldPath, rName))
 	}
