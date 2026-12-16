@@ -3561,3 +3561,138 @@ resource "google_compute_backend_service" "myservice" {
 }
 `, context)
 }
+
+func TestAccComputeBackendService_dynamicForwardingDisabled(t *testing.T) {
+	t.Parallel()
+
+	randomSuffix := acctest.RandString(t, 10)
+	contextDisabled := map[string]interface{}{
+		"random_suffix": randomSuffix,
+		"description":   "initial",
+		"enabled":       false,
+	}
+	contextDisabledUpdated := map[string]interface{}{
+		"random_suffix": randomSuffix,
+		"description":   "updated",
+		"enabled":       false,
+	}
+	contextEnabled := map[string]interface{}{
+		"random_suffix": randomSuffix,
+		"description":   "updated",
+		"enabled":       true,
+	}
+
+	acctest.VcrTest(t, resource.TestCase{
+		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
+		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckComputeBackendServiceDestroyProducer(t),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccComputeBackendService_dynamicForwardingDisabled(contextDisabled),
+			},
+			{
+				ResourceName:      "google_compute_backend_service.default",
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+			{
+				Config: testAccComputeBackendService_dynamicForwardingDisabled(contextDisabledUpdated),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("google_compute_backend_service.default", plancheck.ResourceActionUpdate),
+					},
+				},
+			},
+			{
+				ResourceName:      "google_compute_backend_service.default",
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+			{
+				Config: testAccComputeBackendService_dynamicForwardingDisabled(contextEnabled),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("google_compute_backend_service.default", plancheck.ResourceActionDestroyBeforeCreate),
+					},
+				},
+			},
+			{
+				ResourceName:      "google_compute_backend_service.default",
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+			{
+				Config: testAccComputeBackendService_dynamicForwardingDisabled(contextDisabledUpdated),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("google_compute_backend_service.default", plancheck.ResourceActionDestroyBeforeCreate),
+					},
+				},
+			},
+			{
+				ResourceName:      "google_compute_backend_service.default",
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+		},
+	})
+}
+
+func testAccComputeBackendService_dynamicForwardingDisabled(context map[string]interface{}) string {
+	return acctest.Nprintf(`
+resource "google_compute_backend_service" "default" {
+  name                  = "tf-test-backend-service-%{random_suffix}"
+  description           = "%{description}"
+  load_balancing_scheme = "INTERNAL_MANAGED"
+  dynamic_forwarding {
+    ip_port_selection {
+      enabled = %{enabled}
+    }
+  }
+}
+`, context)
+}
+
+{{- if ne $.TargetVersionName "ga" }}
+
+func TestAccComputeBackendService_dynamicForwardingForwardProxyDisabled(t *testing.T) {
+	t.Parallel()
+
+	context := map[string]interface{}{
+		"random_suffix": acctest.RandString(t, 10),
+	}
+
+	acctest.VcrTest(t, resource.TestCase{
+		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
+		ProtoV5ProviderFactories: acctest.ProtoV5ProviderBetaFactories(t),
+		CheckDestroy:             testAccCheckComputeBackendServiceDestroyProducer(t),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccComputeBackendService_dynamicForwardingForwardProxyDisabled(context),
+			},
+			{
+				ResourceName:      "google_compute_backend_service.default",
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+		},
+	})
+}
+
+func testAccComputeBackendService_dynamicForwardingForwardProxyDisabled(context map[string]interface{}) string {
+	return acctest.Nprintf(`
+resource "google_compute_backend_service" "default" {
+  provider              = google-beta
+  name                  = "tf-test-backend-service-%{random_suffix}"
+  load_balancing_scheme = "INTERNAL_MANAGED"
+  protocol              = "HTTP2"
+  dynamic_forwarding {
+    forward_proxy {
+      enabled    = false
+      proxy_mode = "CLOUD_RUN"
+    }
+  }
+}
+`, context)
+}
+{{- end }}

@@ -1821,6 +1821,7 @@ properties:
       Dynamic forwarding configuration. This field is used to configure the backend service with dynamic forwarding
       feature which together with Service Extension allows customized and complex routing logic.
     is_missing_in_cai: true
+    diff_suppress_func: 'suppressBackendServiceDynamicForwardingDiffWhenDisabled'
     properties:
       - name: 'ipPortSelection'
         type: NestedObject
@@ -1832,6 +1833,7 @@ properties:
             description: |
               A boolean flag enabling IP:PORT based dynamic forwarding.
             immutable: true
+            send_empty_value: true
       - name: 'forwardProxy'
         type: NestedObject
         description: |
@@ -1846,6 +1848,7 @@ properties:
               A boolean flag enabling dynamic forwarding proxy.
             immutable: true
             required: true
+            send_empty_value: true
           - name: 'proxyMode'
             type: Enum
             min_version: beta

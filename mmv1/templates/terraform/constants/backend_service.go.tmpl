@@ -36,6 +36,49 @@ func suppressAuthenticationConfigWhenIdentitySet(k, old, new string, d *schema.R
 	return false
 }
 
+// Suppress diff on dynamic_forwarding when both state and config have all
+// dynamic forwarding features disabled. When enabled=false is sent on create,
+// the Compute Engine API accepts it and returns dynamicForwarding: {}, which
+// flattens to empty.
+func suppressBackendServiceDynamicForwardingDiffWhenDisabled(_, _, _ string, d *schema.ResourceData) bool {
+	if d.Id() == "" {
+		return false
+	}
+	rawCfg := d.GetRawConfig()
+	if !rawCfg.IsNull() && rawCfg.IsKnown() && rawCfg.Type().IsObjectType() && rawCfg.Type().HasAttribute("dynamic_forwarding") {
+		if !rawCfg.GetAttr("dynamic_forwarding").IsWhollyKnown() {
+			return false
+		}
+	}
+	oldVal, newVal := d.GetChange("dynamic_forwarding")
+	return !isBackendServiceDynamicForwardingEnabled(oldVal) && !isBackendServiceDynamicForwardingEnabled(newVal)
+}
+
+func isBackendServiceDynamicForwardingEnabled(v interface{}) bool {
+	l, ok := v.([]interface{})
+	if !ok || len(l) == 0 || l[0] == nil {
+		return false
+	}
+	df, ok := l[0].(map[string]interface{})
+	if !ok {
+		return false
+	}
+	for _, subKey := range []string{"ip_port_selection", "forward_proxy"} {
+		subList, ok := df[subKey].([]interface{})
+		if !ok || len(subList) == 0 || subList[0] == nil {
+			continue
+		}
+		subMap, ok := subList[0].(map[string]interface{})
+		if !ok {
+			continue
+		}
+		if enabled, ok := subMap["enabled"].(bool); ok && enabled {
+			return true
+		}
+	}
+	return false
+}
+
 // Whether the backend is a global or regional NEG
 func isNegBackend(backend map[string]interface{}) bool {
 	backendGroup, ok := backend["group"]
