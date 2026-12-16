@@ -7,6 +7,8 @@ import (
 
 	"github.com/GoogleCloudPlatform/magic-modules/tools/diff-processor/diff"
 	"github.com/GoogleCloudPlatform/magic-modules/tools/test-reader/reader"
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 )
 
@@ -207,6 +209,7 @@ func getExhaustiveTargetFields(
 type stepBlockRecord struct {
 	testName   string
 	stepIndex  int // 1-based step number
+	step       reader.Step
 	block      reader.Block
 	planChecks *reader.StepPlanChecks
 }
@@ -255,6 +258,7 @@ func evaluateResourceTests(
 				rec := stepBlockRecord{
 					testName:   test.Name,
 					stepIndex:  stepIdx + 1,
+					step:       step,
 					block:      block,
 					planChecks: stepPlanChecksAt(test.PlanChecks, stepIdx),
 				}
@@ -296,7 +300,7 @@ func evaluateResourceTests(
 						st := targetFields[fieldPath]
 						prevPresent := isFieldPresent(prev.block, fieldPath)
 						currPresent := isFieldPresent(curr.block, fieldPath)
-						if st.Modify.Status != StatusExempt && isModifiedInUpdateStep(prev.block, curr.block, prevPresent, currPresent, fieldPath, fullSchema) {
+						if st.Modify.Status != StatusExempt && isModifiedInUpdateStep(prev, curr, prevPresent, currPresent, fieldPath, fullSchema) {
 							skippedModify = append(skippedModify, fieldPath)
 						}
 						if st.Unset.Status != StatusExempt && !omissionUnset[fieldPath] && prevPresent && !currPresent && isParentOrSoleChildAncestorPresent(curr.block, fieldPath, fullSchema) {
@@ -321,7 +325,7 @@ func evaluateResourceTests(
 					currPresent := isFieldPresent(curr.block, fieldPath)
 
 					// Check MODIFY.
-					if st.Modify.Status == StatusMissing && isModifiedInUpdateStep(prev.block, curr.block, prevPresent, currPresent, fieldPath, fullSchema) {
+					if st.Modify.Status == StatusMissing && isModifiedInUpdateStep(prev, curr, prevPresent, currPresent, fieldPath, fullSchema) {
 						st.Modify = TransitionResult{
 							Status:    StatusCovered,
 							CoveredBy: transitionLabel,
@@ -537,10 +541,11 @@ func isOwnResourceTest(testName, resourceName string) bool {
 }
 
 // getFieldTreeValue returns a deterministic snapshot of all non-null values at
-// or beneath fieldPath so step-to-step comparisons can detect modifications at
-// any nesting depth. A present block with no non-null children (either `bar {}`
-// or `bar { foo = null }`) normalizes to `fieldPath + "={}\n"`.
-func getFieldTreeValue(block reader.Block, fieldPath string) string {
+// or beneath fieldPath (including any same-step `data.<type>.<label>` blocks
+// referenced by those expressions) so step-to-step comparisons can detect
+// modifications at any nesting depth. A present block with no non-null children
+// (either `bar {}` or `bar { foo = null }`) normalizes to `fieldPath + "={}\n"`.
+func getFieldTreeValue(step reader.Step, block reader.Block, fieldPath string) string {
 	prefix := fieldPath + "."
 	var keys []string
 	vals := make(map[string]string)
@@ -560,14 +565,141 @@ func getFieldTreeValue(block reader.Block, fieldPath string) string {
 	}
 	sort.Strings(keys)
 	var b strings.Builder
+	exprs := make([]string, 0, len(keys))
 	for _, k := range keys {
 		fmt.Fprintf(&b, "%s=%s\n", k, vals[k])
+		exprs = append(exprs, vals[k])
 	}
+	appendReferencedDataSnapshots(&b, step, exprs)
 	return b.String()
 }
 
-func isFieldModified(prevBlock, currBlock reader.Block, fieldPath string) bool {
-	return getFieldTreeValue(prevBlock, fieldPath) != getFieldTreeValue(currBlock, fieldPath)
+type dataBlockRef struct {
+	dataType string
+	label    string
+}
+
+var dataBlockMetaArgs = map[string]bool{
+	"depends_on": true,
+	"provider":   true,
+}
+
+func appendReferencedDataSnapshots(b *strings.Builder, step reader.Step, exprs []string) {
+	if len(step) == 0 || len(exprs) == 0 {
+		return
+	}
+	dataBlocks := step[reader.DataBlock]
+	if len(dataBlocks) == 0 {
+		return
+	}
+
+	var queue []dataBlockRef
+	visited := make(map[dataBlockRef]bool)
+	enqueue := func(refs []dataBlockRef) {
+		for _, ref := range refs {
+			if !visited[ref] {
+				visited[ref] = true
+				queue = append(queue, ref)
+			}
+		}
+	}
+
+	for _, expr := range exprs {
+		enqueue(extractDataBlockRefs(expr))
+	}
+
+	type resolvedDataBlock struct {
+		ref   dataBlockRef
+		keys  []string
+		vals  map[string]string
+		empty bool
+	}
+	var resolved []resolvedDataBlock
+
+	for len(queue) > 0 {
+		ref := queue[0]
+		queue = queue[1:]
+
+		typeBlocks, ok := dataBlocks[ref.dataType]
+		if !ok {
+			continue
+		}
+		dataBlock, ok := typeBlocks[ref.label]
+		if !ok {
+			continue
+		}
+
+		var keys []string
+		vals := make(map[string]string)
+		for k, v := range dataBlock {
+			if dataBlockMetaArgs[k] {
+				continue
+			}
+			if nv, ok := nonNullValue(v); ok {
+				keys = append(keys, k)
+				vals[k] = nv
+				enqueue(extractDataBlockRefs(nv))
+			}
+		}
+		sort.Strings(keys)
+		resolved = append(resolved, resolvedDataBlock{
+			ref:   ref,
+			keys:  keys,
+			vals:  vals,
+			empty: len(keys) == 0,
+		})
+	}
+
+	sort.Slice(resolved, func(i, j int) bool {
+		if resolved[i].ref.dataType != resolved[j].ref.dataType {
+			return resolved[i].ref.dataType < resolved[j].ref.dataType
+		}
+		return resolved[i].ref.label < resolved[j].ref.label
+	})
+
+	for _, item := range resolved {
+		prefix := fmt.Sprintf("@data.%s.%s", item.ref.dataType, item.ref.label)
+		if item.empty {
+			fmt.Fprintf(b, "%s={}\n", prefix)
+			continue
+		}
+		for _, k := range item.keys {
+			fmt.Fprintf(b, "%s.%s=%s\n", prefix, k, item.vals[k])
+		}
+	}
+}
+
+func extractDataBlockRefs(exprStr string) []dataBlockRef {
+	var refs []dataBlockRef
+	for _, part := range strings.Split(exprStr, "\x00") {
+		part = strings.TrimSpace(part)
+		if part == "" || !strings.Contains(part, "data") {
+			continue
+		}
+		expr, diags := hclsyntax.ParseExpression([]byte(part), "", hcl.Pos{Line: 1, Column: 1})
+		if diags.HasErrors() || expr == nil {
+			continue
+		}
+		for _, tr := range expr.Variables() {
+			if len(tr) < 3 {
+				continue
+			}
+			root, ok0 := tr[0].(hcl.TraverseRoot)
+			typeAttr, ok1 := tr[1].(hcl.TraverseAttr)
+			labelAttr, ok2 := tr[2].(hcl.TraverseAttr)
+			if ok0 && ok1 && ok2 && root.Name == "data" {
+				refs = append(refs, dataBlockRef{
+					dataType: typeAttr.Name,
+					label:    labelAttr.Name,
+				})
+			}
+		}
+	}
+	return refs
+}
+
+func isFieldModified(prev, curr stepBlockRecord, fieldPath string) bool {
+	return getFieldTreeValue(prev.step, prev.block, fieldPath) != getFieldTreeValue(curr.step, curr.block, fieldPath)
 }
 
 // isModifiedInUpdateStep reports whether an in-place update step modifies
@@ -577,17 +709,17 @@ func isFieldModified(prevBlock, currBlock reader.Block, fieldPath string) bool {
 // sole present value) and therefore satisfy MODIFY via an in-place
 // absent -> present transition.
 func isModifiedInUpdateStep(
-	prevBlock, currBlock reader.Block,
+	prev, curr stepBlockRecord,
 	prevPresent, currPresent bool,
 	fieldPath string,
 	fullSchema map[string]*schema.Schema,
 ) bool {
 	if prevPresent && currPresent {
-		return isFieldModified(prevBlock, currBlock, fieldPath)
+		return isFieldModified(prev, curr, fieldPath)
 	}
 	if !prevPresent && currPresent &&
 		(isSingleValueEnum(fullSchema[fieldPath]) || isEmptySingleItemBlock(fieldPath, fullSchema[fieldPath], fullSchema)) {
-		return isParentOrSoleChildAncestorPresent(prevBlock, fieldPath, fullSchema)
+		return isParentOrSoleChildAncestorPresent(prev.block, fieldPath, fullSchema)
 	}
 	return false
 }

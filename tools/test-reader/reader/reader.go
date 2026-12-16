@@ -849,7 +849,7 @@ func readConfigStr(configStr string) (Step, error) {
 		if err != nil {
 			errs = append(errs, err)
 		}
-		if blockType == ResourceBlock {
+		if blockType == ResourceBlock || blockType == DataBlock {
 			blockConfig = flattenBlockWithEmptyBlocks(blockConfig, "")
 		} else {
 			blockConfig = flattenBlock(blockConfig, "")
