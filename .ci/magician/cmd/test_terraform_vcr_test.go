@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
@@ -1090,6 +1091,179 @@ func TestHasVCRDiffs(t *testing.T) {
 				pullRequestComments: []github.PullRequestComment{{ID: 456, Body: tc.diffCommentBody}},
 			}
 			assert.Equal(t, tc.want, hasVCRDiffs(sb.Dir, gh, sb.Runner))
+		})
+	}
+}
+
+func TestExecTestTerraformVCR_RunParallelTargetedPackages(t *testing.T) {
+	const (
+		pkgRoot    = "github.com/hashicorp/terraform-provider-google-beta"
+		pkgCompute = "github.com/hashicorp/terraform-provider-google-beta/google-beta/services/compute"
+		pkgStorage = "github.com/hashicorp/terraform-provider-google-beta/google-beta/services/storage"
+		pkgVertex  = "github.com/hashicorp/terraform-provider-google-beta/google-beta/services/vertexai"
+	)
+
+	cases := map[string]struct {
+		diffFiles         []string
+		wantGoListCalls   int
+		wantStep1Services []string
+		wantSubtestInStep bool
+	}{
+		"runFullVCR true targets only owning packages in recording and replaying-after-recording": {
+			diffFiles:         []string{"google-beta/provider/provider.go"},
+			wantGoListCalls:   1,
+			wantStep1Services: []string{"All service packages are affected"},
+			wantSubtestInStep: true,
+		},
+		"runFullVCR false with multiple services targets only owning packages and preserves subtests": {
+			diffFiles: []string{
+				"google-beta/services/compute/resource_compute_instance.go",
+				"google-beta/services/vertexai/resource_vertex_ai_endpoint.go",
+			},
+			wantGoListCalls:   0,
+			wantStep1Services: []string{"* compute", "* vertexai"},
+			wantSubtestInStep: true,
+		},
+	}
+
+	for tn, tc := range cases {
+		t.Run(tn, func(t *testing.T) {
+			sb := newSandbox(t)
+			sb.RequireAllowlist()
+			writeScript := func(name, script string) {
+				if err := os.WriteFile(filepath.Join(sb.Dir, name), []byte(script), 0755); err != nil {
+					t.Fatalf("Failed to write fake %s: %v", name, err)
+				}
+			}
+
+			var diffLines strings.Builder
+			for _, f := range tc.diffFiles {
+				fmt.Fprintf(&diffLines, "      echo %q\n", f)
+			}
+			writeScript("git", fmt.Sprintf(`#!/bin/bash
+case "$1" in
+  clone) mkdir -p "${@: -1}" ;;
+  diff)
+    if [[ " $* " == *" --name-only "* ]]; then
+%s    fi
+    ;;
+esac
+exit 0`, diffLines.String()))
+			writeScript("gcloud", "#!/bin/bash\nexit 0")
+
+			// Log every go list / go test invocation so we can assert non-Cartesian counts.
+			goLogFile := filepath.Join(sb.Dir, "go_calls.log")
+			writeScript("go", fmt.Sprintf(`#!/bin/bash
+LOG_FILE=%q
+if [ "$1" = "list" ]; then
+  echo "LIST" >> "$LOG_FILE"
+  printf '%%s\n' %q %q %q %q
+  exit 0
+fi
+if [ "$1" = "test" ]; then
+  RUN_ARG=""
+  for arg in "$@"; do
+    case "$arg" in
+      -run=*) RUN_ARG="$arg" ;;
+    esac
+  done
+  if [ "$RUN_ARG" = "-run=TestAcc" ]; then
+    echo "REPLAY_FULL" >> "$LOG_FILE"
+    printf '?   \t%%s\t[no test files]\n' %q
+    printf '=== RUN   TestAccStorageBucket_basic\n--- PASS: TestAccStorageBucket_basic (1.00s)\nPASS\nok  \t%%s\t1.01s\n' %q
+    printf '=== RUN   TestAccComputeInstance_basic\n--- FAIL: TestAccComputeInstance_basic (1.00s)\nFAIL\nFAIL\t%%s\t1.02s\n' %q
+    printf '=== RUN   TestAccVertexAiEndpoint\n--- FAIL: TestAccVertexAiEndpoint (2.00s)\n    --- PASS: TestAccVertexAiEndpoint/step1 (1.00s)\n    --- FAIL: TestAccVertexAiEndpoint/step2 (1.00s)\nFAIL\nFAIL\t%%s\t2.03s\n' %q
+    exit 1
+  fi
+  PKG="$2"
+  echo "${VCR_MODE}|${PKG}|${RUN_ARG}" >> "$LOG_FILE"
+  TEST_NAME="${RUN_ARG#-run=}"
+  TEST_NAME="${TEST_NAME%%\$}"
+  if [ "$TEST_NAME" = "TestAccVertexAiEndpoint" ]; then
+    printf '=== RUN   TestAccVertexAiEndpoint\n--- PASS: TestAccVertexAiEndpoint (1.00s)\n    --- PASS: TestAccVertexAiEndpoint/step1 (0.50s)\n    --- PASS: TestAccVertexAiEndpoint/step2 (0.50s)\nPASS\nok  \t%%s\t1.01s\n' "$PKG"
+  else
+    printf '=== RUN   %%s\n--- PASS: %%s (1.00s)\nPASS\nok  \t%%s\t1.01s\n' "$TEST_NAME" "$TEST_NAME" "$PKG"
+  fi
+  exit 0
+fi
+exit 0`, goLogFile, pkgRoot, pkgCompute, pkgStorage, pkgVertex, pkgRoot, pkgStorage, pkgCompute, pkgVertex))
+
+			sb.Runner.WriteFile("diff_comment_id.txt", "456")
+			gh := &mockGithub{
+				calledMethods:       make(map[string][][]any),
+				pullRequest:         github.PullRequest{HeadSha: "mm-sha"},
+				pullRequestComments: []github.PullRequestComment{{ID: 456, Body: "Diff report"}},
+			}
+			ctlr := source.NewController(filepath.Join(sb.Dir, "gopath"), "modular-magician", "token", sb.Runner)
+			vt, err := vcr.NewTester(map[string]string{"SA_KEY": "sa_key"}, "ci-vcr-cassettes", "ci-vcr-logs", sb.Runner.(vcr.ExecRunner), false)
+			if err != nil {
+				t.Fatalf("Failed to create VCR tester: %v", err)
+			}
+
+			err = execTestTerraformVCR("123", "mm-sha", "build-1", "project-1", "22", "main", sb.Dir, gh, sb.Runner, ctlr, vt, &fakeGCS{objects: map[string][]byte{}})
+			assert.NoError(t, err)
+
+			rawLog, err := os.ReadFile(goLogFile)
+			if err != nil {
+				t.Fatalf("Failed to read go_calls.log: %v", err)
+			}
+			var listCalls int
+			var recordingCalls, replayAfterRecCalls []string
+			for _, line := range strings.Split(strings.TrimSpace(string(rawLog)), "\n") {
+				switch {
+				case line == "LIST":
+					listCalls++
+				case strings.HasPrefix(line, "RECORDING|"):
+					recordingCalls = append(recordingCalls, line)
+				case strings.HasPrefix(line, "REPLAYING|"):
+					replayAfterRecCalls = append(replayAfterRecCalls, line)
+				}
+			}
+			sort.Strings(recordingCalls)
+			sort.Strings(replayAfterRecCalls)
+
+			assert.Equal(t, tc.wantGoListCalls, listCalls, "go list ./... call count")
+			assert.Equal(t, []string{
+				"RECORDING|" + pkgCompute + "|-run=TestAccComputeInstance_basic$",
+				"RECORDING|" + pkgVertex + "|-run=TestAccVertexAiEndpoint$",
+			}, recordingCalls)
+			assert.Equal(t, []string{
+				"REPLAYING|" + pkgCompute + "|-run=TestAccComputeInstance_basic$",
+				"REPLAYING|" + pkgVertex + "|-run=TestAccVertexAiEndpoint$",
+			}, replayAfterRecCalls)
+
+			// Verify per-test build logs exist and have no [no tests to run] noise.
+			for _, tcLog := range []string{
+				filepath.Join(sb.Dir, "testlogs", "recording_build", "TestAccComputeInstance_basic_recording_test.log"),
+				filepath.Join(sb.Dir, "testlogs", "recording_build", "TestAccVertexAiEndpoint_recording_test.log"),
+				filepath.Join(sb.Dir, "testlogs", "replaying_build", "TestAccComputeInstance_basic_replaying_test.log"),
+				filepath.Join(sb.Dir, "testlogs", "replaying_build", "TestAccVertexAiEndpoint_replaying_test.log"),
+			} {
+				content, readErr := os.ReadFile(tcLog)
+				assert.NoError(t, readErr, "expected log file %s", tcLog)
+				assert.NotContains(t, string(content), "[no tests to run]")
+			}
+
+			// Verify Step 1 and Step 2 comments and final success build status.
+			if assert.Len(t, gh.calledMethods["UpdateComment"], 2) {
+				step1Comment := gh.calledMethods["UpdateComment"][0][1].(string)
+				step2Comment := gh.calledMethods["UpdateComment"][1][1].(string)
+				for _, wantSvc := range tc.wantStep1Services {
+					assert.Contains(t, step1Comment, wantSvc)
+				}
+				if tc.wantSubtestInStep {
+					assert.Contains(t, step1Comment, "TestAccVertexAiEndpoint__step2")
+				}
+				assert.Contains(t, step2Comment, "TestAccComputeInstance_basic")
+				assert.Contains(t, step2Comment, "TestAccVertexAiEndpoint/step1")
+				assert.Contains(t, step2Comment, "TestAccVertexAiEndpoint/step2")
+				assert.Contains(t, step2Comment, "All tests passed!")
+			}
+			var statuses []string
+			for _, call := range gh.calledMethods["PostBuildStatus"] {
+				statuses = append(statuses, call[2].(string))
+			}
+			assert.Equal(t, []string{"pending", "success"}, statuses)
 		})
 	}
 }

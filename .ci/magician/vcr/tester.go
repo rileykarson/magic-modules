@@ -25,6 +25,9 @@ type Result struct {
 	FailedSubtests  []string
 	Panics          []string
 	BuildFailures   []string
+	// TestPackages maps each top-level test name to its Go package import path
+	// when reported by `go test` package summary lines.
+	TestPackages map[string]string
 }
 
 type Mode int
@@ -84,6 +87,10 @@ var subtestResultsExpression = regexp.MustCompile(`(?m:^    --- (PASS|FAIL|SKIP)
 var testPanicExpression = regexp.MustCompile(`(?m:^panic: .*)`)
 
 var buildFailedExpression = regexp.MustCompile(`FAIL\s+(\S+)\s+\[build failed\]`)
+
+var packageResultExpression = regexp.MustCompile(`^(?:ok\s*\t|FAIL\t)(\S+)\t`)
+
+var packageBoundaryExpression = regexp.MustCompile(`^(?:\?\s*\t|FAIL\t)\S+(?:\t| \[)`)
 
 var featureBranchExpression = regexp.MustCompile(`^FEATURE-BRANCH-[a-zA-Z0-9._-]+$`)
 
@@ -217,10 +224,14 @@ func (vt *Tester) LogPath(mode Mode, version provider.Version) string {
 }
 
 type RunOptions struct {
-	Mode             Mode
-	Version          provider.Version
-	TestDirs         []string
-	Tests            []string
+	Mode     Mode
+	Version  provider.Version
+	TestDirs []string
+	Tests    []string
+	// TestPackages optionally maps a test name to its owning Go package so
+	// RunParallel runs `go test` only for that package instead of every package
+	// in TestDirs. Tests absent from TestPackages fall back to TestDirs.
+	TestPackages     map[string]string
 	UploadBranchName string
 }
 
@@ -338,6 +349,11 @@ func (vt *Tester) Run(opt RunOptions) (Result, error) {
 	return collectResult(output), testErr
 }
 
+type testJob struct {
+	dir  string
+	test string
+}
+
 func (vt *Tester) RunParallel(opt RunOptions) (Result, error) {
 	logPath, err := vt.makeLogPath(opt.Mode, opt.Version)
 	if err != nil {
@@ -353,11 +369,28 @@ func (vt *Tester) RunParallel(opt RunOptions) (Result, error) {
 	if err := vt.rnr.PushDir(repoPath); err != nil {
 		return Result{}, err
 	}
-	if len(opt.TestDirs) == 0 {
-		var err error
-		opt.TestDirs, err = vt.googleTestDirectory()
-		if err != nil {
-			return Result{}, err
+	var jobs []testJob
+	var fallbackDirs []string
+	fallbackLoaded := false
+	for _, test := range opt.Tests {
+		if pkg := opt.TestPackages[test]; pkg != "" {
+			jobs = append(jobs, testJob{dir: pkg, test: test})
+			continue
+		}
+		if !fallbackLoaded {
+			fallbackLoaded = true
+			if len(opt.TestDirs) > 0 {
+				fallbackDirs = opt.TestDirs
+			} else {
+				var err error
+				fallbackDirs, err = vt.googleTestDirectory()
+				if err != nil {
+					return Result{}, err
+				}
+			}
+		}
+		for _, testDir := range fallbackDirs {
+			jobs = append(jobs, testJob{dir: testDir, test: test})
 		}
 	}
 
@@ -392,15 +425,14 @@ func (vt *Tester) RunParallel(opt RunOptions) (Result, error) {
 	}
 
 	running := make(chan struct{}, parallelJobs)
-	outputs := make(chan string, len(opt.TestDirs)*len(opt.Tests))
+	outputs := make(chan string, len(jobs))
 	wg := &sync.WaitGroup{}
-	wg.Add(len(opt.TestDirs) * len(opt.Tests))
-	errs := make(chan error, len(opt.TestDirs)*len(opt.Tests)*2)
-	for _, testDir := range opt.TestDirs {
-		for _, test := range opt.Tests {
-			running <- struct{}{}
-			go vt.runInParallel(opt.Mode, opt.Version, testDir, test, logPath, cassettePath, running, wg, outputs, errs)
-		}
+	wg.Add(len(jobs))
+	errs := make(chan error, len(jobs)*2)
+	var logMu sync.Mutex
+	for _, job := range jobs {
+		running <- struct{}{}
+		go vt.runInParallel(opt.Mode, opt.Version, job.dir, job.test, logPath, cassettePath, running, wg, &logMu, outputs, errs)
 	}
 
 	wg.Wait()
@@ -412,10 +444,19 @@ func (vt *Tester) RunParallel(opt RunOptions) (Result, error) {
 	if err := vt.rnr.PopDir(); err != nil {
 		return Result{}, err
 	}
-	var output string
+	var outputBuilder strings.Builder
+	endsWithNewline := false
 	for otpt := range outputs {
-		output += otpt
+		if otpt == "" {
+			continue
+		}
+		if outputBuilder.Len() > 0 && !endsWithNewline {
+			outputBuilder.WriteByte('\n')
+		}
+		outputBuilder.WriteString(otpt)
+		endsWithNewline = strings.HasSuffix(otpt, "\n")
 	}
+	output := outputBuilder.String()
 	logFileName := filepath.Join(vt.baseDir, "testlogs", fmt.Sprintf("%s_test.log", opt.Mode.Lower()))
 	if err := vt.rnr.WriteFile(logFileName, output); err != nil {
 		return Result{}, err
@@ -430,7 +471,7 @@ func (vt *Tester) RunParallel(opt RunOptions) (Result, error) {
 	return collectResult(output), testErr
 }
 
-func (vt *Tester) runInParallel(mode Mode, version provider.Version, testDir, test, logPath, cassettePath string, running <-chan struct{}, wg *sync.WaitGroup, outputs chan<- string, errs chan<- error) {
+func (vt *Tester) runInParallel(mode Mode, version provider.Version, testDir, test, logPath, cassettePath string, running <-chan struct{}, wg *sync.WaitGroup, logMu *sync.Mutex, outputs chan<- string, errs chan<- error) {
 	args := []string{
 		"test",
 		testDir,
@@ -473,12 +514,15 @@ func (vt *Tester) runInParallel(mode Mode, version provider.Version, testDir, te
 	logFileName := filepath.Join(vt.baseDir, "testlogs", mode.Lower()+"_build", fmt.Sprintf("%s_%s_test.log", test, mode.Lower()))
 	// Write output (or error) to test log.
 	// Append to existing log file.
+	logMu.Lock()
 	previousLog, _ := vt.rnr.ReadFile(logFileName)
 	if previousLog != "" {
 		output = previousLog + "\n" + output
 	}
-	if err := vt.rnr.WriteFile(logFileName, output); err != nil {
-		errs <- fmt.Errorf("error writing log: %v, test output: %v", err, output)
+	writeErr := vt.rnr.WriteFile(logFileName, output)
+	logMu.Unlock()
+	if writeErr != nil {
+		errs <- fmt.Errorf("error writing log: %v, test output: %v", writeErr, output)
 	}
 	<-running
 	wg.Done()
@@ -684,6 +728,10 @@ func (vt *Tester) googleTestDirectory() ([]string, error) {
 		return nil, err
 	} else {
 		for _, dir := range strings.Split(allPackages, "\n") {
+			dir = strings.TrimSpace(dir)
+			if dir == "" {
+				continue
+			}
 			if !strings.Contains(dir, "github.com/hashicorp/terraform-provider-google-beta/scripts") {
 				testDirs = append(testDirs, dir)
 			}
@@ -714,40 +762,57 @@ func (vt *Tester) printLogs(logPath string) {
 }
 
 func collectResult(output string) Result {
-	matches := testResultsExpression.FindAllStringSubmatch(output, -1)
 	resultSets := make(map[string]map[string]struct{}, 4)
-	for _, submatches := range matches {
-		if len(submatches) != 3 {
-			fmt.Printf("Warning: unexpected regex match found in test output: %v", submatches)
-			continue
-		}
-		if _, ok := resultSets[submatches[1]]; !ok {
-			resultSets[submatches[1]] = make(map[string]struct{})
-		}
-		resultSets[submatches[1]][submatches[2]] = struct{}{}
-	}
-	matches = subtestResultsExpression.FindAllStringSubmatch(output, -1)
 	subtestResultSets := make(map[string]map[string]struct{}, 4)
-	for _, submatches := range matches {
-		if len(submatches) != 4 {
-			fmt.Printf("Warning: unexpected regex match found in test output: %v", submatches)
+	results := make(map[string][]string, 5)
+	var testPackages map[string]string
+	var pendingTests []string
+
+	for line := range strings.SplitSeq(output, "\n") {
+		line = strings.TrimRight(line, "\r")
+
+		if submatches := testResultsExpression.FindStringSubmatch(line); len(submatches) == 3 {
+			if _, ok := resultSets[submatches[1]]; !ok {
+				resultSets[submatches[1]] = make(map[string]struct{})
+			}
+			resultSets[submatches[1]][submatches[2]] = struct{}{}
+			pendingTests = append(pendingTests, submatches[2])
 			continue
 		}
-		if _, ok := subtestResultSets[submatches[1]]; !ok {
-			subtestResultSets[submatches[1]] = make(map[string]struct{})
+		if submatches := subtestResultsExpression.FindStringSubmatch(line); len(submatches) == 4 {
+			if _, ok := subtestResultSets[submatches[1]]; !ok {
+				subtestResultSets[submatches[1]] = make(map[string]struct{})
+			}
+			subtestResultSets[submatches[1]][fmt.Sprintf("%s__%s", submatches[2], submatches[3])] = struct{}{}
+			continue
 		}
-		subtestResultSets[submatches[1]][fmt.Sprintf("%s__%s", submatches[2], submatches[3])] = struct{}{}
-	}
-	results := make(map[string][]string, 5)
-	results["PANIC"] = testPanicExpression.FindAllString(output, -1)
-	sort.Strings(results["PANIC"])
-
-	buildFailuresMatches := buildFailedExpression.FindAllStringSubmatch(output, -1)
-	for _, submatches := range buildFailuresMatches {
-		if len(submatches) == 2 {
+		if m := testPanicExpression.FindString(line); m != "" {
+			results["PANIC"] = append(results["PANIC"], m)
+			continue
+		}
+		if submatches := buildFailedExpression.FindStringSubmatch(line); len(submatches) == 2 {
 			results["BUILD_FAILURE"] = append(results["BUILD_FAILURE"], filepath.Base(submatches[1]))
+			pendingTests = nil
+			continue
+		}
+		if submatches := packageResultExpression.FindStringSubmatch(line); len(submatches) == 2 {
+			if len(pendingTests) > 0 && !strings.Contains(line, "[no tests to run]") {
+				if testPackages == nil {
+					testPackages = make(map[string]string)
+				}
+				for _, t := range pendingTests {
+					testPackages[t] = submatches[1]
+				}
+			}
+			pendingTests = nil
+			continue
+		}
+		if packageBoundaryExpression.MatchString(line) {
+			pendingTests = nil
 		}
 	}
+
+	sort.Strings(results["PANIC"])
 	sort.Strings(results["BUILD_FAILURE"])
 
 	subtestResults := make(map[string][]string, 3)
@@ -770,5 +835,6 @@ func collectResult(output string) Result {
 		SkippedSubtests: subtestResults["SKIP"],
 		Panics:          results["PANIC"],
 		BuildFailures:   results["BUILD_FAILURE"],
+		TestPackages:    testPackages,
 	}
 }

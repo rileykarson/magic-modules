@@ -179,6 +179,7 @@ func execVCRCassetteUpdate(buildID, today string, rnr ExecRunner, ctlr *source.C
 			Mode:             vcr.Recording,
 			Version:          provider.Beta,
 			Tests:            replayingResult.FailedTests,
+			TestPackages:     replayingResult.TestPackages,
 			UploadBranchName: "main",
 		})
 

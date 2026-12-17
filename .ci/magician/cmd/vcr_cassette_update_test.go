@@ -460,3 +460,76 @@ func TestExecVCRCassetteUpdate_BuildFailure(t *testing.T) {
 		t.Errorf("Unexpected error message: %v", err)
 	}
 }
+
+func TestExecVCRCassetteUpdate_TargetsOwningPackage(t *testing.T) {
+	const (
+		pkgCompute   = "github.com/hashicorp/terraform-provider-google-beta/google-beta/services/compute"
+		pkgContainer = "github.com/hashicorp/terraform-provider-google-beta/google-beta/services/container"
+		pkgStorage   = "github.com/hashicorp/terraform-provider-google-beta/google-beta/services/storage"
+	)
+
+	sb := newSandbox(t)
+	sb.RequireAllowlist()
+
+	sb.Runner.WriteFile("gcloud", "#!/bin/bash\nexit 0\n")
+	sb.Runner.MustRun("chmod", []string{"+x", "gcloud"}, nil)
+
+	sb.Runner.WriteFile("git", `#!/bin/bash
+if [ "$1" = "clone" ]; then
+  mkdir -p "$3"
+  exit 0
+fi
+exec /usr/bin/git "$@"`)
+	sb.Runner.MustRun("chmod", []string{"+x", "git"}, nil)
+
+	goLogFile := sb.Dir + "/go_calls.log"
+	fakeGo := fmt.Sprintf(`#!/bin/bash
+LOG_FILE=%q
+if [ "$1" = "list" ]; then
+  echo "LIST" >> "$LOG_FILE"
+  printf '%%s\n' %q %q %q
+  exit 0
+elif [ "$1" = "test" ]; then
+  if [ "$VCR_MODE" = "REPLAYING" ]; then
+    printf '=== RUN   TestAccComputeInstance_basic\n--- PASS: TestAccComputeInstance_basic (1.00s)\nPASS\nok  \t%%s\t1.01s\n' %q
+    printf '=== RUN   TestAccContainerNodePool_basic\n--- FAIL: TestAccContainerNodePool_basic (2.00s)\nFAIL\nFAIL\t%%s\t2.01s\n' %q
+    printf 'testing: warning: no tests to run\nPASS\nok  \t%%s\t0.01s [no tests to run]\n' %q
+    exit 1
+  elif [ "$VCR_MODE" = "RECORDING" ]; then
+    RUN_ARG=""
+    for arg in "$@"; do
+      case "$arg" in
+        -run=*) RUN_ARG="$arg" ;;
+      esac
+    done
+    echo "RECORDING|$2|$RUN_ARG" >> "$LOG_FILE"
+    printf '=== RUN   TestAccContainerNodePool_basic\n--- PASS: TestAccContainerNodePool_basic (2.00s)\nPASS\nok  \t%%s\t2.01s\n' "$2"
+    exit 0
+  fi
+fi`, goLogFile, pkgCompute, pkgContainer, pkgStorage, pkgCompute, pkgContainer, pkgStorage)
+	sb.Runner.WriteFile("go", fakeGo)
+	sb.Runner.MustRun("chmod", []string{"+x", "go"}, nil)
+
+	ctlr := source.NewController("gopath", "hashicorp", "token", sb.Runner)
+	vt, err := vcr.NewTester(map[string]string{"SA_KEY": "sa_key"}, "ci-vcr-cassettes", "", sb.Runner.(vcr.ExecRunner), false)
+	if err != nil {
+		t.Fatalf("Failed to create new tester: %v", err)
+	}
+
+	if err := execVCRCassetteUpdate("buildID", "2024-07-08", sb.Runner, ctlr, vt); err != nil {
+		t.Fatalf("execVCRCassetteUpdate returned error: %v", err)
+	}
+
+	rawLog, err := os.ReadFile(goLogFile)
+	if err != nil {
+		t.Fatalf("Failed to read go_calls.log: %v", err)
+	}
+	wantLines := []string{
+		"LIST",
+		"RECORDING|" + pkgContainer + "|-run=TestAccContainerNodePool_basic$",
+	}
+	gotLines := strings.Split(strings.TrimSpace(string(rawLog)), "\n")
+	if diff := cmp.Diff(wantLines, gotLines); diff != "" {
+		t.Errorf("go calls diff (-want +got):\n%s", diff)
+	}
+}
