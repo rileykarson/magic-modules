@@ -339,7 +339,7 @@ func (vt *Tester) Run(opt RunOptions) (Result, error) {
 	res, humanLog := parseTestJSON(output)
 	logOutput := humanLog
 	if testErr != nil {
-		stderr := extractStderr(testErr)
+		stderr := extractStderr(output, testErr)
 		if logOutput == "" {
 			logOutput = fmt.Sprintf("Error %s tests:\n%v", opt.Mode.Lower(), testErr)
 		} else if strings.TrimSpace(stderr) != "" {
@@ -562,7 +562,7 @@ func (vt *Tester) RunParallel(opt RunOptions) (Result, error) {
 func (vt *Tester) runCompiledTest(mode Mode, pkg, pkgDir, binPath, test, logPath, cassettePath string, logMu *sync.Mutex) jobResult {
 	args := []string{
 		"-test.v",
-		"-test.run=^" + test + "$",
+		"-test.run=^" + regexp.QuoteMeta(test) + "$",
 		"-test.parallel=1",
 		"-test.timeout=" + replayingTimeout,
 	}
@@ -587,10 +587,10 @@ func (vt *Tester) runCompiledTest(mode Mode, pkg, pkgDir, binPath, test, logPath
 		env[ev] = val
 	}
 	stdout, testErr := vt.rnr.RunInDir(pkgDir, binPath, args, env)
-	if testErr == nil && strings.Contains(stdout, "testing: warning: no tests to run") {
+	if testErr == nil && (strings.Contains(stdout, "testing: warning: no tests to run") || strings.TrimSpace(stdout) == "PASS") {
 		return jobResult{pkg: pkg, noTestsRun: true}
 	}
-	stderr := extractStderr(testErr)
+	stderr := extractStderr(stdout, testErr)
 	logOutput := stdout
 	if testErr != nil {
 		logOutput = fmt.Sprintf("Error %s tests:\n%v", mode.Lower(), testErr)
@@ -1053,7 +1053,7 @@ func parseTestJSON(output string) (Result, string) {
 			continue
 		}
 		var ev goTestEvent
-		if err := json.Unmarshal([]byte(line), &ev); err != nil {
+		if err := json.Unmarshal([]byte(line), &ev); err != nil || ev.Action == "" {
 			humanLog.WriteString(line)
 			humanLog.WriteByte('\n')
 			if strings.HasPrefix(line, "panic: ") {
@@ -1091,8 +1091,11 @@ func parseTestJSON(output string) (Result, string) {
 			}
 		case "pass", "fail", "skip":
 			if ev.Test != "" {
-				kind := strings.ToUpper(ev.Action)
 				root, sub, isSub := strings.Cut(ev.Test, "/")
+				if !strings.HasPrefix(root, "TestAcc") {
+					continue
+				}
+				kind := strings.ToUpper(ev.Action)
 				if !isSub {
 					if resultSets[kind] == nil {
 						resultSets[kind] = make(map[string]struct{})
@@ -1152,7 +1155,7 @@ func parseTestBinaryOutput(pkg, stdout, stderr string) Result {
 			panics = append(panics, line)
 			continue
 		}
-		if kind, name, ok := parseOutcomeLine(line); ok && !strings.Contains(name, "/") {
+		if kind, name, ok := parseOutcomeLine(line); ok && !strings.Contains(name, "/") && strings.HasPrefix(name, "TestAcc") {
 			if resultSets[kind] == nil {
 				resultSets[kind] = make(map[string]struct{})
 			}
@@ -1167,7 +1170,7 @@ func parseTestBinaryOutput(pkg, stdout, stderr string) Result {
 		}
 		if rest, ok := strings.CutPrefix(line, "    "); ok {
 			if kind, fullName, ok := parseOutcomeLine(rest); ok {
-				if root, sub, isSub := strings.Cut(fullName, "/"); isSub && !strings.Contains(sub, "/") {
+				if root, sub, isSub := strings.Cut(fullName, "/"); isSub && !strings.Contains(sub, "/") && strings.HasPrefix(root, "TestAcc") {
 					if subtestResultSets[kind] == nil {
 						subtestResultSets[kind] = make(map[string]struct{})
 					}
@@ -1199,18 +1202,14 @@ func parseOutcomeLine(line string) (kind, name string, ok bool) {
 	return "", "", false
 }
 
-func extractStderr(err error) string {
+func extractStderr(stdout string, err error) string {
 	if err == nil {
 		return ""
 	}
-	msg := err.Error()
-	if _, stderr, ok := strings.Cut(msg, "\nstderr:\n"); ok {
+	if _, stderr, ok := strings.Cut(err.Error(), "stdout:\n"+stdout+"stderr:\n"); ok {
 		return stderr
 	}
-	if _, stderr, ok := strings.Cut(msg, "stderr:\n"); ok {
-		return stderr
-	}
-	return msg
+	return ""
 }
 
 func buildResult(resultSets, subtestResultSets map[string]map[string]struct{}, panics []string, buildFailureSet map[string]struct{}, testPackages map[string]string) Result {

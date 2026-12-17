@@ -105,8 +105,11 @@ func TestParseTestJSON(t *testing.T) {
 			},
 		},
 		{
-			name: "non-json diagnostic line preserved",
+			name: "non-json diagnostic line and non-test-event json preserved, non-TestAcc filtered",
 			output: "go: downloading example.com/mod v1.0.0\n" +
+				`{"foo":"bar"}` + "\n" +
+				`{"Action":"pass","Package":"` + pkgOne + `","Test":"TestUnitHelper","Elapsed":0.1}` + "\n" +
+				`{"Action":"pass","Package":"` + pkgOne + `","Test":"TestUnitHelper/sub","Elapsed":0.1}` + "\n" +
 				`{"Action":"pass","Package":"` + pkgOne + `","Test":"TestAccOne","Elapsed":0.5}`,
 			expected: Result{
 				PassedTests: []string{"TestAccOne"},
@@ -114,7 +117,10 @@ func TestParseTestJSON(t *testing.T) {
 					"TestAccOne": pkgOne,
 				},
 			},
-			wantLogParts: []string{"go: downloading example.com/mod v1.0.0\n"},
+			wantLogParts: []string{
+				"go: downloading example.com/mod v1.0.0\n",
+				"{\"foo\":\"bar\"}\n",
+			},
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -183,6 +189,18 @@ goroutine 7 [running]:
 				Panics: []string{"panic: test timed out after 360m0s"},
 			},
 		},
+		{
+			name: "non-TestAcc outcomes filtered",
+			stdout: `--- PASS: TestUnitHelper (0.00s)
+    --- PASS: TestUnitHelper/sub (0.00s)
+--- PASS: TestAccReal (0.01s)
+PASS
+`,
+			want: Result{
+				PassedTests:  []string{"TestAccReal"},
+				TestPackages: map[string]string{"TestAccReal": pkg},
+			},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := parseTestBinaryOutput(pkg, tc.stdout, tc.stderr)
@@ -190,6 +208,27 @@ goroutine 7 [running]:
 				t.Errorf("parseTestBinaryOutput() diff (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+func TestExtractStderr(t *testing.T) {
+	stdoutWithLiteralStderr := "line1\nstderr:\npanic: fake inside stdout\nline2\n"
+	realStderr := "panic: real stderr panic\n"
+	err := fmt.Errorf("error running bin: exit status 2\nstdout:\n%sstderr:\n%s", stdoutWithLiteralStderr, realStderr)
+
+	if got := extractStderr(stdoutWithLiteralStderr, err); got != realStderr {
+		t.Errorf("extractStderr() = %q, want %q", got, realStderr)
+	}
+
+	// Empty real stderr even when stdout contains literal "\nstderr:\n".
+	errEmptyStderr := fmt.Errorf("error running go: exit status 1\nstdout:\n%sstderr:\n", stdoutWithLiteralStderr)
+	if got := extractStderr(stdoutWithLiteralStderr, errEmptyStderr); got != "" {
+		t.Errorf("extractStderr() with empty stderr = %q, want empty", got)
+	}
+
+	// Non-ExitError format returns empty string.
+	if got := extractStderr("anything", errors.New("plain error")); got != "" {
+		t.Errorf("extractStderr() on plain error = %q, want empty", got)
 	}
 }
 
@@ -385,13 +424,14 @@ func TestRun_ParsesRawJSONOnNonZeroExit(t *testing.T) {
 			}
 			jsonOut := strings.Join([]string{
 				`{"Action":"start","Package":"` + pkgCompute + `"}`,
-				`{"Action":"output","Package":"` + pkgCompute + `","Test":"TestAccCompute_fail","Output":"=== RUN   TestAccCompute_fail\n--- FAIL: TestAccCompute_fail (1.00s)\n"}`,
+				`{"Action":"output","Package":"` + pkgCompute + `","Test":"TestAccCompute_fail","Output":"=== RUN   TestAccCompute_fail\nstderr:\nembedded marker\n--- FAIL: TestAccCompute_fail (1.00s)\n"}`,
 				`{"Action":"fail","Package":"` + pkgCompute + `","Test":"TestAccCompute_fail","Elapsed":1}`,
 				`{"Action":"output","Package":"` + pkgCompute + `","Output":"FAIL\nFAIL\t` + pkgCompute + `\t1.01s\n"}`,
 				`{"Action":"fail","Package":"` + pkgCompute + `","Elapsed":1.01}`,
 			}, "\n") + "\n"
-			// Mirror exec.Runner wrapping raw stdout + stderr in the error.
-			return jsonOut, fmt.Errorf("error running go: exit status 1\nstdout:\n%sstderr:\n", jsonOut)
+			// Mirror exec.Runner wrapping raw stdout + stderr in the error, with literal "\nstderr:\n" in stdout.
+			jsonOutWithMarker := jsonOut + "stderr:\nnot-real-stderr\n"
+			return jsonOutWithMarker, fmt.Errorf("error running go: exit status 1\nstdout:\n%sstderr:\n", jsonOutWithMarker)
 		},
 	}
 	vt, err := NewTester(map[string]string{}, "ci-vcr-cassettes", "ci-vcr-logs", rnr, false)
@@ -961,6 +1001,39 @@ func TestAccBetaAlwaysPass(t *testing.T) {}
 	}
 	if len(panicRes.Panics) != 1 || !strings.Contains(panicRes.Panics[0], "integration boom") {
 		t.Errorf("expected panic captured from stderr, got %v", panicRes.Panics)
+	}
+
+	// Verify real unmapped fallback across alpha + beta + notests suppresses
+	// real compiled binary "PASS\n" no-tests-to-run output cleanly.
+	env["TRIGGER_PANIC"] = "0"
+	fallbackRes, fallbackErr := vt.RunParallel(RunOptions{
+		Mode:    Recording,
+		Version: provider.Beta,
+		Tests:   []string{"TestAccBetaAlwaysPass"},
+	})
+	if fallbackErr != nil {
+		t.Fatalf("fallback RunParallel(Recording) unexpected error: %v", fallbackErr)
+	}
+	wantFallback := Result{
+		PassedTests:  []string{"TestAccBetaAlwaysPass"},
+		TestPackages: map[string]string{"TestAccBetaAlwaysPass": "example.com/vcrtest/beta"},
+	}
+	if diff := cmp.Diff(wantFallback, fallbackRes); diff != "" {
+		t.Fatalf("fallback RunParallel(Recording) diff (-want +got):\n%s", diff)
+	}
+	fallbackRecLog, err := os.ReadFile(filepath.Join(baseDir, "testlogs", "recording_test.log"))
+	if err != nil {
+		t.Fatalf("reading fallback recording_test.log: %v", err)
+	}
+	if got := strings.Count(string(fallbackRecLog), "PASS\n"); got != 1 {
+		t.Errorf("expected exactly 1 PASS line (alpha no-tests-to-run suppressed), got %d in:\n%s", got, string(fallbackRecLog))
+	}
+	fallbackPerTestLog, err := os.ReadFile(filepath.Join(baseDir, "testlogs", "recording_build", "TestAccBetaAlwaysPass_recording_test.log"))
+	if err != nil {
+		t.Fatalf("reading fallback per-test build log: %v", err)
+	}
+	if got := strings.Count(string(fallbackPerTestLog), "PASS\n"); got != 1 {
+		t.Errorf("expected exactly 1 PASS line in per-test build log, got %d in:\n%s", got, string(fallbackPerTestLog))
 	}
 
 	// Verify Cleanup removes the testbins directory from disk.
