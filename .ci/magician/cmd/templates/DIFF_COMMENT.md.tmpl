@@ -23,7 +23,7 @@ The following breaking change(s) were detected within your pull request.
 
 If you believe this detection to be incorrect please raise the concern with your reviewer.
 If you intend to make this change you will need to wait for a [major release](https://www.terraform.io/plugin/sdkv2/best-practices/versioning#example-major-number-increments) window.
-An `override-breaking-change` label can be added to allow merging.
+An `override-breaking-change` label can be added to allow merging; after adding the label, re-run `downstream-generation-and-test` (or push a new commit) to refresh the `terraform-provider-breaking-change-test` status check.
 {{end}}
 
 {{if gt (len .MissingTests) 0}}
@@ -112,14 +112,14 @@ The following new resources do not have corresponding service labels:
 - {{.}}{{end}}
 
 If you believe this detection to be incorrect please raise the concern with your reviewer. Googlers: This error is safe to ignore once you've completed [go/fix-missing-service-labels](http://goto.google.com/fix-missing-service-labels).
-An `override-missing-service-label` label can be added to allow merging.
+An `override-missing-service-labels` label can be added to allow merging; after adding the label, re-run `downstream-generation-and-test` (or push a new commit) to refresh the `terraform-provider-missing-service-labels` status check.
 {{end}}
 
 {{- if gt (len .MultipleResources) 1 }}
 ## Multiple resources added
 
 This PR adds multiple new resources: {{range $i, $resource := .MultipleResources}}{{ if gt $i 0}}, {{end}}`{{$resource}}`{{end}}. This makes review significantly more difficult. Please split it into multiple PRs, one per resource.
-An `override-multiple-resources` label can be added to allow merging.
+An `override-multiple-resources` label can be added to allow merging; after adding the label, re-run `downstream-generation-and-test` (or push a new commit) to refresh the `terraform-provider-multiple-resources` status check.
 {{end}}
 
 {{- if and (.MissingDocs) (or .MissingDocs.Resource .MissingDocs.DataSource) }}

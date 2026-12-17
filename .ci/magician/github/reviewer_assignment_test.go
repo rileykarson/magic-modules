@@ -17,92 +17,10 @@ package github
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 	"time"
 )
-
-func TestChooseCoreReviewers(t *testing.T) {
-	if len(AvailableReviewers(nil)) < 2 {
-		t.Fatalf("not enough available reviewers (%v) to test (need at least 2)", AvailableReviewers(nil))
-	}
-	firstCoreReviewer := AvailableReviewers(nil)[0]
-	secondCoreReviewer := AvailableReviewers(nil)[1]
-	cases := map[string]struct {
-		RequestedReviewers                               []User
-		PreviousReviewers                                []User
-		ExpectReviewersFromList, ExpectSpecificReviewers []string
-		ExpectPrimaryReviewer                            bool
-	}{
-		"no previous review requests assigns new reviewer from team": {
-			RequestedReviewers:      []User{},
-			PreviousReviewers:       []User{},
-			ExpectReviewersFromList: AvailableReviewers(nil),
-			ExpectPrimaryReviewer:   true,
-		},
-		"requested reviewer from team means that primary reviewer was already selected": {
-			RequestedReviewers:    []User{User{Login: firstCoreReviewer}},
-			PreviousReviewers:     []User{},
-			ExpectPrimaryReviewer: false,
-		},
-		"requested off-team reviewer does not mean that primary reviewer was already selected": {
-			RequestedReviewers:    []User{User{Login: "foobar"}},
-			PreviousReviewers:     []User{},
-			ExpectPrimaryReviewer: true,
-		},
-		"previously involved team member reviewers should have review requested and mean that primary reviewer was already selected": {
-			RequestedReviewers:      []User{},
-			PreviousReviewers:       []User{User{Login: firstCoreReviewer}},
-			ExpectSpecificReviewers: []string{firstCoreReviewer},
-			ExpectPrimaryReviewer:   false,
-		},
-		"previously involved reviewers that are not team members are ignored": {
-			RequestedReviewers:      []User{},
-			PreviousReviewers:       []User{User{Login: "foobar"}},
-			ExpectReviewersFromList: AvailableReviewers(nil),
-			ExpectPrimaryReviewer:   true,
-		},
-		"only previously involved team member reviewers will have review requested": {
-			RequestedReviewers:      []User{},
-			PreviousReviewers:       []User{User{Login: firstCoreReviewer}, User{Login: "foobar"}, User{Login: secondCoreReviewer}},
-			ExpectSpecificReviewers: []string{firstCoreReviewer, secondCoreReviewer},
-			ExpectPrimaryReviewer:   false,
-		},
-		"primary reviewer will not have review requested even if other team members previously reviewed": {
-			RequestedReviewers:      []User{User{Login: secondCoreReviewer}},
-			PreviousReviewers:       []User{User{Login: firstCoreReviewer}},
-			ExpectSpecificReviewers: []string{firstCoreReviewer},
-			ExpectPrimaryReviewer:   false,
-		},
-	}
-
-	for tn, tc := range cases {
-		tc := tc
-		t.Run(tn, func(t *testing.T) {
-			t.Parallel()
-			reviewers, primaryReviewer := ChooseCoreReviewers(tc.RequestedReviewers, tc.PreviousReviewers)
-			if tc.ExpectPrimaryReviewer && primaryReviewer == "" {
-				t.Error("wanted primary reviewer to be returned; got none")
-			}
-			if !tc.ExpectPrimaryReviewer && primaryReviewer != "" {
-				t.Errorf("wanted no primary reviewer; got %s", primaryReviewer)
-			}
-			if len(tc.ExpectReviewersFromList) > 0 {
-				for _, reviewer := range reviewers {
-					if !slices.Contains(tc.ExpectReviewersFromList, reviewer) {
-						t.Errorf("wanted reviewer %s to be in list %v but they were not", reviewer, tc.ExpectReviewersFromList)
-					}
-				}
-			}
-			if len(tc.ExpectSpecificReviewers) > 0 {
-				if !slices.Equal(reviewers, tc.ExpectSpecificReviewers) {
-					t.Errorf("wanted reviewers to be %v; instead got %v", tc.ExpectSpecificReviewers, reviewers)
-				}
-			}
-		})
-	}
-}
 
 func TestFormatReviewerComment(t *testing.T) {
 	cases := map[string]struct {

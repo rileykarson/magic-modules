@@ -29,33 +29,6 @@ var (
 	reviewerAssignmentComment string
 )
 
-// Returns a list of users to request review from, as well as a new primary reviewer if this is the first run.
-func ChooseCoreReviewers(requestedReviewers, previousReviewers []User) (reviewersToRequest []string, newPrimaryReviewer string) {
-	hasPrimaryReviewer := false
-	newPrimaryReviewer = ""
-
-	for _, reviewer := range requestedReviewers {
-		if IsCoreReviewer(reviewer.Login) {
-			hasPrimaryReviewer = true
-			break
-		}
-	}
-
-	for _, reviewer := range previousReviewers {
-		if IsCoreReviewer(reviewer.Login) {
-			hasPrimaryReviewer = true
-			reviewersToRequest = append(reviewersToRequest, reviewer.Login)
-		}
-	}
-
-	if !hasPrimaryReviewer {
-		newPrimaryReviewer = GetRandomReviewer(nil)
-		reviewersToRequest = append(reviewersToRequest, newPrimaryReviewer)
-	}
-
-	return reviewersToRequest, newPrimaryReviewer
-}
-
 func FormatReviewerComment(newPrimaryReviewer string) string {
 	tmpl, err := template.New("REVIEWER_ASSIGNMENT_COMMENT.md").Parse(reviewerAssignmentComment)
 	if err != nil {
