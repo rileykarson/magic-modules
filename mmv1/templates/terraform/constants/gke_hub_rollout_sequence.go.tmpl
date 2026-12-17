@@ -62,173 +62,258 @@ func shouldUpgradeRolloutSequence(minVer, targetVer string) (bool, error) {
 }
 
 // Polls the state of a RolloutSequence resource, until it enters a state other
-// than INITIALIZING or until the 1h timeout passes.
-func pollSequenceInitialization(d *schema.ResourceData, meta interface{}) error {
-        config := meta.(*transport_tpg.Config)
-        url, err := tpgresource.ReplaceVars(d, config, transport_tpg.BaseUrl(Product, config)+"projects/{{"{{"}}project{{"}}"}}/locations/global/rolloutSequences/{{"{{"}}rollout_sequence_id{{"}}"}}")
-        if err != nil {
-                return err
-        }
+// than INITIALIZING or until the timeout passes.
+func pollSequenceInitialization(d *schema.ResourceData, meta interface{}, timeout time.Duration) error {
+	if timeout <= 0 {
+		return fmt.Errorf("timed out waiting for RolloutSequence initialization")
+	}
+	config := meta.(*transport_tpg.Config)
+	url, err := tpgresource.ReplaceVars(d, config, transport_tpg.BaseUrl(Product, config)+"projects/{{"{{"}}project{{"}}"}}/locations/global/rolloutSequences/{{"{{"}}rollout_sequence_id{{"}}"}}")
+	if err != nil {
+		return err
+	}
 
-        project, err := tpgresource.GetProject(d, config)
-        if err != nil {
-                return fmt.Errorf("failed to fetch project for RolloutSequence: %w", err)
-        }
-        billingProject := project
-        if bp, err := tpgresource.GetBillingProject(d, config); err == nil {
-                billingProject = bp
-        }
-        userAgent, err := tpgresource.GenerateUserAgentString(d, config.UserAgent)
-        if err != nil {
-                return err
-        }
+	project, err := tpgresource.GetProject(d, config)
+	if err != nil {
+		return fmt.Errorf("failed to fetch project for RolloutSequence: %w", err)
+	}
+	billingProject := project
+	if bp, err := tpgresource.GetBillingProject(d, config); err == nil {
+		billingProject = bp
+	}
+	userAgent, err := tpgresource.GenerateUserAgentString(d, config.UserAgent)
+	if err != nil {
+		return err
+	}
 
-        pollRead := func() (map[string]interface{}, error) {
-                return transport_tpg.SendRequest(transport_tpg.SendRequestOptions{
-                        Config:    config,
-                        Method:    "GET",
-                        Project:   billingProject,
-                        RawURL:    url,
-                        UserAgent: userAgent,
-                })
-        }
+	reqTimeout := timeout
+	if reqTimeout > transport_tpg.DefaultRequestTimeout {
+		reqTimeout = transport_tpg.DefaultRequestTimeout
+	}
 
-        checkResponse := func(resp map[string]interface{}, respErr error) transport_tpg.PollResult {
-                if respErr != nil {
-                        return transport_tpg.ErrorPollResult(respErr)
-                }
-                if resp == nil {
-                        return transport_tpg.PendingStatusPollResult("nil response")
-                }
+	pollRead := func() (map[string]interface{}, error) {
+		return transport_tpg.SendRequest(transport_tpg.SendRequestOptions{
+			Config:    config,
+			Method:    "GET",
+			Project:   billingProject,
+			RawURL:    url,
+			UserAgent: userAgent,
+			Timeout:   reqTimeout,
+		})
+	}
 
-                opStateRaw, ok := resp["operationalState"]
-                if !ok || opStateRaw == nil {
-                        return transport_tpg.PendingStatusPollResult("operationalState missing")
-                }
+	checkResponse := func(resp map[string]interface{}, respErr error) transport_tpg.PollResult {
+		if respErr != nil {
+			return transport_tpg.ErrorPollResult(respErr)
+		}
+		if resp == nil {
+			return transport_tpg.PendingStatusPollResult("nil response")
+		}
 
-                opState, ok := opStateRaw.(map[string]interface{})
-                if !ok {
-                        return transport_tpg.ErrorPollResult(fmt.Errorf("operationalState is not a map"))
-                }
+		opStateRaw, ok := resp["operationalState"]
+		if !ok || opStateRaw == nil {
+			return transport_tpg.PendingStatusPollResult("operationalState missing")
+		}
 
-                stateRaw, ok := opState["state"]
-                if !ok || stateRaw == nil {
-                        return transport_tpg.PendingStatusPollResult("state missing")
-                }
-                state, ok := stateRaw.(string)
-                if !ok {
-                        return transport_tpg.ErrorPollResult(fmt.Errorf("state is not a string"))
-                }
+		opState, ok := opStateRaw.(map[string]interface{})
+		if !ok {
+			return transport_tpg.ErrorPollResult(fmt.Errorf("operationalState is not a map"))
+		}
 
-                if state == "INITIALIZING" {
-                        return transport_tpg.PendingStatusPollResult("INITIALIZING")
-                }
+		stateRaw, ok := opState["state"]
+		if !ok || stateRaw == nil {
+			return transport_tpg.PendingStatusPollResult("state missing")
+		}
+		state, ok := stateRaw.(string)
+		if !ok {
+			return transport_tpg.ErrorPollResult(fmt.Errorf("state is not a string"))
+		}
 
-                return transport_tpg.SuccessPollResult()
-        }
+		if state == "INITIALIZING" {
+			return transport_tpg.PendingStatusPollResult("INITIALIZING")
+		}
 
-        return transport_tpg.PollingWaitTime(pollRead, checkResponse, "Polling RolloutSequence initialization", 1*time.Hour, 1, config.SleepUnit)
+		return transport_tpg.SuccessPollResult()
+	}
+
+	return transport_tpg.PollingWaitTime(pollRead, checkResponse, "Polling RolloutSequence initialization", timeout, 1, config.SleepUnit)
 }
 
 // Fetches the current targetControlPlaneVersion and targetNodeVersion values of the RolloutSequence resource.
-func fetchCurrentTargetVersions(d *schema.ResourceData, meta interface{}) (string, string, error) {
-        config := meta.(*transport_tpg.Config)
-        userAgent, err := tpgresource.GenerateUserAgentString(d, config.UserAgent)
-        if err != nil {
-                return "", "", err
-        }
-        project, err := tpgresource.GetProject(d, config)
-        if err != nil {
-                return "", "", fmt.Errorf("failed to fetch project for RolloutSequence: %w", err)
-        }
-        billingProject := project
-        if bp, err := tpgresource.GetBillingProject(d, config); err == nil {
-                billingProject = bp
-        }
-        url, err := tpgresource.ReplaceVars(d, config, transport_tpg.BaseUrl(Product, config)+"projects/{{"{{"}}project{{"}}"}}/locations/global/rolloutSequences/{{"{{"}}rollout_sequence_id{{"}}"}}")
-        if err != nil {
-                return "", "", err
-        }
+func fetchCurrentTargetVersions(d *schema.ResourceData, meta interface{}, timeout time.Duration) (string, string, error) {
+	if timeout <= 0 {
+		return "", "", fmt.Errorf("timed out before fetching RolloutSequence target versions")
+	}
+	config := meta.(*transport_tpg.Config)
+	userAgent, err := tpgresource.GenerateUserAgentString(d, config.UserAgent)
+	if err != nil {
+		return "", "", err
+	}
+	project, err := tpgresource.GetProject(d, config)
+	if err != nil {
+		return "", "", fmt.Errorf("failed to fetch project for RolloutSequence: %w", err)
+	}
+	billingProject := project
+	if bp, err := tpgresource.GetBillingProject(d, config); err == nil {
+		billingProject = bp
+	}
+	url, err := tpgresource.ReplaceVars(d, config, transport_tpg.BaseUrl(Product, config)+"projects/{{"{{"}}project{{"}}"}}/locations/global/rolloutSequences/{{"{{"}}rollout_sequence_id{{"}}"}}")
+	if err != nil {
+		return "", "", err
+	}
 
-        res, err := transport_tpg.SendRequest(transport_tpg.SendRequestOptions{
-                Config:    config,
-                Method:    "GET",
-                Project:   billingProject,
-                RawURL:    url,
-                UserAgent: userAgent,
-        })
-        if err != nil {
-                return "", "", fmt.Errorf("failed to fetch latest RolloutSequence state: %w", err)
-        }
+	res, err := transport_tpg.SendRequest(transport_tpg.SendRequestOptions{
+		Config:    config,
+		Method:    "GET",
+		Project:   billingProject,
+		RawURL:    url,
+		UserAgent: userAgent,
+		Timeout:   timeout,
+	})
+	if err != nil {
+		return "", "", fmt.Errorf("failed to fetch latest RolloutSequence state: %w", err)
+	}
 
-        targetCPVer := ""
-        if v, ok := res["targetControlPlaneVersion"]; ok && v != nil {
-                if s, ok := v.(string); ok {
-                        targetCPVer = s
-                } else {
-                        return "", "", fmt.Errorf("expected targetControlPlaneVersion to be a string, got %T", v)
-                }
-        }
-        targetNodeVer := ""
-        if v, ok := res["targetNodeVersion"]; ok && v != nil {
-                if s, ok := v.(string); ok {
-                        targetNodeVer = s
-                } else {
-                        return "", "", fmt.Errorf("expected targetNodeVersion to be a string, got %T", v)
-                }
-        }
+	targetCPVer := ""
+	if v, ok := res["targetControlPlaneVersion"]; ok && v != nil {
+		if s, ok := v.(string); ok {
+			targetCPVer = s
+		} else {
+			return "", "", fmt.Errorf("expected targetControlPlaneVersion to be a string, got %T", v)
+		}
+	}
+	targetNodeVer := ""
+	if v, ok := res["targetNodeVersion"]; ok && v != nil {
+		if s, ok := v.(string); ok {
+			targetNodeVer = s
+		} else {
+			return "", "", fmt.Errorf("expected targetNodeVersion to be a string, got %T", v)
+		}
+	}
 
-        return targetCPVer, targetNodeVer, nil
+	return targetCPVer, targetNodeVer, nil
 }
 
 {{- if ne $.ProductMetadata.Compiler "terraformgoogleconversion-codegen" }}
 // Makes an UpgradeRolloutSequence call for the provided upgradeType and version.
-func triggerUpgradeRolloutSequence(d *schema.ResourceData, meta interface{}, upgradeType string, version string) error {
-        config := meta.(*transport_tpg.Config)
-        url, err := tpgresource.ReplaceVars(d, config, transport_tpg.BaseUrl(Product, config)+"projects/{{"{{"}}project{{"}}"}}/locations/global/rolloutSequences/{{"{{"}}rollout_sequence_id{{"}}:upgrade"}}")
-        if err != nil {
-                return err
-        }
+func triggerUpgradeRolloutSequence(d *schema.ResourceData, meta interface{}, upgradeType string, version string, timeout time.Duration) error {
+	if timeout <= 0 {
+		return fmt.Errorf("timed out before triggering RolloutSequence upgrade (%s)", upgradeType)
+	}
+	deadline := time.Now().Add(timeout)
 
-        project, err := tpgresource.GetProject(d, config)
-        if err != nil {
-                return fmt.Errorf("failed to fetch project for RolloutSequence: %w", err)
-        }
-        billingProject := project
-        if bp, err := tpgresource.GetBillingProject(d, config); err == nil {
-                billingProject = bp
-        }
-        userAgent, err := tpgresource.GenerateUserAgentString(d, config.UserAgent)
-        if err != nil {
-                return err
-        }
+	config := meta.(*transport_tpg.Config)
+	url, err := tpgresource.ReplaceVars(d, config, transport_tpg.BaseUrl(Product, config)+"projects/{{"{{"}}project{{"}}"}}/locations/global/rolloutSequences/{{"{{"}}rollout_sequence_id{{"}}:upgrade"}}")
+	if err != nil {
+		return err
+	}
 
-        body := map[string]interface{}{
-                "upgradeType": upgradeType,
-                "version":     version,
-                "force":       true,
-        }
+	project, err := tpgresource.GetProject(d, config)
+	if err != nil {
+		return fmt.Errorf("failed to fetch project for RolloutSequence: %w", err)
+	}
+	billingProject := project
+	if bp, err := tpgresource.GetBillingProject(d, config); err == nil {
+		billingProject = bp
+	}
+	userAgent, err := tpgresource.GenerateUserAgentString(d, config.UserAgent)
+	if err != nil {
+		return err
+	}
 
-        res, err := transport_tpg.SendRequest(transport_tpg.SendRequestOptions{
-                Config:    config,
-                Method:    "POST",
-                Project:   billingProject,
-                RawURL:    url,
-                UserAgent: userAgent,
-                Body:      body,
-                Timeout:   d.Timeout(schema.TimeoutUpdate),
-        })
-        if err != nil {
-                return fmt.Errorf("failed to trigger RolloutSequence upgrade (%s): %w", upgradeType, err)
-        }
+	body := map[string]interface{}{
+		"upgradeType": upgradeType,
+		"version":     version,
+		"force":       true,
+	}
 
-        err = GKEHub2OperationWaitTime(
-                config, res, project, "Triggering RolloutSequence Upgrade", userAgent,
-                d.Timeout(schema.TimeoutUpdate))
-        if err != nil {
-                return fmt.Errorf("failed to wait for RolloutSequence upgrade (%s): %w", upgradeType, err)
-        }
+	res, err := transport_tpg.SendRequest(transport_tpg.SendRequestOptions{
+		Config:    config,
+		Method:    "POST",
+		Project:   billingProject,
+		RawURL:    url,
+		UserAgent: userAgent,
+		Body:      body,
+		Timeout:   timeout,
+	})
+	if err != nil {
+		return fmt.Errorf("failed to trigger RolloutSequence upgrade (%s): %w", upgradeType, err)
+	}
 
-        return nil
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		return fmt.Errorf("timed out waiting for RolloutSequence upgrade (%s)", upgradeType)
+	}
+
+	err = GKEHub2OperationWaitTime(
+		config, res, project, "Triggering RolloutSequence Upgrade", userAgent,
+		remaining)
+	if err != nil {
+		return fmt.Errorf("failed to wait for RolloutSequence upgrade (%s): %w", upgradeType, err)
+	}
+
+	return nil
+}
+
+// Polls initialization, waits for the backend update lock to clear, and triggers
+// requested control plane and/or node upgrades within the given timeout budget.
+func waitAndUpgradeRolloutSequence(d *schema.ResourceData, meta interface{}, timeout time.Duration, checkCP bool, minCPVer string, checkNode bool, minNodeVer string) error {
+	config := meta.(*transport_tpg.Config)
+	deadline := time.Now().Add(timeout)
+
+	log.Printf("[DEBUG] Polling RolloutSequence initialization.")
+	if err := pollSequenceInitialization(d, meta, time.Until(deadline)); err != nil {
+		return err
+	}
+
+	// There is a delay between the state of a RolloutSequence switching to ACTIVE, and the UpdateRolloutSequence endpoint
+	// releasing the lock on the resource. We sleep here to avoid conflict errors when making the UpgradeRolloutSequence call.
+	sleepDuration := 60 * config.SleepUnit
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		return fmt.Errorf("timed out waiting for RolloutSequence initialization lock release")
+	}
+	if sleepDuration > remaining {
+		time.Sleep(remaining)
+		return fmt.Errorf("timed out waiting for RolloutSequence initialization lock release")
+	}
+	time.Sleep(sleepDuration)
+
+	log.Printf("[DEBUG] Fetching current RolloutSequence target versions.")
+	targetCPVer, targetNodeVer, err := fetchCurrentTargetVersions(d, meta, time.Until(deadline))
+	if err != nil {
+		return err
+	}
+
+	upgrades := []struct {
+		enabled     bool
+		minVer      string
+		targetVer   string
+		upgradeType string
+		field       string
+	}{
+		{checkCP, minCPVer, targetCPVer, "CONTROL_PLANE", "min_control_plane_version"},
+		{checkNode, minNodeVer, targetNodeVer, "NODE", "min_node_version"},
+	}
+
+	for _, u := range upgrades {
+		if !u.enabled {
+			continue
+		}
+		shouldUpgrade, err := shouldUpgradeRolloutSequence(u.minVer, u.targetVer)
+		if err != nil {
+			return err
+		}
+		if shouldUpgrade {
+			log.Printf("[DEBUG] %s (%s) > target (%s). Upgrading RolloutSequence.", u.field, u.minVer, u.targetVer)
+			if err := triggerUpgradeRolloutSequence(d, meta, u.upgradeType, u.minVer, time.Until(deadline)); err != nil {
+				return err
+			}
+		} else {
+			log.Printf("[DEBUG] %s (%s) <= target (%s). Skipping RolloutSequence upgrade.", u.field, u.minVer, u.targetVer)
+		}
+	}
+
+	return nil
 }
 {{- end }}
