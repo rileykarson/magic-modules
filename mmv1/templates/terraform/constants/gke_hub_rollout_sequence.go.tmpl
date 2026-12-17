@@ -86,11 +86,6 @@ func pollSequenceInitialization(d *schema.ResourceData, meta interface{}, timeou
 		return err
 	}
 
-	reqTimeout := timeout
-	if reqTimeout > transport_tpg.DefaultRequestTimeout {
-		reqTimeout = transport_tpg.DefaultRequestTimeout
-	}
-
 	pollRead := func() (map[string]interface{}, error) {
 		return transport_tpg.SendRequest(transport_tpg.SendRequestOptions{
 			Config:    config,
@@ -98,7 +93,6 @@ func pollSequenceInitialization(d *schema.ResourceData, meta interface{}, timeou
 			Project:   billingProject,
 			RawURL:    url,
 			UserAgent: userAgent,
-			Timeout:   reqTimeout,
 		})
 	}
 
