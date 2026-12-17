@@ -142,6 +142,11 @@ func listTEVEnvironmentVariables() string {
 }
 
 func execTestEAPVCR(changeNumber, genPath, kokoroArtifactsDir string, rnr ExecRunner, vt *vcr.Tester) error {
+	defer func() {
+		if err := vt.Cleanup(); err != nil {
+			fmt.Printf("Warning: error cleaning up VCR tester: %v\n", err)
+		}
+	}()
 	vt.SetRepoPath(provider.Private, genPath)
 	if err := rnr.PushDir(genPath); err != nil {
 		return fmt.Errorf("error changing to gen path: %w", err)
@@ -206,10 +211,11 @@ func execTestEAPVCR(changeNumber, genPath, kokoroArtifactsDir string, rnr ExecRu
 	}
 	if len(replayingResult.FailedTests) > 0 {
 		recordingResult, recordingErr := vt.RunParallel(vcr.RunOptions{
-			Mode:     vcr.Recording,
-			Version:  provider.Private,
-			TestDirs: testDirs,
-			Tests:    replayingResult.FailedTests,
+			Mode:         vcr.Recording,
+			Version:      provider.Private,
+			TestDirs:     testDirs,
+			Tests:        replayingResult.FailedTests,
+			TestPackages: replayingResult.TestPackages,
 		})
 
 		if recordingErr != nil {
@@ -238,10 +244,11 @@ func execTestEAPVCR(changeNumber, genPath, kokoroArtifactsDir string, rnr ExecRu
 		replayingAfterRecordingResult := vcr.Result{}
 		if len(recordingResult.PassedTests) > 0 {
 			replayingAfterRecordingResult, _ = vt.RunParallel(vcr.RunOptions{
-				Mode:     vcr.Replaying,
-				Version:  provider.Private,
-				TestDirs: testDirs,
-				Tests:    recordingResult.PassedTests,
+				Mode:         vcr.Replaying,
+				Version:      provider.Private,
+				TestDirs:     testDirs,
+				Tests:        recordingResult.PassedTests,
+				TestPackages: recordingResult.TestPackages,
 			})
 			if err := vt.UploadLogs(vcr.UploadLogsOptions{
 				Head:           head,

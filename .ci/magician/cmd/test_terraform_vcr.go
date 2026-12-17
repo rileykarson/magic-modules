@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -191,6 +190,11 @@ func listTTVRequiredEnvironmentVariables() string {
 }
 
 func execTestTerraformVCR(prNumber, mmCommitSha, buildID, projectID, buildStep, baseBranch, workspace string, gh GithubClient, rnr ExecRunner, ctlr *source.Controller, vt *vcr.Tester, gcs CloudstorageClient) error {
+	defer func() {
+		if err := vt.Cleanup(); err != nil {
+			fmt.Printf("Warning: error cleaning up VCR tester: %v\n", err)
+		}
+	}()
 	buildStepUrl := fmt.Sprintf("https://console.cloud.google.com/cloud-build/builds;region=global/%s;step=%s?project=%s", buildID, buildStep, projectID)
 
 	if !hasVCRDiffs(workspace, gh, rnr) {
@@ -344,6 +348,7 @@ func execTestTerraformVCR(prNumber, mmCommitSha, buildID, projectID, buildStep, 
 			Version:          provider.Beta,
 			TestDirs:         testDirs,
 			Tests:            replayingResult.FailedTests,
+			TestPackages:     replayingResult.TestPackages,
 			UploadBranchName: newBranch,
 		})
 		if recordingErr != nil {
@@ -382,10 +387,11 @@ func execTestTerraformVCR(prNumber, mmCommitSha, buildID, projectID, buildStep, 
 		var replayingAfterRecordingErr error
 		if len(recordingResult.PassedTests) > 0 {
 			replayingAfterRecordingResult, replayingAfterRecordingErr = vt.RunParallel(vcr.RunOptions{
-				Mode:     vcr.Replaying,
-				Version:  provider.Beta,
-				TestDirs: testDirs,
-				Tests:    recordingResult.PassedTests,
+				Mode:         vcr.Replaying,
+				Version:      provider.Beta,
+				TestDirs:     testDirs,
+				Tests:        recordingResult.PassedTests,
+				TestPackages: recordingResult.TestPackages,
 			})
 			if replayingAfterRecordingErr != nil {
 				testState = "failure"
@@ -587,20 +593,14 @@ func runReplaying(runFullVCR bool, version provider.Version, services map[string
 			servicePath := "./" + filepath.Join(version.ProviderName(), "services", service)
 			testDirs = append(testDirs, servicePath)
 		}
+		sort.Strings(testDirs)
 
 		fmt.Printf("run VCR tests in %v\n", testDirs)
-		serviceResult, serviceReplayingErr := vt.Run(vcr.RunOptions{
+		result, replayingErr = vt.Run(vcr.RunOptions{
 			Mode:     vcr.Replaying,
 			Version:  version,
 			TestDirs: testDirs,
 		})
-
-		replayingErr = errors.Join(replayingErr, serviceReplayingErr)
-		result.PassedTests = append(result.PassedTests, serviceResult.PassedTests...)
-		result.SkippedTests = append(result.SkippedTests, serviceResult.SkippedTests...)
-		result.FailedTests = append(result.FailedTests, serviceResult.FailedTests...)
-		result.Panics = append(result.Panics, serviceResult.Panics...)
-		result.BuildFailures = append(result.BuildFailures, serviceResult.BuildFailures...)
 	} else {
 		fmt.Println("runReplaying: no impacted services")
 	}

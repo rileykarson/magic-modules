@@ -113,6 +113,11 @@ var vcrCassetteUpdateCmd = &cobra.Command{
 }
 
 func execVCRCassetteUpdate(buildID, today string, rnr ExecRunner, ctlr *source.Controller, vt *vcr.Tester) error {
+	defer func() {
+		if err := vt.Cleanup(); err != nil {
+			fmt.Printf("Warning: error cleaning up VCR tester: %v\n", err)
+		}
+	}()
 	if err := vt.FetchCassettes(provider.Beta, "main", ""); err != nil {
 		return fmt.Errorf("error fetching cassettes: %w", err)
 	}
@@ -179,6 +184,7 @@ func execVCRCassetteUpdate(buildID, today string, rnr ExecRunner, ctlr *source.C
 			Mode:             vcr.Recording,
 			Version:          provider.Beta,
 			Tests:            replayingResult.FailedTests,
+			TestPackages:     replayingResult.TestPackages,
 			UploadBranchName: "main",
 		})
 

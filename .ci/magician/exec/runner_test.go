@@ -19,6 +19,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 )
 
@@ -84,5 +86,54 @@ func TestRunnerCopy(t *testing.T) {
 
 	if err := rnr.Copy("non-existent-src", "dst"); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("expected os.ErrNotExist for missing source, got %v", err)
+	}
+}
+
+func TestRunnerRunInDir(t *testing.T) {
+	baseDir := t.TempDir()
+	dirA := filepath.Join(baseDir, "a")
+	dirB := filepath.Join(baseDir, "b")
+	if err := os.MkdirAll(dirA, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dirB, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	rnr, err := NewRunner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rnr.PushDir(baseDir); err != nil {
+		t.Fatal(err)
+	}
+
+	// Run concurrently in different directories to verify goroutine safety and
+	// that Runner.cwd is never mutated.
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for i := 0; i < 4; i++ {
+		for _, target := range []string{dirA, dirB} {
+			wg.Add(1)
+			go func(d string) {
+				defer wg.Done()
+				out, err := rnr.RunInDir(d, "pwd", nil, nil)
+				if err != nil {
+					errs <- err
+					return
+				}
+				if got := strings.TrimSpace(out); got != d {
+					errs <- errors.New("pwd mismatch: got " + got + ", want " + d)
+				}
+			}(target)
+		}
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Error(err)
+	}
+	if got := rnr.GetCWD(); got != baseDir {
+		t.Errorf("GetCWD() = %q, want %q", got, baseDir)
 	}
 }

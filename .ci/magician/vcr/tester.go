@@ -1,6 +1,9 @@
 package vcr
 
 import (
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"magician/provider"
@@ -25,6 +28,9 @@ type Result struct {
 	FailedSubtests  []string
 	Panics          []string
 	BuildFailures   []string
+	// TestPackages maps each top-level test name to its Go package import path
+	// when known (populated from `go test -json` events and targeted binary runs).
+	TestPackages map[string]string
 }
 
 type Mode int
@@ -55,16 +61,29 @@ type logKey struct {
 	version provider.Version
 }
 
+type binaryKey struct {
+	version provider.Version
+	pkg     string
+}
+
+type compiledBinary struct {
+	path        string
+	noTestFiles bool
+}
+
 type Tester struct {
-	env            map[string]string           // shared environment variables for running tests
-	rnr            ExecRunner                  // for running commands and manipulating files
-	cassetteBucket string                      // name of GCS bucket to store cassettes
-	logBucket      string                      // name of GCS bucket to store logs
-	baseDir        string                      // the directory in which this tester was created
-	saKeyPath      string                      // where sa_key.json is relative to baseDir
-	cassettePaths  map[provider.Version]string // where cassettes are relative to baseDir by version
-	logPaths       map[logKey]string           // where logs are relative to baseDir by version and mode
-	repoPaths      map[provider.Version]string // relative paths of already cloned repos by version
+	env                 map[string]string            // shared environment variables for running tests
+	rnr                 ExecRunner                   // for running commands and manipulating files
+	cassetteBucket      string                       // name of GCS bucket to store cassettes
+	logBucket           string                       // name of GCS bucket to store logs
+	baseDir             string                       // the directory in which this tester was created
+	saKeyPath           string                       // where sa_key.json is relative to baseDir
+	cassettePaths       map[provider.Version]string  // where cassettes are relative to baseDir by version
+	logPaths            map[logKey]string            // where logs are relative to baseDir by version and mode
+	repoPaths           map[provider.Version]string  // paths of already cloned repos by version
+	compiledBinariesDir string                       // directory holding compiled test binaries (removed in Cleanup)
+	compiledBinaries    map[binaryKey]compiledBinary // cached compiled test binaries by version and package
+	packageDirs         map[binaryKey]string         // cached on-disk directories by version and package
 
 	// the following are for async upload cassettes
 	enableAsyncUploadCassettes bool
@@ -72,18 +91,13 @@ type Tester struct {
 	uploadFunc                 func(head string, version provider.Version, fileName string) error
 }
 
-const accTestParallelism = 32
-const parallelJobs = 16
-
-const replayingTimeout = "360m"
-
-var testResultsExpression = regexp.MustCompile(`(?m:^--- (PASS|FAIL|SKIP): (TestAcc\w+))`)
-
-var subtestResultsExpression = regexp.MustCompile(`(?m:^    --- (PASS|FAIL|SKIP): (TestAcc\w+)/(\w+))`)
-
-var testPanicExpression = regexp.MustCompile(`(?m:^panic: .*)`)
-
-var buildFailedExpression = regexp.MustCompile(`FAIL\s+(\S+)\s+\[build failed\]`)
+const (
+	accTestParallelism     = 32
+	parallelJobs           = 16
+	compileJobs            = 4
+	replayingTimeout       = "360m"
+	providerVersionLdflags = "-ldflags=-X=github.com/hashicorp/terraform-provider-google-beta/version.ProviderVersion=acc"
+)
 
 var featureBranchExpression = regexp.MustCompile(`^FEATURE-BRANCH-[a-zA-Z0-9._-]+$`)
 
@@ -139,15 +153,17 @@ func NewTester(env map[string]string, cassetteBucket, logBucket string, rnr Exec
 		}
 	}
 	vt := &Tester{
-		env:            env,
-		rnr:            rnr,
-		cassetteBucket: cassetteBucket,
-		logBucket:      logBucket,
-		baseDir:        rnr.GetCWD(),
-		saKeyPath:      saKeyPath,
-		cassettePaths:  make(map[provider.Version]string, provider.NumVersions),
-		logPaths:       make(map[logKey]string, provider.NumVersions*numModes),
-		repoPaths:      make(map[provider.Version]string, provider.NumVersions),
+		env:              env,
+		rnr:              rnr,
+		cassetteBucket:   cassetteBucket,
+		logBucket:        logBucket,
+		baseDir:          rnr.GetCWD(),
+		saKeyPath:        saKeyPath,
+		cassettePaths:    make(map[provider.Version]string, provider.NumVersions),
+		logPaths:         make(map[logKey]string, provider.NumVersions*numModes),
+		repoPaths:        make(map[provider.Version]string, provider.NumVersions),
+		compiledBinaries: make(map[binaryKey]compiledBinary),
+		packageDirs:      make(map[binaryKey]string),
 	}
 
 	if enableAsyncUpload {
@@ -158,6 +174,9 @@ func NewTester(env map[string]string, cassetteBucket, logBucket string, rnr Exec
 }
 
 func (vt *Tester) SetRepoPath(version provider.Version, repoPath string) {
+	if !filepath.IsAbs(repoPath) && vt.baseDir != "" {
+		repoPath = filepath.Join(vt.baseDir, repoPath)
+	}
 	vt.repoPaths[version] = repoPath
 }
 
@@ -217,10 +236,15 @@ func (vt *Tester) LogPath(mode Mode, version provider.Version) string {
 }
 
 type RunOptions struct {
-	Mode             Mode
-	Version          provider.Version
-	TestDirs         []string
-	Tests            []string
+	Mode     Mode
+	Version  provider.Version
+	TestDirs []string
+	Tests    []string
+	// TestPackages optionally maps each top-level test name to its owning Go
+	// package so RunParallel compiles and executes only that package's test
+	// binary instead of every package in TestDirs. Tests absent from
+	// TestPackages fall back to TestDirs (or all provider packages).
+	TestPackages     map[string]string
 	UploadBranchName string
 }
 
@@ -236,16 +260,12 @@ func (vt *Tester) Run(opt RunOptions) (Result, error) {
 	if !ok {
 		return Result{}, fmt.Errorf("no repo cloned for version %s in %v", opt.Version, vt.repoPaths)
 	}
-	if err := vt.rnr.PushDir(repoPath); err != nil {
-		return Result{}, err
-	}
 	if len(opt.TestDirs) == 0 {
 		var err error
-		opt.TestDirs, err = vt.googleTestDirectory()
+		opt.TestDirs, err = vt.googleTestDirectory(repoPath)
 		if err != nil {
 			return Result{}, err
 		}
-
 	}
 
 	cassettePath := filepath.Join(vt.baseDir, "cassettes", opt.Version.String())
@@ -274,11 +294,11 @@ func (vt *Tester) Run(opt RunOptions) (Result, error) {
 		"16",
 		"-parallel",
 		strconv.Itoa(accTestParallelism),
-		"-v",
+		"-json",
 		"-run=TestAcc",
 		"-timeout",
 		replayingTimeout,
-		"-ldflags=-X=github.com/hashicorp/terraform-provider-google-beta/version.ProviderVersion=acc",
+		providerVersionLdflags,
 		"-vet=off",
 	)
 	env := map[string]string{
@@ -314,14 +334,20 @@ func (vt *Tester) Run(opt RunOptions) (Result, error) {
 	args:
 %s
 `, printedEnv, strings.Join(args, " "))
-	output, testErr := vt.rnr.Run("go", args, env)
+	output, testErr := vt.rnr.RunInDir(repoPath, "go", args, env)
+
+	res, humanLog := parseTestJSON(output)
+	logOutput := humanLog
 	if testErr != nil {
-		// Use error as output for log.
-		output = fmt.Sprintf("Error %s tests:\n%v", opt.Mode.Lower(), testErr)
-	}
-	// Leave repo directory.
-	if err := vt.rnr.PopDir(); err != nil {
-		return Result{}, err
+		stderr := extractStderr(testErr)
+		if logOutput == "" {
+			logOutput = fmt.Sprintf("Error %s tests:\n%v", opt.Mode.Lower(), testErr)
+		} else if strings.TrimSpace(stderr) != "" {
+			if !strings.HasSuffix(logOutput, "\n") {
+				logOutput += "\n"
+			}
+			logOutput += "stderr:\n" + stderr
+		}
 	}
 
 	logFileName := filepath.Join(vt.baseDir, "testlogs", fmt.Sprintf("%s_test.log", opt.Mode.Lower()))
@@ -331,11 +357,30 @@ func (vt *Tester) Run(opt RunOptions) (Result, error) {
 	if allOutput != "" {
 		allOutput += "\n"
 	}
-	allOutput += output
+	allOutput += logOutput
 	if err := vt.rnr.WriteFile(logFileName, allOutput); err != nil {
 		return Result{}, fmt.Errorf("error writing log: %v, test output: %v", err, allOutput)
 	}
-	return collectResult(output), testErr
+	return res, testErr
+}
+
+type testJob struct {
+	pkg  string
+	test string
+}
+
+type compileFailure struct {
+	output string
+	err    error
+}
+
+type jobResult struct {
+	pkg        string
+	stdout     string
+	stderr     string
+	logOutput  string
+	err        error
+	noTestsRun bool
 }
 
 func (vt *Tester) RunParallel(opt RunOptions) (Result, error) {
@@ -350,25 +395,57 @@ func (vt *Tester) RunParallel(opt RunOptions) (Result, error) {
 	if !ok {
 		return Result{}, fmt.Errorf("no repo cloned for version %s in %v", opt.Version, vt.repoPaths)
 	}
-	if err := vt.rnr.PushDir(repoPath); err != nil {
-		return Result{}, err
-	}
-	if len(opt.TestDirs) == 0 {
-		var err error
-		opt.TestDirs, err = vt.googleTestDirectory()
-		if err != nil {
-			return Result{}, err
-		}
-	}
-
 	cassettePath := filepath.Join(vt.baseDir, "cassettes", opt.Version.String())
-	switch opt.Mode {
-	case Replaying:
+	if opt.Mode == Replaying {
 		cassettePath, ok = vt.cassettePaths[opt.Version]
 		if !ok {
 			return Result{}, fmt.Errorf("cassettes not fetched for version %s", opt.Version)
 		}
-	case Recording:
+	}
+
+	var jobs []testJob
+	var fallbackDirs []string
+	fallbackLoaded := false
+	for _, test := range opt.Tests {
+		if pkg := opt.TestPackages[test]; pkg != "" {
+			jobs = append(jobs, testJob{pkg: pkg, test: test})
+			continue
+		}
+		if !fallbackLoaded {
+			fallbackLoaded = true
+			if len(opt.TestDirs) > 0 {
+				fallbackDirs = opt.TestDirs
+			} else {
+				var err error
+				fallbackDirs, err = vt.googleTestDirectory(repoPath)
+				if err != nil {
+					return Result{}, err
+				}
+			}
+		}
+		for _, testDir := range fallbackDirs {
+			jobs = append(jobs, testJob{pkg: testDir, test: test})
+		}
+	}
+
+	neededPkgSet := make(map[string]struct{})
+	for _, job := range jobs {
+		neededPkgSet[job.pkg] = struct{}{}
+	}
+	neededPkgs := make([]string, 0, len(neededPkgSet))
+	for pkg := range neededPkgSet {
+		neededPkgs = append(neededPkgs, pkg)
+	}
+	sort.Strings(neededPkgs)
+
+	vt.resolvePackageDirs(opt.Version, repoPath, neededPkgs)
+
+	compileFailures, err := vt.compileTestBinaries(opt.Version, repoPath, neededPkgs)
+	if err != nil {
+		return Result{}, err
+	}
+
+	if opt.Mode == Recording {
 		if err := vt.rnr.RemoveAll(cassettePath); err != nil {
 			return Result{}, fmt.Errorf("error removing cassettes: %v", err)
 		}
@@ -392,63 +469,109 @@ func (vt *Tester) RunParallel(opt RunOptions) (Result, error) {
 	}
 
 	running := make(chan struct{}, parallelJobs)
-	outputs := make(chan string, len(opt.TestDirs)*len(opt.Tests))
-	wg := &sync.WaitGroup{}
-	wg.Add(len(opt.TestDirs) * len(opt.Tests))
-	errs := make(chan error, len(opt.TestDirs)*len(opt.Tests)*2)
-	for _, testDir := range opt.TestDirs {
-		for _, test := range opt.Tests {
-			running <- struct{}{}
-			go vt.runInParallel(opt.Mode, opt.Version, testDir, test, logPath, cassettePath, running, wg, outputs, errs)
+	jobResults := make([]jobResult, len(jobs))
+	var wg sync.WaitGroup
+	var logMu sync.Mutex
+
+	for i, job := range jobs {
+		if cf, failed := compileFailures[job.pkg]; failed {
+			logMsg := fmt.Sprintf("Error %s tests:\n%v", opt.Mode.Lower(), cf.err)
+			if err := vt.appendPerTestBuildLog(opt.Mode, job.test, logMsg, &logMu); err != nil {
+				jobResults[i].err = err
+			}
+			continue
 		}
+		bin := vt.compiledBinaries[binaryKey{version: opt.Version, pkg: job.pkg}]
+		if bin.noTestFiles {
+			jobResults[i].noTestsRun = true
+			continue
+		}
+		pkgDir := vt.packageDirFor(opt.Version, job.pkg, repoPath)
+		running <- struct{}{}
+		wg.Add(1)
+		go func(idx int, j testJob, dir, binPath string) {
+			defer func() {
+				<-running
+				wg.Done()
+			}()
+			jobResults[idx] = vt.runCompiledTest(opt.Mode, j.pkg, dir, binPath, j.test, logPath, cassettePath, &logMu)
+		}(i, job, pkgDir, bin.path)
 	}
 
 	wg.Wait()
 
-	close(outputs)
-	close(errs)
+	var (
+		combinedLog  strings.Builder
+		endsWithNL   bool
+		testErr      error
+		parsedChunks []Result
+	)
+	appendCombinedLog := func(chunk string) {
+		if chunk == "" {
+			return
+		}
+		if combinedLog.Len() > 0 && !endsWithNL {
+			combinedLog.WriteByte('\n')
+		}
+		combinedLog.WriteString(chunk)
+		endsWithNL = strings.HasSuffix(chunk, "\n")
+	}
 
-	// Leave repo directory.
-	if err := vt.rnr.PopDir(); err != nil {
-		return Result{}, err
+	if len(compileFailures) > 0 {
+		failedPkgs := make([]string, 0, len(compileFailures))
+		for pkg := range compileFailures {
+			failedPkgs = append(failedPkgs, pkg)
+		}
+		sort.Strings(failedPkgs)
+		var buildFailures []string
+		for _, pkg := range failedPkgs {
+			cf := compileFailures[pkg]
+			buildFailures = append(buildFailures, filepath.Base(pkg))
+			if cf.err != nil {
+				appendCombinedLog(fmt.Sprintf("Error compiling %s:\n%v", pkg, cf.err))
+			} else if cf.output != "" {
+				appendCombinedLog(cf.output)
+			}
+			if testErr == nil && cf.err != nil {
+				testErr = cf.err
+			}
+		}
+		parsedChunks = append(parsedChunks, Result{BuildFailures: buildFailures})
 	}
-	var output string
-	for otpt := range outputs {
-		output += otpt
-	}
-	logFileName := filepath.Join(vt.baseDir, "testlogs", fmt.Sprintf("%s_test.log", opt.Mode.Lower()))
-	if err := vt.rnr.WriteFile(logFileName, output); err != nil {
-		return Result{}, err
-	}
-	var testErr error
-	for err := range errs {
-		if err != nil {
-			testErr = err
-			break
+
+	for _, jr := range jobResults {
+		if jr.err != nil && testErr == nil {
+			testErr = jr.err
+		}
+		if jr.noTestsRun {
+			continue
+		}
+		appendCombinedLog(jr.logOutput)
+		if jr.pkg != "" {
+			parsedChunks = append(parsedChunks, parseTestBinaryOutput(jr.pkg, jr.stdout, jr.stderr))
 		}
 	}
-	return collectResult(output), testErr
+
+	logFileName := filepath.Join(vt.baseDir, "testlogs", fmt.Sprintf("%s_test.log", opt.Mode.Lower()))
+	if err := vt.rnr.WriteFile(logFileName, combinedLog.String()); err != nil {
+		return Result{}, err
+	}
+	return mergeResults(parsedChunks...), testErr
 }
 
-func (vt *Tester) runInParallel(mode Mode, version provider.Version, testDir, test, logPath, cassettePath string, running <-chan struct{}, wg *sync.WaitGroup, outputs chan<- string, errs chan<- error) {
+func (vt *Tester) runCompiledTest(mode Mode, pkg, pkgDir, binPath, test, logPath, cassettePath string, logMu *sync.Mutex) jobResult {
 	args := []string{
-		"test",
-		testDir,
-		"-parallel",
-		"1",
-		"-v",
-		"-run=" + test + "$",
-		"-timeout",
-		replayingTimeout,
-		"-ldflags=-X=github.com/hashicorp/terraform-provider-google-beta/version.ProviderVersion=acc",
-		"-vet=off",
+		"-test.v",
+		"-test.run=^" + test + "$",
+		"-test.parallel=1",
+		"-test.timeout=" + replayingTimeout,
 	}
 	env := map[string]string{
 		"VCR_PATH":                   cassettePath,
 		"VCR_MODE":                   mode.Upper(),
 		"ACCTEST_PARALLELISM":        "1",
 		"GOOGLE_CREDENTIALS":         vt.env["SA_KEY"],
-		"GOOGLE_TEST_DIRECTORY":      testDir,
+		"GOOGLE_TEST_DIRECTORY":      pkg,
 		"TF_LOG":                     "DEBUG",
 		"TF_LOG_CORE":                "WARN",
 		"TF_LOG_SDK_FRAMEWORK":       "INFO",
@@ -463,25 +586,189 @@ func (vt *Tester) runInParallel(mode Mode, version provider.Version, testDir, te
 	for ev, val := range vt.env {
 		env[ev] = val
 	}
-	output, testErr := vt.rnr.Run("go", args, env)
-	outputs <- output
-	if testErr != nil {
-		// Use error as output for log.
-		output = fmt.Sprintf("Error %s tests:\n%v", mode.Lower(), testErr)
-		errs <- testErr
+	stdout, testErr := vt.rnr.RunInDir(pkgDir, binPath, args, env)
+	if testErr == nil && strings.Contains(stdout, "testing: warning: no tests to run") {
+		return jobResult{pkg: pkg, noTestsRun: true}
 	}
+	stderr := extractStderr(testErr)
+	logOutput := stdout
+	if testErr != nil {
+		logOutput = fmt.Sprintf("Error %s tests:\n%v", mode.Lower(), testErr)
+	}
+	writeErr := vt.appendPerTestBuildLog(mode, test, logOutput, logMu)
+	if testErr == nil && writeErr != nil {
+		testErr = writeErr
+	}
+	return jobResult{
+		pkg:       pkg,
+		stdout:    stdout,
+		stderr:    stderr,
+		logOutput: logOutput,
+		err:       testErr,
+	}
+}
+
+func (vt *Tester) appendPerTestBuildLog(mode Mode, test, output string, logMu *sync.Mutex) error {
 	logFileName := filepath.Join(vt.baseDir, "testlogs", mode.Lower()+"_build", fmt.Sprintf("%s_%s_test.log", test, mode.Lower()))
-	// Write output (or error) to test log.
-	// Append to existing log file.
+	logMu.Lock()
 	previousLog, _ := vt.rnr.ReadFile(logFileName)
 	if previousLog != "" {
 		output = previousLog + "\n" + output
 	}
-	if err := vt.rnr.WriteFile(logFileName, output); err != nil {
-		errs <- fmt.Errorf("error writing log: %v, test output: %v", err, output)
+	writeErr := vt.rnr.WriteFile(logFileName, output)
+	logMu.Unlock()
+	if writeErr != nil {
+		return fmt.Errorf("error writing log: %v, test output: %v", writeErr, output)
 	}
-	<-running
-	wg.Done()
+	return nil
+}
+
+func (vt *Tester) resolvePackageDirs(version provider.Version, repoPath string, pkgs []string) {
+	if len(pkgs) == 0 {
+		return
+	}
+	if vt.packageDirs == nil {
+		vt.packageDirs = make(map[binaryKey]string)
+	}
+	var missing []string
+	for _, pkg := range pkgs {
+		if _, ok := vt.packageDirs[binaryKey{version: version, pkg: pkg}]; !ok {
+			missing = append(missing, pkg)
+		}
+	}
+	if len(missing) == 0 {
+		return
+	}
+	args := append([]string{"list", "-e", "-f", "{{.ImportPath}}\t{{.Dir}}"}, missing...)
+	out, err := vt.rnr.RunInDir(repoPath, "go", args, nil)
+	if err != nil && strings.TrimSpace(out) == "" {
+		return
+	}
+	type pkgDirPair struct {
+		importPath string
+		dir        string
+	}
+	var parsed []pkgDirPair
+	for line := range strings.SplitSeq(out, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		importPath, dir, ok := strings.Cut(line, "\t")
+		if !ok || importPath == "" || dir == "" {
+			continue
+		}
+		vt.packageDirs[binaryKey{version: version, pkg: importPath}] = dir
+		parsed = append(parsed, pkgDirPair{importPath: importPath, dir: dir})
+	}
+	// Also map relative package specs (e.g., "./google-beta/services/compute") when
+	// go list returns a 1:1 list matching missing.
+	if len(parsed) == len(missing) {
+		for i, pkg := range missing {
+			vt.packageDirs[binaryKey{version: version, pkg: pkg}] = parsed[i].dir
+		}
+	}
+}
+
+func (vt *Tester) packageDirFor(version provider.Version, pkg, fallback string) string {
+	if dir, ok := vt.packageDirs[binaryKey{version: version, pkg: pkg}]; ok && dir != "" {
+		return dir
+	}
+	return fallback
+}
+
+func (vt *Tester) compileTestBinaries(version provider.Version, repoPath string, pkgs []string) (map[string]compileFailure, error) {
+	if vt.compiledBinaries == nil {
+		vt.compiledBinaries = make(map[binaryKey]compiledBinary)
+	}
+	var toCompile []string
+	for _, pkg := range pkgs {
+		if _, ok := vt.compiledBinaries[binaryKey{version: version, pkg: pkg}]; !ok {
+			toCompile = append(toCompile, pkg)
+		}
+	}
+	if len(toCompile) == 0 {
+		return nil, nil
+	}
+	if vt.compiledBinariesDir == "" {
+		vt.compiledBinariesDir = filepath.Join(vt.baseDir, "testbins")
+	}
+	if err := vt.rnr.Mkdir(vt.compiledBinariesDir); err != nil {
+		return nil, fmt.Errorf("error creating test binary dir: %v", err)
+	}
+
+	type compileOutcome struct {
+		pkg         string
+		binPath     string
+		noTestFiles bool
+		output      string
+		err         error
+	}
+	outcomes := make([]compileOutcome, len(toCompile))
+	sem := make(chan struct{}, compileJobs)
+	var wg sync.WaitGroup
+	for i, pkg := range toCompile {
+		binPath := filepath.Join(vt.compiledBinariesDir, testBinaryFilename(version, pkg))
+		sem <- struct{}{}
+		wg.Add(1)
+		go func(idx int, p, outPath string) {
+			defer func() {
+				<-sem
+				wg.Done()
+			}()
+			args := []string{
+				"test",
+				"-c",
+				"-o", outPath,
+				providerVersionLdflags,
+				"-vet=off",
+				p,
+			}
+			out, err := vt.rnr.RunInDir(repoPath, "go", args, nil)
+			outcomes[idx] = compileOutcome{
+				pkg:         p,
+				binPath:     outPath,
+				noTestFiles: err == nil && strings.Contains(out, "[no test files]"),
+				output:      out,
+				err:         err,
+			}
+		}(i, pkg, binPath)
+	}
+	wg.Wait()
+
+	var failures map[string]compileFailure
+	for _, oc := range outcomes {
+		if oc.err != nil {
+			if failures == nil {
+				failures = make(map[string]compileFailure)
+			}
+			failures[oc.pkg] = compileFailure{output: oc.output, err: oc.err}
+			continue
+		}
+		key := binaryKey{version: version, pkg: oc.pkg}
+		if oc.noTestFiles {
+			vt.compiledBinaries[key] = compiledBinary{noTestFiles: true}
+		} else {
+			vt.compiledBinaries[key] = compiledBinary{path: oc.binPath}
+		}
+	}
+	return failures, nil
+}
+
+func testBinaryFilename(version provider.Version, pkg string) string {
+	base := filepath.Base(pkg)
+	var safe strings.Builder
+	for _, r := range base {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+			safe.WriteRune(r)
+		}
+	}
+	name := safe.String()
+	if name == "" {
+		name = "pkg"
+	}
+	sum := sha256.Sum256([]byte(version.String() + "\x00" + pkg))
+	return fmt.Sprintf("%s-%s-%x.test", version.String(), name, sum[:6])
 }
 
 func (vt *Tester) makeLogPath(mode Mode, version provider.Version) (string, error) {
@@ -665,28 +952,43 @@ func (vt *Tester) UploadCassettes(head string, version provider.Version) error {
 	return nil
 }
 
-// Deletes the service account key.
+// Deletes the service account key and any compiled test binaries.
 func (vt *Tester) Cleanup() error {
-	if vt.saKeyPath == "" {
-		return nil
+	var errs []error
+	if vt.saKeyPath != "" {
+		saKeyPath := vt.saKeyPath
+		if !filepath.IsAbs(saKeyPath) && vt.baseDir != "" {
+			saKeyPath = filepath.Join(vt.baseDir, saKeyPath)
+		}
+		if err := vt.rnr.RemoveAll(saKeyPath); err != nil {
+			errs = append(errs, err)
+		}
 	}
-	if err := vt.rnr.RemoveAll(vt.saKeyPath); err != nil {
-		return err
+	if vt.compiledBinariesDir != "" {
+		if err := vt.rnr.RemoveAll(vt.compiledBinariesDir); err != nil {
+			errs = append(errs, err)
+		} else {
+			vt.compiledBinariesDir = ""
+			vt.compiledBinaries = make(map[binaryKey]compiledBinary)
+		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // Returns a list of all directories to run tests in.
-// Must be called after changing into the provider dir.
-func (vt *Tester) googleTestDirectory() ([]string, error) {
+func (vt *Tester) googleTestDirectory(repoPath string) ([]string, error) {
 	var testDirs []string
-	if allPackages, err := vt.rnr.Run("go", []string{"list", "./..."}, nil); err != nil {
+	allPackages, err := vt.rnr.RunInDir(repoPath, "go", []string{"list", "./..."}, nil)
+	if err != nil {
 		return nil, err
-	} else {
-		for _, dir := range strings.Split(allPackages, "\n") {
-			if !strings.Contains(dir, "github.com/hashicorp/terraform-provider-google-beta/scripts") {
-				testDirs = append(testDirs, dir)
-			}
+	}
+	for dir := range strings.SplitSeq(allPackages, "\n") {
+		dir = strings.TrimSpace(dir)
+		if dir == "" {
+			continue
+		}
+		if !strings.Contains(dir, "github.com/hashicorp/terraform-provider-google-beta/scripts") {
+			testDirs = append(testDirs, dir)
 		}
 	}
 	return testDirs, nil
@@ -713,43 +1015,213 @@ func (vt *Tester) printLogs(logPath string) {
 	})
 }
 
-func collectResult(output string) Result {
-	matches := testResultsExpression.FindAllStringSubmatch(output, -1)
-	resultSets := make(map[string]map[string]struct{}, 4)
-	for _, submatches := range matches {
-		if len(submatches) != 3 {
-			fmt.Printf("Warning: unexpected regex match found in test output: %v", submatches)
+type goTestEvent struct {
+	Time        time.Time `json:"Time"`
+	Action      string    `json:"Action"`
+	Package     string    `json:"Package"`
+	ImportPath  string    `json:"ImportPath"`
+	Test        string    `json:"Test"`
+	Elapsed     float64   `json:"Elapsed"`
+	Output      string    `json:"Output"`
+	FailedBuild string    `json:"FailedBuild"`
+}
+
+// parseTestJSON parses NDJSON output from `go test -json`, returning the
+// structured Result (including exact TestPackages mappings) and an
+// un-interleaved human-readable log reconstructed per package.
+func parseTestJSON(output string) (Result, string) {
+	resultSets := make(map[string]map[string]struct{}, 3)
+	subtestResultSets := make(map[string]map[string]struct{}, 3)
+	buildFailureSet := make(map[string]struct{})
+	var testPackages map[string]string
+	var panics []string
+
+	pkgLogs := make(map[string]*strings.Builder)
+	buildLogs := make(map[string]*strings.Builder)
+	var humanLog strings.Builder
+
+	flushBuilder := func(m map[string]*strings.Builder, key string) {
+		if sb, ok := m[key]; ok {
+			humanLog.WriteString(sb.String())
+			delete(m, key)
+		}
+	}
+
+	for rawLine := range strings.SplitSeq(output, "\n") {
+		line := strings.TrimRight(rawLine, "\r")
+		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		if _, ok := resultSets[submatches[1]]; !ok {
-			resultSets[submatches[1]] = make(map[string]struct{})
-		}
-		resultSets[submatches[1]][submatches[2]] = struct{}{}
-	}
-	matches = subtestResultsExpression.FindAllStringSubmatch(output, -1)
-	subtestResultSets := make(map[string]map[string]struct{}, 4)
-	for _, submatches := range matches {
-		if len(submatches) != 4 {
-			fmt.Printf("Warning: unexpected regex match found in test output: %v", submatches)
+		var ev goTestEvent
+		if err := json.Unmarshal([]byte(line), &ev); err != nil {
+			humanLog.WriteString(line)
+			humanLog.WriteByte('\n')
+			if strings.HasPrefix(line, "panic: ") {
+				panics = append(panics, line)
+			}
 			continue
 		}
-		if _, ok := subtestResultSets[submatches[1]]; !ok {
-			subtestResultSets[submatches[1]] = make(map[string]struct{})
-		}
-		subtestResultSets[submatches[1]][fmt.Sprintf("%s__%s", submatches[2], submatches[3])] = struct{}{}
-	}
-	results := make(map[string][]string, 5)
-	results["PANIC"] = testPanicExpression.FindAllString(output, -1)
-	sort.Strings(results["PANIC"])
 
-	buildFailuresMatches := buildFailedExpression.FindAllStringSubmatch(output, -1)
-	for _, submatches := range buildFailuresMatches {
-		if len(submatches) == 2 {
-			results["BUILD_FAILURE"] = append(results["BUILD_FAILURE"], filepath.Base(submatches[1]))
+		switch ev.Action {
+		case "build-output":
+			sb := buildLogs[ev.ImportPath]
+			if sb == nil {
+				sb = &strings.Builder{}
+				buildLogs[ev.ImportPath] = sb
+			}
+			sb.WriteString(ev.Output)
+		case "build-fail":
+			flushBuilder(buildLogs, ev.ImportPath)
+		case "output":
+			if ev.Package != "" {
+				sb := pkgLogs[ev.Package]
+				if sb == nil {
+					sb = &strings.Builder{}
+					pkgLogs[ev.Package] = sb
+				}
+				sb.WriteString(ev.Output)
+			} else {
+				humanLog.WriteString(ev.Output)
+			}
+			for outLine := range strings.SplitSeq(ev.Output, "\n") {
+				outLine = strings.TrimRight(outLine, "\r")
+				if strings.HasPrefix(outLine, "panic: ") {
+					panics = append(panics, outLine)
+				}
+			}
+		case "pass", "fail", "skip":
+			if ev.Test != "" {
+				kind := strings.ToUpper(ev.Action)
+				root, sub, isSub := strings.Cut(ev.Test, "/")
+				if !isSub {
+					if resultSets[kind] == nil {
+						resultSets[kind] = make(map[string]struct{})
+					}
+					resultSets[kind][ev.Test] = struct{}{}
+					if ev.Package != "" {
+						if testPackages == nil {
+							testPackages = make(map[string]string)
+						}
+						testPackages[ev.Test] = ev.Package
+					}
+				} else if !strings.Contains(sub, "/") {
+					if subtestResultSets[kind] == nil {
+						subtestResultSets[kind] = make(map[string]struct{})
+					}
+					subtestResultSets[kind][fmt.Sprintf("%s__%s", root, sub)] = struct{}{}
+				}
+			} else {
+				if ev.Action == "fail" && ev.FailedBuild != "" && ev.Package != "" {
+					buildFailureSet[filepath.Base(ev.Package)] = struct{}{}
+				}
+				flushBuilder(pkgLogs, ev.Package)
+			}
 		}
 	}
-	sort.Strings(results["BUILD_FAILURE"])
 
+	// Flush any remaining buffered output (e.g., if `go test` exited mid-package)
+	// in deterministic key order.
+	for _, m := range []map[string]*strings.Builder{buildLogs, pkgLogs} {
+		if len(m) == 0 {
+			continue
+		}
+		keys := make([]string, 0, len(m))
+		for k := range m {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			flushBuilder(m, k)
+		}
+	}
+
+	return buildResult(resultSets, subtestResultSets, panics, buildFailureSet, testPackages), humanLog.String()
+}
+
+// parseTestBinaryOutput parses verbose (`-test.v`) stdout and stderr from a
+// single compiled test binary invocation for package pkg.
+func parseTestBinaryOutput(pkg, stdout, stderr string) Result {
+	resultSets := make(map[string]map[string]struct{}, 3)
+	subtestResultSets := make(map[string]map[string]struct{}, 3)
+	var testPackages map[string]string
+	var panics []string
+
+	for rawLine := range strings.SplitSeq(stdout, "\n") {
+		line := strings.TrimRight(rawLine, "\r")
+		if strings.HasPrefix(line, "panic: ") {
+			panics = append(panics, line)
+			continue
+		}
+		if kind, name, ok := parseOutcomeLine(line); ok && !strings.Contains(name, "/") {
+			if resultSets[kind] == nil {
+				resultSets[kind] = make(map[string]struct{})
+			}
+			resultSets[kind][name] = struct{}{}
+			if pkg != "" {
+				if testPackages == nil {
+					testPackages = make(map[string]string)
+				}
+				testPackages[name] = pkg
+			}
+			continue
+		}
+		if rest, ok := strings.CutPrefix(line, "    "); ok {
+			if kind, fullName, ok := parseOutcomeLine(rest); ok {
+				if root, sub, isSub := strings.Cut(fullName, "/"); isSub && !strings.Contains(sub, "/") {
+					if subtestResultSets[kind] == nil {
+						subtestResultSets[kind] = make(map[string]struct{})
+					}
+					subtestResultSets[kind][fmt.Sprintf("%s__%s", root, sub)] = struct{}{}
+				}
+			}
+		}
+	}
+
+	for rawLine := range strings.SplitSeq(stderr, "\n") {
+		line := strings.TrimRight(rawLine, "\r")
+		if strings.HasPrefix(line, "panic: ") {
+			panics = append(panics, line)
+		}
+	}
+
+	return buildResult(resultSets, subtestResultSets, panics, nil, testPackages)
+}
+
+func parseOutcomeLine(line string) (kind, name string, ok bool) {
+	for _, k := range []string{"PASS", "FAIL", "SKIP"} {
+		if rest, found := strings.CutPrefix(line, "--- "+k+": "); found {
+			name, _, _ = strings.Cut(rest, " ")
+			if name != "" {
+				return k, name, true
+			}
+		}
+	}
+	return "", "", false
+}
+
+func extractStderr(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := err.Error()
+	if _, stderr, ok := strings.Cut(msg, "\nstderr:\n"); ok {
+		return stderr
+	}
+	if _, stderr, ok := strings.Cut(msg, "stderr:\n"); ok {
+		return stderr
+	}
+	return msg
+}
+
+func buildResult(resultSets, subtestResultSets map[string]map[string]struct{}, panics []string, buildFailureSet map[string]struct{}, testPackages map[string]string) Result {
+	sort.Strings(panics)
+	var buildFailures []string
+	for pkg := range buildFailureSet {
+		buildFailures = append(buildFailures, pkg)
+	}
+	sort.Strings(buildFailures)
+
+	results := make(map[string][]string, 3)
 	subtestResults := make(map[string][]string, 3)
 	for _, kind := range []string{"FAIL", "PASS", "SKIP"} {
 		for test := range resultSets[kind] {
@@ -768,7 +1240,48 @@ func collectResult(output string) Result {
 		FailedSubtests:  subtestResults["FAIL"],
 		PassedSubtests:  subtestResults["PASS"],
 		SkippedSubtests: subtestResults["SKIP"],
-		Panics:          results["PANIC"],
-		BuildFailures:   results["BUILD_FAILURE"],
+		Panics:          panics,
+		BuildFailures:   buildFailures,
+		TestPackages:    testPackages,
 	}
+}
+
+func mergeResults(parts ...Result) Result {
+	resultSets := make(map[string]map[string]struct{}, 3)
+	subtestResultSets := make(map[string]map[string]struct{}, 3)
+	buildFailureSet := make(map[string]struct{})
+	var testPackages map[string]string
+	var panics []string
+
+	addAll := func(dst map[string]map[string]struct{}, kind string, items []string) {
+		if len(items) == 0 {
+			return
+		}
+		if dst[kind] == nil {
+			dst[kind] = make(map[string]struct{}, len(items))
+		}
+		for _, item := range items {
+			dst[kind][item] = struct{}{}
+		}
+	}
+
+	for _, part := range parts {
+		addAll(resultSets, "PASS", part.PassedTests)
+		addAll(resultSets, "FAIL", part.FailedTests)
+		addAll(resultSets, "SKIP", part.SkippedTests)
+		addAll(subtestResultSets, "PASS", part.PassedSubtests)
+		addAll(subtestResultSets, "FAIL", part.FailedSubtests)
+		addAll(subtestResultSets, "SKIP", part.SkippedSubtests)
+		panics = append(panics, part.Panics...)
+		for _, bf := range part.BuildFailures {
+			buildFailureSet[bf] = struct{}{}
+		}
+		for test, pkg := range part.TestPackages {
+			if testPackages == nil {
+				testPackages = make(map[string]string)
+			}
+			testPackages[test] = pkg
+		}
+	}
+	return buildResult(resultSets, subtestResultSets, panics, buildFailureSet, testPackages)
 }

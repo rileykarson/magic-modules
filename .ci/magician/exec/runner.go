@@ -142,8 +142,18 @@ func (ar *Runner) AppendFile(name, data string) error {
 
 // Run the given command with the given args and env, return output and error if any
 func (ar *Runner) Run(name string, args []string, env map[string]string) (string, error) {
+	return ar.RunInDir(ar.cwd, name, args, env)
+}
+
+// RunInDir runs the given command in dir (or the runner's current working directory if dir is empty).
+// It is safe for concurrent use as long as callers do not concurrently mutate cwd via PushDir/PopDir.
+func (ar *Runner) RunInDir(dir, name string, args []string, env map[string]string) (string, error) {
 	cmd := exec.Command(name, args...)
-	cmd.Dir = ar.cwd
+	if dir != "" {
+		cmd.Dir = ar.abs(dir)
+	} else {
+		cmd.Dir = ar.cwd
+	}
 	for ev, val := range env {
 		cmd.Env = append(cmd.Env, fmt.Sprintf("%s=%s", ev, val))
 	}

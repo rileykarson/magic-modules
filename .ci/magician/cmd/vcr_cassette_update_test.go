@@ -354,20 +354,29 @@ exec /usr/bin/git "$@"`
 			sb.Runner.WriteFile("git", fakeGit)
 			sb.Runner.MustRun("chmod", []string{"+x", "git"}, nil)
 
-			// Simulates go list and integration tests natively via environment variables.
+			// Simulates go list, go test -json, and go test -c natively via environment variables.
 			fakeGo := `#!/bin/bash
 				if [ "$1" = "list" ]; then
-					echo "github.com/hashicorp/terraform-provider-google-beta/google-beta"
+					if [ "$2" = "./..." ]; then
+						echo "github.com/hashicorp/terraform-provider-google-beta/google-beta"
+						exit 0
+					fi
+					printf 'github.com/hashicorp/terraform-provider-google-beta/google-beta\t%s\n' "$PWD"
+					exit 0
+				elif [ "$1" = "test" ] && [ "$2" = "-c" ]; then
+					OUT_PATH="$4"
+					cat > "$OUT_PATH" <<'INNEREOF'
+#!/bin/bash
+echo "--- PASS: TestAccContainerNodePool_defaultDriverInstallation (590.29s)"
+echo "data" > "$VCR_PATH/new-cassette.txt"
+exit 0
+INNEREOF
+					chmod +x "$OUT_PATH"
 					exit 0
 				elif [ "$1" = "test" ]; then
 					if [ "$VCR_MODE" = "REPLAYING" ] && [ "$SIMULATE_REPLAY_FAILURE" = "true" ]; then
-						echo "--- FAIL: TestAccContainerNodePool_defaultDriverInstallation (590.29s)"
+						echo '{"Action":"fail","Package":"github.com/hashicorp/terraform-provider-google-beta/google-beta","Test":"TestAccContainerNodePool_defaultDriverInstallation"}'
 						exit 1
-					elif [ "$VCR_MODE" = "RECORDING" ]; then
-						echo "--- PASS: TestAccContainerNodePool_defaultDriverInstallation (590.29s)"
-						# Write a dummy cassette so we can verify it gets uploaded!
-						echo "data" > "$VCR_PATH/new-cassette.txt"
-						exit 0
 					fi
 					exit 0
 				fi`
@@ -421,7 +430,9 @@ func TestExecVCRCassetteUpdate_BuildFailure(t *testing.T) {
 			echo "github.com/hashicorp/terraform-provider-google-beta/google-beta/services/corebilling"
 			exit 0
 		elif [ "$1" = "test" ]; then
-			echo "FAIL	github.com/hashicorp/terraform-provider-google-beta/google-beta/services/corebilling [build failed]"
+			echo '{"ImportPath":"github.com/hashicorp/terraform-provider-google-beta/google-beta/services/corebilling","Action":"build-output","Output":"broken.go:1: undefined: foo\n"}'
+			echo '{"ImportPath":"github.com/hashicorp/terraform-provider-google-beta/google-beta/services/corebilling","Action":"build-fail"}'
+			echo '{"Action":"fail","Package":"github.com/hashicorp/terraform-provider-google-beta/google-beta/services/corebilling","FailedBuild":"github.com/hashicorp/terraform-provider-google-beta/google-beta/services/corebilling"}'
 			exit 1
 		fi`
 	sb.Runner.WriteFile("go", fakeGo)
@@ -458,5 +469,94 @@ func TestExecVCRCassetteUpdate_BuildFailure(t *testing.T) {
 
 	if !strings.Contains(err.Error(), "provider failed to build during VCR tests in REPLAYING mode") {
 		t.Errorf("Unexpected error message: %v", err)
+	}
+}
+
+func TestExecVCRCassetteUpdate_TargetsOwningPackage(t *testing.T) {
+	const (
+		pkgCompute   = "github.com/hashicorp/terraform-provider-google-beta/google-beta/services/compute"
+		pkgContainer = "github.com/hashicorp/terraform-provider-google-beta/google-beta/services/container"
+		pkgStorage   = "github.com/hashicorp/terraform-provider-google-beta/google-beta/services/storage"
+	)
+
+	sb := newSandbox(t)
+	sb.RequireAllowlist()
+
+	sb.Runner.WriteFile("gcloud", "#!/bin/bash\nexit 0\n")
+	sb.Runner.MustRun("chmod", []string{"+x", "gcloud"}, nil)
+
+	sb.Runner.WriteFile("git", `#!/bin/bash
+if [ "$1" = "clone" ]; then
+  mkdir -p "$3"
+  exit 0
+fi
+exec /usr/bin/git "$@"`)
+	sb.Runner.MustRun("chmod", []string{"+x", "git"}, nil)
+
+	goLogFile := sb.Dir + "/go_calls.log"
+	fakeGo := fmt.Sprintf(`#!/bin/bash
+LOG_FILE=%q
+if [ "$1" = "list" ]; then
+  if [ "$2" = "./..." ]; then
+    echo "LIST_ALL" >> "$LOG_FILE"
+    printf '%%s\n' %q %q %q
+    exit 0
+  fi
+  echo "LIST_DIRS" >> "$LOG_FILE"
+  printf '%%s\t%%s\n' %q "$PWD"
+  exit 0
+elif [ "$1" = "test" ] && [ "$2" = "-c" ]; then
+  OUT_PATH="$4"
+  PKG="${@: -1}"
+  echo "COMPILE|${PKG}" >> "$LOG_FILE"
+  cat > "$OUT_PATH" <<INNEREOF
+#!/bin/bash
+RUN_ARG=""
+for arg in "\$@"; do
+  case "\$arg" in
+    -test.run=*) RUN_ARG="\$arg" ;;
+  esac
+done
+echo "RUN|\${VCR_MODE}|${PKG}|\${RUN_ARG}" >> "${LOG_FILE}"
+echo "--- PASS: TestAccContainerNodePool_basic (2.00s)"
+exit 0
+INNEREOF
+  chmod +x "$OUT_PATH"
+  exit 0
+elif [ "$1" = "test" ]; then
+  echo '{"Action":"pass","Package":%q,"Test":"TestAccComputeInstance_basic","Elapsed":1}'
+  echo '{"Action":"fail","Package":%q,"Test":"TestAccContainerNodePool_basic","Elapsed":2}'
+  exit 1
+fi`, goLogFile, pkgCompute, pkgContainer, pkgStorage, pkgContainer, pkgCompute, pkgContainer)
+	sb.Runner.WriteFile("go", fakeGo)
+	sb.Runner.MustRun("chmod", []string{"+x", "go"}, nil)
+
+	ctlr := source.NewController("gopath", "hashicorp", "token", sb.Runner)
+	vt, err := vcr.NewTester(map[string]string{"SA_KEY": "sa_key"}, "ci-vcr-cassettes", "", sb.Runner.(vcr.ExecRunner), false)
+	if err != nil {
+		t.Fatalf("Failed to create new tester: %v", err)
+	}
+
+	if err := execVCRCassetteUpdate("buildID", "2024-07-08", sb.Runner, ctlr, vt); err != nil {
+		t.Fatalf("execVCRCassetteUpdate returned error: %v", err)
+	}
+
+	rawLog, err := os.ReadFile(goLogFile)
+	if err != nil {
+		t.Fatalf("Failed to read go_calls.log: %v", err)
+	}
+	wantLines := []string{
+		"LIST_ALL",
+		"LIST_DIRS",
+		"COMPILE|" + pkgContainer,
+		"RUN|RECORDING|" + pkgContainer + "|-test.run=^TestAccContainerNodePool_basic$",
+	}
+	gotLines := strings.Split(strings.TrimSpace(string(rawLog)), "\n")
+	if diff := cmp.Diff(wantLines, gotLines); diff != "" {
+		t.Errorf("go calls diff (-want +got):\n%s", diff)
+	}
+
+	if _, err := os.Stat(sb.Dir + "/testbins"); !os.IsNotExist(err) {
+		t.Errorf("expected testbins directory to be removed by Cleanup(), stat err = %v", err)
 	}
 }

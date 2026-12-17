@@ -39,6 +39,10 @@ type interceptingRunner struct {
 }
 
 func (s *interceptingRunner) Run(name string, args []string, env map[string]string) (string, error) {
+	return s.RunInDir("", name, args, env)
+}
+
+func (s *interceptingRunner) RunInDir(dir, name string, args []string, env map[string]string) (string, error) {
 	if !s.strictMode {
 		if !strings.Contains(name, string(filepath.Separator)) {
 			sandboxBin := filepath.Join(s.sbDir, name)
@@ -46,18 +50,27 @@ func (s *interceptingRunner) Run(name string, args []string, env map[string]stri
 				name = sandboxBin
 			}
 		}
-		return s.Runner.Run(name, args, env)
+		return s.Runner.RunInDir(dir, name, args, env)
 	}
 
 	baseName := filepath.Base(name)
 
 	sandboxBin := filepath.Join(s.sbDir, baseName)
 	if _, err := os.Stat(sandboxBin); err == nil {
-		return s.Runner.Run(sandboxBin, args, env)
+		return s.Runner.RunInDir(dir, sandboxBin, args, env)
+	}
+
+	// Allow executing binaries created inside the sandbox directory (e.g., compiled test binaries).
+	cleanName := filepath.Clean(name)
+	cleanSbDir := filepath.Clean(s.sbDir)
+	if strings.HasPrefix(cleanName, cleanSbDir+string(filepath.Separator)) {
+		if _, err := os.Stat(cleanName); err == nil {
+			return s.Runner.RunInDir(dir, cleanName, args, env)
+		}
 	}
 
 	if s.allowedPassthrough[baseName] {
-		return s.Runner.Run(name, args, env)
+		return s.Runner.RunInDir(dir, name, args, env)
 	}
 
 	return "", fmt.Errorf("command %q is not in the passthrough list and no sandbox mock was found. Please mock it or add it to the passthrough list", baseName)
