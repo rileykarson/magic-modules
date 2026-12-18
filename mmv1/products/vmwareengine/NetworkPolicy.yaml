@@ -29,9 +29,10 @@ timeouts:
   insert_minutes: 60
   update_minutes: 60
   delete_minutes: 60
-sweeper:
-  url_substitutions:
-    - region: me-west1
+# Handwritten sweeper in third_party/terraform/services/vmwareengine/resource_vmwareengine_network_policy_sweeper.go
+# sweeps all test regions, orders after external addresses and external access rules, and cleans up
+# auto-generated network-policy-* policies attached to sweepable VMware Engine networks.
+exclude_sweeper: true
 async:
   type: OpAsync
   operation:
