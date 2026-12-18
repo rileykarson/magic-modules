@@ -7,19 +7,23 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
 	"github.com/hashicorp/terraform-plugin-testing/querycheck"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-plugin-testing/tfversion"
 
 	"github.com/hashicorp/terraform-provider-google/google/acctest"
-	"github.com/hashicorp/terraform-provider-google/google/services/resourcemanager"
+	"github.com/hashicorp/terraform-provider-google/google/envvar"
+	_ "github.com/hashicorp/terraform-provider-google/google/services/resourcemanager"
 )
 
 func TestAccFolderIamMemberList_queryIdentity(t *testing.T) {
 	t.Parallel()
 
-	folderName := resourcemanager.BootstrapSharedTestFolder(t, "tf-test_iam_member_list")
-
+	org := envvar.GetTestOrgFromEnv(t)
+	folderDisplayName := "tf-test-" + acctest.RandString(t, 10)
 	role := "roles/compute.instanceAdmin"
 	member := "user:admin@hashicorptest.com"
+
+	var listScope acctest.ListScopeCapture
 
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
@@ -29,17 +33,21 @@ func TestAccFolderIamMemberList_queryIdentity(t *testing.T) {
 		},
 		Steps: []resource.TestStep{
 			{
-				Config: testAccFolderIamMemberCreate(folderName, role, member),
+				Config: testAccFolderIamMemberCreate(org, folderDisplayName, role, member),
 				Check: resource.ComposeTestCheckFunc(
-					resource.TestCheckResourceAttr("google_folder_iam_member.test", "folder", folderName),
+					resource.TestCheckResourceAttrPair("google_folder_iam_member.test", "folder", "google_folder.test", "name"),
 					resource.TestCheckResourceAttr("google_folder_iam_member.test", "role", role),
 					resource.TestCheckResourceAttr("google_folder_iam_member.test", "member", member),
+					listScope.CaptureFrom(map[string]acctest.ListScopeSource{
+						"folder": {Addr: "google_folder.test", Attr: "name"},
+					}),
 				),
 			},
 
 			{
-				Query:  true,
-				Config: testAccFolderIamMemberListQuery(folderName),
+				Query:           true,
+				Config:          testAccFolderIamMemberListQuery(),
+				ConfigVariables: listScope.AsConfigVariables(),
 				QueryResultChecks: []querycheck.QueryResultCheck{
 					querycheck.ExpectLengthAtLeast("google_folder_iam_member.test", 1),
 				},
@@ -52,10 +60,13 @@ func TestAccFolderIamMemberList_queryIdentity(t *testing.T) {
 func TestAccFolderIamMemberList_queryIdentityWithFilter(t *testing.T) {
 	t.Parallel()
 
-	folderName := resourcemanager.BootstrapSharedTestFolder(t, "tf-test_iam_member_list")
-
+	org := envvar.GetTestOrgFromEnv(t)
+	folderDisplayName := "tf-test-" + acctest.RandString(t, 10)
 	role := "roles/compute.instanceAdmin"
 	member := "user:admin@hashicorptest.com"
+
+	var listScope acctest.ListScopeCapture
+	var folderName string
 
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
@@ -65,21 +76,41 @@ func TestAccFolderIamMemberList_queryIdentityWithFilter(t *testing.T) {
 		},
 		Steps: []resource.TestStep{
 			{
-				Config: testAccFolderIamMemberCreate(folderName, role, member),
+				Config: testAccFolderIamMemberCreate(org, folderDisplayName, role, member),
 				Check: resource.ComposeTestCheckFunc(
-					resource.TestCheckResourceAttr("google_folder_iam_member.test", "folder", folderName),
+					resource.TestCheckResourceAttrPair("google_folder_iam_member.test", "folder", "google_folder.test", "name"),
 					resource.TestCheckResourceAttr("google_folder_iam_member.test", "role", role),
 					resource.TestCheckResourceAttr("google_folder_iam_member.test", "member", member),
+					listScope.CaptureFrom(map[string]acctest.ListScopeSource{
+						"folder": {Addr: "google_folder.test", Attr: "name"},
+					}),
+					func(s *terraform.State) error {
+						rs, ok := s.RootModule().Resources["google_folder.test"]
+						if !ok {
+							return fmt.Errorf("resource not found in state: google_folder.test")
+						}
+						folderName = rs.Primary.Attributes["name"]
+						return nil
+					},
 				),
 			},
 
 			{
-				Query:  true,
-				Config: testAccFolderIamMemberListQueryWithFilters(folderName, role, member),
+				Query:           true,
+				Config:          testAccFolderIamMemberListQueryWithFilters(role, member),
+				ConfigVariables: listScope.AsConfigVariables(),
 				QueryResultChecks: []querycheck.QueryResultCheck{
 					querycheck.ExpectLength("google_folder_iam_member.test", 1),
 					querycheck.ExpectIdentity("google_folder_iam_member.test", map[string]knownvalue.Check{
-						"folder":          knownvalue.StringExact(folderName),
+						"folder": knownvalue.StringFunc(func(v string) error {
+							if folderName == "" {
+								return fmt.Errorf("folder name was not captured from create step")
+							}
+							if v != folderName {
+								return fmt.Errorf("expected folder %q, got %q", folderName, v)
+							}
+							return nil
+						}),
 						"role":            knownvalue.StringExact(role),
 						"member":          knownvalue.StringExact(member),
 						"condition_title": knownvalue.Null(),
@@ -90,43 +121,50 @@ func TestAccFolderIamMemberList_queryIdentityWithFilter(t *testing.T) {
 	})
 }
 
-func testAccFolderIamMemberCreate(folderName, role, member string) string {
+func testAccFolderIamMemberCreate(org, folderDisplayName, role, member string) string {
 	return fmt.Sprintf(`
+resource "google_folder" "test" {
+	parent              = "organizations/%s"
+	display_name        = "%s"
+	deletion_protection = false
+}
+
 resource "google_folder_iam_member" "test" {
-	folder = "%s"
-	role = "%s"
+	folder = google_folder.test.name
+	role   = "%s"
 	member = "%s"
 }
-`, folderName, role, member)
+`, org, folderDisplayName, role, member)
 }
 
-func testAccFolderIamMemberListQuery(folderName string) string {
-	return fmt.Sprintf(`
+func testAccFolderIamMemberListQuery() string {
+	return `
+variable "folder" { type = string }
 
 list "google_folder_iam_member" "test" {
-	provider = google
+	provider         = google
 	include_resource = true
-	limit = 1000
+	limit            = 1000
 	config {
-		folder = "%s"
+		folder = var.folder
 	}
-
 }
-`, folderName)
+`
 }
 
-func testAccFolderIamMemberListQueryWithFilters(folderName, role, member string) string {
+func testAccFolderIamMemberListQueryWithFilters(role, member string) string {
 	return fmt.Sprintf(`
+variable "folder" { type = string }
+
 list "google_folder_iam_member" "test" {
-	provider = google
+	provider         = google
 	include_resource = true
-	limit = 1000
+	limit            = 1000
 	config {
-		folder = "%s"
-		role = "%s"
+		folder = var.folder
+		role   = "%s"
 		member = "%s"
 	}
-
 }
-`, folderName, role, member)
+`, role, member)
 }
