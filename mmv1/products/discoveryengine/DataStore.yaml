@@ -46,12 +46,9 @@ async:
   result:
     resource_inside_response: false
 custom_code:
-sweeper:
-  dependencies:
-    - 'google_discovery_engine_chat_engine'
-  url_substitutions:
-    - region: "eu"
-    - region: "global"
+# Handwritten sweeper in third_party/terraform/services/discoveryengine/resource_discovery_engine_data_store_sweeper.go
+# skips connector-backed data stores and deletes engines referencing only sweepable test data stores before deletion.
+exclude_sweeper: true
 samples:
   - name: 'discoveryengine_datastore_basic'
     primary_resource_id: 'basic'
