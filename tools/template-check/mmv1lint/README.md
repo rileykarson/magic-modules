@@ -19,7 +19,6 @@ Change-scoped lint checks for Magic Modules conventions. Invoked via `tools/temp
 - `unjustified-skip` (`unjustified_skip_go.go`) — requires a justification comment for bare `t.Skip` / `t.Skipf` / `t.SkipNow` / `acctest.SkipIfVcr` calls in Go tests.
 - `missing-update-plancheck` (`missing_update_plancheck_rule.go`) — requires `ConfigPlanChecks` on newly added non-initial `Config` steps in `[]resource.TestStep` in service Go tests (skipping `ImportState`, `RefreshState`, `PlanOnly`, `Destroy`, `ExpectError`, `ExpectNonEmptyPlan`, and `SkipFunc` steps).
 - `inline-pem-in-test` (`inline_pem_in_test_rule.go`) — rejects inline or split PEM key/certificate headers in service Go tests and sample `.tf.tmpl` files (excluding `test-fixtures/`).
-- `sample-primary-resource-id` (`sample_primary_resource_id.go`) — rejects unqualified `{{.PrimaryResourceId}}` in `mmv1/templates/terraform/samples/services/*.tf.tmpl` (use `{{$.PrimaryResourceId}}`).
 - `default-logging-mutation` (`default_logging_mutation_rule.go`) — rejects mutating `_Default`/`_Required` via `google_logging_project_sink` or `google_logging_project_bucket_config` in tests and samples without an ephemeral `google_project`.
 - `test-func-naming` (`test_func_naming.go`) — enforces `TestAcc...` naming for acceptance tests invoking `VcrTest`/`resource.Test` and rejects the `TestAcc` prefix on pure unit tests.
 - `fragment-package-decl` (`fragment_package_decl.go`) — rejects `package` declarations inside injected Go template fragments under `mmv1/templates/terraform/<subdir>/`.

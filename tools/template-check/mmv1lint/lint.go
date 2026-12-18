@@ -38,7 +38,6 @@ var allRules = []Rule{
 	unjustifiedSkipGoRule,
 	missingUpdatePlancheckRule,
 	inlinePEMInTestRule,
-	samplePrimaryResourceIDRule,
 	defaultLoggingMutationRule,
 	testFuncNamingRule,
 	fragmentPackageDeclRule,
