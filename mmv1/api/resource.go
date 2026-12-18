@@ -24,6 +24,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/GoogleCloudPlatform/magic-modules/mmv1/api/product"
 	"github.com/GoogleCloudPlatform/magic-modules/mmv1/api/resource"
@@ -744,6 +745,35 @@ func (r *Resource) Validate() (es []error) {
 		}
 		if r.ExcludeRead {
 			es = append(es, fmt.Errorf("resource %s: generate_list_resource requires read support; remove exclude_read or disable generate_list_resource", r.Name))
+		}
+	}
+
+	es = append(es, r.Sweeper.Validate(r.Name)...)
+
+	if r.Datasource != nil && r.Datasource.Generate && r.ExcludeResource {
+		es = append(es, fmt.Errorf("resource %s: datasource_experimental.generate cannot be combined with exclude_resource: true", r.Name))
+	}
+
+	if r.DeletionPolicyCustomDocs {
+		hasDeletionPolicy := slices.ContainsFunc(r.VirtualFields, func(vf *Type) bool {
+			return vf.Name == "deletion_policy"
+		})
+		if !hasDeletionPolicy {
+			es = append(es, fmt.Errorf("resource %s: deletion_policy_custom_docs requires a virtual_fields entry named `deletion_policy`", r.Name))
+		}
+	}
+
+	for _, preds := range []struct {
+		field string
+		list  []string
+	}{
+		{"error_retry_predicates", r.ErrorRetryPredicates},
+		{"error_abort_predicates", r.ErrorAbortPredicates},
+	} {
+		for _, p := range preds.list {
+			if !strings.Contains(p, ".") && len(p) > 0 && unicode.IsLower(rune(p[0])) {
+				es = append(es, fmt.Errorf("resource %s: unqualified %s entry %q must be exported (uppercase first letter) so generated `package <svc>_test` compiles", r.Name, preds.field, p))
+			}
 		}
 	}
 

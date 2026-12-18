@@ -2321,3 +2321,113 @@ func TestResourceExtraMetadataFields(t *testing.T) {
 		})
 	}
 }
+
+func TestResourceValidateAdditionalChecks(t *testing.T) {
+	t.Parallel()
+
+	baseResource := func() *api.Resource {
+		r := &api.Resource{
+			Name:        "Widget",
+			Description: "A widget.",
+			BaseUrl:     "projects/{{project}}/widgets",
+			Properties: []*api.Type{
+				{Name: "displayName", Type: "String"},
+			},
+		}
+		p := &api.Product{Name: "Test", Versions: []*product.Version{{Name: "ga"}}}
+		p.Version = p.Versions[0]
+		r.SetDefault(p)
+		return r
+	}
+
+	cases := []struct {
+		name    string
+		mutate  func(*api.Resource)
+		wantErr string
+	}{
+		{
+			name:   "valid default resource",
+			mutate: func(*api.Resource) {},
+		},
+		{
+			name: "invalid sweeper surfaces from Resource.Validate",
+			mutate: func(r *api.Resource) {
+				r.Sweeper = resource.Sweeper{WaitForDeleteOperation: true}
+			},
+			wantErr: "sweeper.wait_for_delete_operation",
+		},
+		{
+			name: "datasource_experimental.generate with exclude_resource rejected",
+			mutate: func(r *api.Resource) {
+				r.Datasource = &resource.Datasource{Generate: true}
+				r.ExcludeResource = true
+			},
+			wantErr: "datasource_experimental.generate cannot be combined with exclude_resource: true",
+		},
+		{
+			name: "datasource_experimental without generate with exclude_resource allowed",
+			mutate: func(r *api.Resource) {
+				r.Datasource = &resource.Datasource{Generate: false}
+				r.ExcludeResource = true
+			},
+		},
+		{
+			name: "deletion_policy_custom_docs without deletion_policy virtual field rejected",
+			mutate: func(r *api.Resource) {
+				r.DeletionPolicyCustomDocs = true
+			},
+			wantErr: "deletion_policy_custom_docs requires a virtual_fields entry named `deletion_policy`",
+		},
+		{
+			name: "deletion_policy_custom_docs with deletion_policy virtual field allowed",
+			mutate: func(r *api.Resource) {
+				r.DeletionPolicyCustomDocs = true
+				vf := &api.Type{Name: "deletion_policy", Type: "String"}
+				r.VirtualFields = []*api.Type{vf}
+				vf.SetDefault(r)
+			},
+		},
+		{
+			name: "unexported unqualified error_retry_predicates rejected",
+			mutate: func(r *api.Resource) {
+				r.ErrorRetryPredicates = []string{"isRetryable"}
+			},
+			wantErr: "error_retry_predicates",
+		},
+		{
+			name: "unexported unqualified error_abort_predicates rejected",
+			mutate: func(r *api.Resource) {
+				r.ErrorAbortPredicates = []string{"isFatal"}
+			},
+			wantErr: "error_abort_predicates",
+		},
+		{
+			name: "exported and qualified predicates allowed",
+			mutate: func(r *api.Resource) {
+				r.ErrorRetryPredicates = []string{"IsRetryable", "transport_tpg.IsPeeringOperationInProgress"}
+				r.ErrorAbortPredicates = []string{"IsFatal", "transport_tpg.IsSqlOperationInProgressError"}
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := baseResource()
+			tc.mutate(r)
+			errs := r.Validate()
+			if tc.wantErr == "" {
+				if len(errs) != 0 {
+					t.Fatalf("Validate() = %v, want no errors", errs)
+				}
+				return
+			}
+			for _, err := range errs {
+				if strings.Contains(err.Error(), tc.wantErr) {
+					return
+				}
+			}
+			t.Fatalf("Validate() = %v, want error containing %q", errs, tc.wantErr)
+		})
+	}
+}
