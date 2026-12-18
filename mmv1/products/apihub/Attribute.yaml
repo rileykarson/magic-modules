@@ -40,6 +40,8 @@ update_mask: true
 update_verb: PATCH
 import_format:
   - projects/{{project}}/locations/{{location}}/attributes/{{attribute_id}}
+# Hand-written sweeper in resource_apihub_attribute_sweeper.go sweeps user-defined attributes in the bootstrapped API Hub project.
+exclude_sweeper: true
 custom_diff:
   - customdiff.ForceNewIfChange("cardinality", isApihubAttributeCardinalityDecrease)
 autogen_status: QXR0cmlidXRlQXV0b2dlblYyQWdlbnQ=
