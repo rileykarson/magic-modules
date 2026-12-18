@@ -28,6 +28,9 @@ self_link: hive/v1/projects/{{project}}/catalogs/{{name}}
 create_url: hive/v1/projects/{{project}}/catalogs?hiveCatalogId={{name}}&primary_location={{primary_location}}
 update_mask: true
 update_verb: PATCH
+# Handwritten sweeper in third_party/terraform/services/biglakehive/resource_biglake_hive_catalog_sweeper.go
+# deletes nested HiveDatabases and HiveTables before deleting each HiveCatalog.
+exclude_sweeper: true
 # The IAM policy is shared with Iceberg Catalog (biglakeiceberg).
 iam_policy:
   method_name_separator: ':'
