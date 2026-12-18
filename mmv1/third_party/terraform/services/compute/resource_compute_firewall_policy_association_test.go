@@ -2,13 +2,17 @@ package compute_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-provider-google/google/acctest"
 	"github.com/hashicorp/terraform-provider-google/google/envvar"
-	_ "github.com/hashicorp/terraform-provider-google/google/services/compute"
+	"github.com/hashicorp/terraform-provider-google/google/services/compute"
 	_ "github.com/hashicorp/terraform-provider-google/google/services/resourcemanager"
+	"github.com/hashicorp/terraform-provider-google/google/tpgresource"
+	transport_tpg "github.com/hashicorp/terraform-provider-google/google/transport"
 )
 
 func TestAccComputeFirewallPolicyAssociation_basic(t *testing.T) {
@@ -22,6 +26,7 @@ func TestAccComputeFirewallPolicyAssociation_basic(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckComputeFirewallPolicyAssociationDestroyProducer(t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccComputeFirewallPolicyAssociation_basic(context),
@@ -79,6 +84,7 @@ func TestAccComputeFirewallPolicyAssociation_organization(t *testing.T) {
 		ExternalProviders: map[string]resource.ExternalProvider{
 			"time": {},
 		},
+		CheckDestroy: testAccCheckComputeFirewallPolicyAssociationDestroyProducer(t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccComputeFirewallPolicyAssociation_organization(context),
@@ -126,6 +132,7 @@ func TestAccComputeFirewallPolicyAssociation_swapover(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckComputeFirewallPolicyAssociationDestroyProducer(t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccComputeFirewallPolicyAssociation_basic(context),
@@ -180,4 +187,40 @@ resource "google_compute_firewall_policy_association" "default" {
   name = "tf-test-association-%{random_suffix}"
 }
 `, context)
+}
+
+func testAccCheckComputeFirewallPolicyAssociationDestroyProducer(t *testing.T) func(s *terraform.State) error {
+	return func(s *terraform.State) error {
+		for name, rs := range s.RootModule().Resources {
+			if rs.Type != "google_compute_firewall_policy_association" {
+				continue
+			}
+			if strings.HasPrefix(name, "data.") {
+				continue
+			}
+
+			config := acctest.GoogleProviderConfig(t)
+			firewallPolicy := tpgresource.GetResourceNameFromSelfLink(rs.Primary.Attributes["firewall_policy"])
+			assocName := rs.Primary.Attributes["name"]
+			url := fmt.Sprintf("%slocations/global/firewallPolicies/%s/getAssociation?name=%s", transport_tpg.BaseUrl(compute.Product, config), firewallPolicy, assocName)
+
+			billingProject := ""
+			if config.BillingProject != "" {
+				billingProject = config.BillingProject
+			}
+
+			_, err := transport_tpg.SendRequest(transport_tpg.SendRequestOptions{
+				Config:    config,
+				Method:    "GET",
+				Project:   billingProject,
+				RawURL:    url,
+				UserAgent: config.UserAgent,
+			})
+			if err == nil {
+				return fmt.Errorf("ComputeFirewallPolicyAssociation still exists at %s", url)
+			}
+		}
+
+		return nil
+	}
 }
