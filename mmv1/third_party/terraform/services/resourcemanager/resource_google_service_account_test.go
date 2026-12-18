@@ -3,6 +3,7 @@ package resourcemanager_test
 import (
 	"fmt"
 	"maps"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -11,6 +12,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/tfversion"
 	"github.com/hashicorp/terraform-provider-google/google/acctest"
 	"github.com/hashicorp/terraform-provider-google/google/envvar"
+	"github.com/hashicorp/terraform-provider-google/google/services/iambeta"
 	tpgresourcemanager "github.com/hashicorp/terraform-provider-google/google/services/resourcemanager"
 	"github.com/hashicorp/terraform-provider-google/google/tpgresource"
 )
@@ -30,6 +32,7 @@ func TestAccServiceAccount_basic(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckGoogleServiceAccountDestroyProducer(t),
 		Steps: []resource.TestStep{
 			// The first step creates a basic service account
 			{
@@ -105,6 +108,7 @@ func TestAccServiceAccount_createIgnoreAlreadyExists(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckGoogleServiceAccountDestroyProducer(t),
 		Steps: []resource.TestStep{
 			// The first step creates a basic service account
 			{
@@ -147,6 +151,7 @@ func TestAccServiceAccount_existingResourceCreateIgnoreAlreadyExists(t *testing.
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckGoogleServiceAccountDestroyProducer(t),
 		Steps: []resource.TestStep{
 			// The first step creates a new resource with create_ignore_already_exists=false
 			{
@@ -190,6 +195,7 @@ func TestAccServiceAccount_Disabled(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckGoogleServiceAccountDestroyProducer(t),
 		Steps: []resource.TestStep{
 			// The first step creates a basic service account
 			{
@@ -255,6 +261,7 @@ func TestAccServiceAccount_importBlockWithResourceIdentity(t *testing.T) {
 		},
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckGoogleServiceAccountDestroyProducer(t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccServiceAccountBasic(accountId, displayName, desc),
@@ -272,6 +279,27 @@ func TestAccServiceAccount_importBlockWithResourceIdentity(t *testing.T) {
 			},
 		},
 	})
+}
+
+func testAccCheckGoogleServiceAccountDestroyProducer(t *testing.T) func(s *terraform.State) error {
+	return func(s *terraform.State) error {
+		for name, rs := range s.RootModule().Resources {
+			if rs.Type != "google_service_account" {
+				continue
+			}
+			if strings.HasPrefix(name, "data.") {
+				continue
+			}
+
+			config := acctest.GoogleProviderConfig(t)
+			_, err := iambeta.NewClient(config, config.UserAgent).Projects.ServiceAccounts.Get(rs.Primary.ID).Do()
+			if err == nil {
+				return fmt.Errorf("Service Account still exists at %s", rs.Primary.ID)
+			}
+		}
+
+		return nil
+	}
 }
 
 func testAccStoreServiceAccountUniqueId(uniqueId *string) resource.TestCheckFunc {
