@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -66,6 +67,18 @@ func checkIgnoreReadInArray(files []ChangedFile) ([]Finding, error) {
 		}
 	}
 	return findings, nil
+}
+
+func isProductMetadataYAML(p string) bool {
+	base := path.Base(p)
+	return base == "product.yaml" || base == "go_product.yaml"
+}
+
+func productYAMLSeqItemPath(parentPath string, item *yaml.Node, idx int) string {
+	if name, ok := mappingScalarField(item, "name"); ok {
+		return fmt.Sprintf("%s[%s]", parentPath, name)
+	}
+	return fmt.Sprintf("%s[%d]", parentPath, idx)
 }
 
 func parseIgnoreReadInArray(data []byte) ([]ignoreReadInArrayEntry, error) {

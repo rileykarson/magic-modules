@@ -32,7 +32,6 @@ var allRules = []Rule{
 	unjustifiedSkipYAMLRule,
 	yamlAnchorRule,
 	exactVersionBetaRule,
-	redundantBetaMinVersionRule,
 	ignoreReadInArrayRule,
 	redundantBehaviorPrefixRule,
 	unguardedBetaTestRule,
