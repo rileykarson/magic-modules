@@ -15,6 +15,7 @@ package resource
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -156,6 +157,42 @@ type ParentResource struct {
 	// If specified, Template takes precedence over using the raw ParentField value.
 	// At least one of ParentField or Template is required.
 	Template string `yaml:"template"`
+}
+
+func (s Sweeper) Validate(rName string) (es []error) {
+	if s.WaitForDeleteOperation {
+		es = append(es, fmt.Errorf("resource %s: sweeper.wait_for_delete_operation is for local debugging only and must not be checked in", rName))
+	}
+
+	if s.QueryString != "" && !strings.HasPrefix(s.QueryString, "?") && !strings.HasPrefix(s.QueryString, "&") {
+		es = append(es, fmt.Errorf("resource %s: sweeper.query_string must start with '?' or '&' (got %q)", rName, s.QueryString))
+	}
+
+	if s.EnsureValue != nil && strings.TrimSpace(s.EnsureValue.Field) == "" {
+		es = append(es, fmt.Errorf("resource %s: sweeper.ensure_value.field is required", rName))
+	}
+
+	if s.Parent != nil {
+		if s.Parent.ResourceType == "" {
+			es = append(es, fmt.Errorf("resource %s: sweeper.parent.resource_type is required", rName))
+		}
+		if s.Parent.ChildField == "" {
+			es = append(es, fmt.Errorf("resource %s: sweeper.parent.child_field is required", rName))
+		}
+		if s.Parent.ParentField == "" && s.Parent.Template == "" {
+			es = append(es, fmt.Errorf("resource %s: sweeper.parent requires at least one of parent_field or template", rName))
+		}
+		if s.Parent.ParentFieldRegex != "" {
+			re, err := regexp.Compile(s.Parent.ParentFieldRegex)
+			if err != nil {
+				es = append(es, fmt.Errorf("resource %s: sweeper.parent.parent_field_regex %q is invalid: %w", rName, s.Parent.ParentFieldRegex, err))
+			} else if re.NumSubexp() < 1 {
+				es = append(es, fmt.Errorf("resource %s: sweeper.parent.parent_field_regex %q must contain at least one capture group", rName, s.Parent.ParentFieldRegex))
+			}
+		}
+	}
+
+	return es
 }
 
 // EnvVarInterpolate takes a string and replaces any environment variable patterns
