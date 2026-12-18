@@ -227,12 +227,17 @@ func listAndAction{{ $.ResourceName }}(action sweeper.ResourceAction) error {
 				var rl []interface{}
 				zones := resourceList.(map[string]interface{})
 				// Loop through every zone in the list response
-				for _, zonesValue := range zones {
+				for zoneKey, zonesValue := range zones {
 					zone := zonesValue.(map[string]interface{})
 					for k, v := range zone {
 						// Zone map either has resources or a warning stating there were no resources found in the zone
 						if k != "warning" {
 							resourcesInZone := v.([]interface{})
+							for _, r := range resourcesInZone {
+								if obj, ok := r.(map[string]interface{}); ok && obj["zone"] == nil && strings.HasPrefix(zoneKey, "zones/") {
+									obj["zone"] = zoneKey
+								}
+							}
 							rl = append(rl, resourcesInZone...)
 						}
 					}
