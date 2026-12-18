@@ -21,6 +21,8 @@ Change-scoped lint checks for Magic Modules conventions. Invoked via `tools/temp
 - `test-func-naming` (`test_func_naming.go`) — enforces `TestAcc...` naming for acceptance tests invoking `VcrTest`/`resource.Test` and rejects the `TestAcc` prefix on pure unit tests.
 - `fragment-package-decl` (`fragment_package_decl.go`) — rejects `package` declarations inside injected Go template fragments under `mmv1/templates/terraform/<subdir>/`.
 - `duplicate-constant-func` (`duplicate_constant_func.go`) — flags top-level helper functions added to both `constants/` or `custom_code/` templates and handwritten `*_test.go{,.tmpl}` files in the same diff.
+- `bundled-ci-infra` (`bundled_ci_infra.go`) — rejects bundling `.ci/infra/terraform/main.tf` edits with `mmv1/` changes in the same diff.
+- `agents-doc-hygiene` (`agents_doc_hygiene.go`) — checks `AGENTS.md` and `.agents/*.md` (excluding `.agents/archive/`) for verbatim `SKILL_TEMPLATE.md` placeholders, `googleapis/magic-modules` typos, and broken relative markdown links outside code blocks/spans.
 
 ## Adding a rule
 

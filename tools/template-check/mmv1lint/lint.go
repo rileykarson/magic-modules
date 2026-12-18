@@ -40,6 +40,8 @@ var allRules = []Rule{
 	testFuncNamingRule,
 	fragmentPackageDeclRule,
 	duplicateConstantFuncRule,
+	bundledCIInfraRule,
+	agentsDocHygieneRule,
 }
 
 // Pathspecs returns the deduplicated git pathspecs required by all registered rules.
