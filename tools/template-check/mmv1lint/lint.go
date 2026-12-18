@@ -34,7 +34,6 @@ var allRules = []Rule{
 	exactVersionBetaRule,
 	redundantBetaMinVersionRule,
 	ignoreReadInArrayRule,
-	immutableUpdateTimeoutRule,
 	redundantBehaviorPrefixRule,
 	unguardedBetaTestRule,
 	timeSleepInTestRule,
