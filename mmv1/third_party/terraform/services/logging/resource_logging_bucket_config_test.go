@@ -2,6 +2,7 @@ package logging_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -63,6 +64,7 @@ func TestAccLoggingBucketConfigProject_basic(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckLoggingProjectBucketConfigDestroyProducer(t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccLoggingBucketConfigProject_basic(context, 30),
@@ -112,6 +114,7 @@ func TestAccLoggingBucketConfigProject_analyticsEnabled(t *testing.T) {
 		ExternalProviders: map[string]resource.ExternalProvider{
 			"time": {},
 		},
+		CheckDestroy: testAccCheckLoggingProjectBucketConfigDestroyProducer(t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccLoggingBucketConfigProject_basic(context, 30),
@@ -161,6 +164,7 @@ func TestAccLoggingBucketConfigProject_cmekSettings(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckLoggingProjectBucketConfigDestroyProducer(t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccLoggingBucketConfigProject_cmekSettings(context, keyRingName, cryptoKeyName, cryptoKeyNameUpdate),
@@ -460,6 +464,7 @@ func TestAccLoggingBucketConfig_CreateBuckets_withCustomId(t *testing.T) {
 		acctest.VcrTest(t, resource.TestCase{
 			PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 			ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+			CheckDestroy:             testAccCheckLoggingProjectBucketConfigDestroyProducer(t),
 			Steps: []resource.TestStep{
 				{
 					Config: config,
@@ -640,6 +645,7 @@ func TestAccLoggingBucketConfigProject_indexConfigs(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckLoggingProjectBucketConfigDestroyProducer(t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccLoggingBucketConfigProject_indexConfigs(context, "INDEX_TYPE_STRING", "INDEX_TYPE_STRING"),
@@ -767,4 +773,45 @@ resource "google_logging_project_bucket_config" "default" {
 	depends_on = [time_sleep.wait_1_minute]
 }
 `, context), retention, retention)
+}
+
+func testAccCheckLoggingProjectBucketConfigDestroyProducer(t *testing.T) func(s *terraform.State) error {
+	return func(s *terraform.State) error {
+		for name, rs := range s.RootModule().Resources {
+			if rs.Type != "google_logging_project_bucket_config" {
+				continue
+			}
+			if strings.HasPrefix(name, "data.") {
+				continue
+			}
+			bucketId := rs.Primary.Attributes["bucket_id"]
+			if bucketId == "_Default" || bucketId == "_Required" {
+				continue
+			}
+
+			config := acctest.GoogleProviderConfig(t)
+			url := fmt.Sprintf("%s%s", transport_tpg.BaseUrl(logging_tpg.Product, config), rs.Primary.ID)
+
+			billingProject := ""
+			if config.BillingProject != "" {
+				billingProject = config.BillingProject
+			}
+
+			res, err := transport_tpg.SendRequest(transport_tpg.SendRequestOptions{
+				Config:    config,
+				Method:    "GET",
+				Project:   billingProject,
+				RawURL:    url,
+				UserAgent: config.UserAgent,
+			})
+			if err == nil {
+				// Cloud Logging buckets are soft-deleted and remain readable in DELETE_REQUESTED state.
+				if lifecycleState, ok := res["lifecycleState"].(string); !ok || lifecycleState != "DELETE_REQUESTED" {
+					return fmt.Errorf("LoggingProjectBucketConfig still exists at %s with lifecycleState %v", url, res["lifecycleState"])
+				}
+			}
+		}
+
+		return nil
+	}
 }

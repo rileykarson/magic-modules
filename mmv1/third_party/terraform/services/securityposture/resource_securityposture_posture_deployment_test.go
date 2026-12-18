@@ -1,14 +1,19 @@
 package securityposture_test
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
 
 	"github.com/hashicorp/terraform-provider-google/google/acctest"
 	"github.com/hashicorp/terraform-provider-google/google/envvar"
 	_ "github.com/hashicorp/terraform-provider-google/google/services/resourcemanager"
-	_ "github.com/hashicorp/terraform-provider-google/google/services/securityposture"
+	"github.com/hashicorp/terraform-provider-google/google/services/securityposture"
+	"github.com/hashicorp/terraform-provider-google/google/tpgresource"
+	transport_tpg "github.com/hashicorp/terraform-provider-google/google/transport"
 )
 
 func TestAccSecurityPosturePostureDeployment_securityposturePostureDeployment_update(t *testing.T) {
@@ -23,6 +28,7 @@ func TestAccSecurityPosturePostureDeployment_securityposturePostureDeployment_up
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckSecurityposturePostureDeploymentDestroyProducer(t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccSecurityPosturePostureDeployment_securityposturePostureDeployment_basic(context),
@@ -148,4 +154,41 @@ resource "google_securityposture_posture_deployment" "postureDeployment_one" {
     posture_revision_id = google_securityposture_posture.posture_one.revision_id
 }
 `, context)
+}
+
+func testAccCheckSecurityposturePostureDeploymentDestroyProducer(t *testing.T) func(s *terraform.State) error {
+	return func(s *terraform.State) error {
+		for name, rs := range s.RootModule().Resources {
+			if rs.Type != "google_securityposture_posture_deployment" {
+				continue
+			}
+			if strings.HasPrefix(name, "data.") {
+				continue
+			}
+
+			config := acctest.GoogleProviderConfig(t)
+			url, err := tpgresource.ReplaceVarsForTest(config, rs, transport_tpg.BaseUrl(securityposture.Product, config)+"{{parent}}/locations/{{location}}/postureDeployments/{{posture_deployment_id}}")
+			if err != nil {
+				return err
+			}
+
+			billingProject := ""
+			if config.BillingProject != "" {
+				billingProject = config.BillingProject
+			}
+
+			_, err = transport_tpg.SendRequest(transport_tpg.SendRequestOptions{
+				Config:    config,
+				Method:    "GET",
+				Project:   billingProject,
+				RawURL:    url,
+				UserAgent: config.UserAgent,
+			})
+			if err == nil {
+				return fmt.Errorf("SecurityposturePostureDeployment still exists at %s", url)
+			}
+		}
+
+		return nil
+	}
 }

@@ -2,14 +2,17 @@ package servicenetworking_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-provider-google/google/acctest"
 	"github.com/hashicorp/terraform-provider-google/google/envvar"
 	_ "github.com/hashicorp/terraform-provider-google/google/services/compute"
 	_ "github.com/hashicorp/terraform-provider-google/google/services/resourcemanager"
-	_ "github.com/hashicorp/terraform-provider-google/google/services/servicenetworking"
+	"github.com/hashicorp/terraform-provider-google/google/services/servicenetworking"
+	servicenetworkingapi "google.golang.org/api/servicenetworking/v1"
 )
 
 func TestAccServiceNetworkingPeeredDNSDomain_basic(t *testing.T) {
@@ -27,6 +30,7 @@ func TestAccServiceNetworkingPeeredDNSDomain_basic(t *testing.T) {
 		ExternalProviders: map[string]resource.ExternalProvider{
 			"time": {},
 		},
+		CheckDestroy: testAccCheckServiceNetworkingPeeredDNSDomainDestroyProducer(t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccServiceNetworkingPeeredDNSDomain_basic(project, org, billingId, name, service),
@@ -103,4 +107,42 @@ resource "google_service_networking_peered_dns_domain" "test" {
   ]
 }
 `, project, project, org, billing, service, project, service, name, service)
+}
+
+func testAccCheckServiceNetworkingPeeredDNSDomainDestroyProducer(t *testing.T) func(s *terraform.State) error {
+	return func(s *terraform.State) error {
+		for name, rs := range s.RootModule().Resources {
+			if rs.Type != "google_service_networking_peered_dns_domain" {
+				continue
+			}
+			if strings.HasPrefix(name, "data.") {
+				continue
+			}
+
+			config := acctest.GoogleProviderConfig(t)
+			parent := rs.Primary.Attributes["parent"]
+			domainName := rs.Primary.Attributes["name"]
+
+			apiService := servicenetworking.NewClient(config, config.UserAgent)
+			peeredDnsDomainsService := servicenetworkingapi.NewServicesProjectsGlobalNetworksPeeredDnsDomainsService(apiService)
+			readCall := peeredDnsDomainsService.List(parent)
+			if config.UserProjectOverride {
+				if project := rs.Primary.Attributes["project"]; project != "" {
+					readCall.Header().Add("X-Goog-User-Project", project)
+				}
+			}
+			response, err := readCall.Do()
+			if err != nil {
+				// If the parent project, network, or service is already deleted, the domain is gone.
+				continue
+			}
+			for _, d := range response.PeeredDnsDomains {
+				if d.Name == domainName {
+					return fmt.Errorf("ServiceNetworkingPeeredDNSDomain still exists at %s", rs.Primary.ID)
+				}
+			}
+		}
+
+		return nil
+	}
 }
