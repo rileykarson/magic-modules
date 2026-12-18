@@ -23,6 +23,7 @@ func TestAccDataSourceGoogleBackupDRBackupPlanAssociation_basic(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("data source test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccDataSourceGoogleBackupDRBackupPlanAssociation_basic(context),
@@ -141,6 +142,7 @@ func TestAccDataSourceGoogleBackupDRBackupPlanAssociations(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("data source test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccDataSourceGoogleBackupDRBackupPlanAssociations_config(context),
@@ -315,6 +317,7 @@ func TestAccDataSourceGoogleBackupDRBackupPlanAssociation_MultiRegion(t *testing
 		ExternalProviders: map[string]resource.ExternalProvider{
 			"time": {},
 		},
+		CheckDestroy: acctest.SkipCheckDestroy("data source test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccDataSourceGoogleBackupDRBackupPlanAssociation_MultiRegion(context),

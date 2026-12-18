@@ -27,6 +27,7 @@ func TestAccApigeeEnvironmentDebugmask_update(t *testing.T) {
 		ExternalProviders: map[string]resource.ExternalProvider{
 			"time": {},
 		},
+		CheckDestroy: acctest.SkipCheckDestroy("environment debugmask is a singleton that is cleared rather than deleted"),
 		Steps: []resource.TestStep{
 			{
 				// Create with initial set of masks.

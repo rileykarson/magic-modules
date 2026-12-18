@@ -56,6 +56,7 @@ func testAccFwProvider_impersonate_service_account_delegates_setInConfig(t *test
 	acctest.VcrTest(t, resource.TestCase{
 		// No PreCheck for checking ENVs
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("provider configuration test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccFwProvider_impersonate_service_account_delegatesInProviderBlock(context),
@@ -79,6 +80,7 @@ func testAccFwProvider_impersonate_service_account_delegates_emptyListUsage(t *t
 	acctest.VcrTest(t, resource.TestCase{
 		// No PreCheck for checking ENVs
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("provider configuration test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccFwProvider_impersonate_service_account_delegates_testProvisioning(context),

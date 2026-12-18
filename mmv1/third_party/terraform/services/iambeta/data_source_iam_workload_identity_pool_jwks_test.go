@@ -23,6 +23,7 @@ func TestAccDataSourceIAMBetaWorkloadIdentityPoolJwks_basic(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("data source test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccDataSourceIAMBetaWorkloadIdentityPoolJwksBasic(jwksTestContext),
@@ -41,6 +42,7 @@ func TestAccDataSourceIAMBetaWorkloadIdentityPoolJwks_integration(t *testing.T) 
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("data source test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccDataSourceIAMBetaWorkloadIdentityPoolJwksIntegration(jwksTestContext),

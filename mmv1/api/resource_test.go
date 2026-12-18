@@ -2321,3 +2321,157 @@ func TestResourceExtraMetadataFields(t *testing.T) {
 		})
 	}
 }
+
+func TestResourceHasGeneratedDestroyProducer(t *testing.T) {
+	t.Parallel()
+
+	mkProduct := func(targetVersion string) *api.Product {
+		p := &api.Product{
+			Name: "Test",
+			Versions: []*product.Version{
+				{Name: "ga", BaseUrl: "https://example.googleapis.com/v1/"},
+				{Name: "beta", BaseUrl: "https://example.googleapis.com/v1beta1/"},
+			},
+		}
+		p.Version = p.VersionObjOrClosest(targetVersion)
+		return p
+	}
+
+	cases := []struct {
+		name string
+		res  api.Resource
+		want bool
+	}{
+		{
+			name: "eligible GA sample on deletable resource",
+			res: api.Resource{
+				Name:              "Widget",
+				TargetVersionName: "ga",
+				ProductMetadata:   mkProduct("ga"),
+				Samples: []*resource.Sample{
+					{Name: "widget_basic"},
+				},
+			},
+			want: true,
+		},
+		{
+			name: "exclude is true",
+			res: api.Resource{
+				Name:              "Widget",
+				Exclude:           true,
+				TargetVersionName: "ga",
+				ProductMetadata:   mkProduct("ga"),
+				Samples: []*resource.Sample{
+					{Name: "widget_basic"},
+				},
+			},
+			want: false,
+		},
+		{
+			name: "exclude_resource is true",
+			res: api.Resource{
+				Name:              "Widget",
+				ExcludeResource:   true,
+				TargetVersionName: "ga",
+				ProductMetadata:   mkProduct("ga"),
+				Samples: []*resource.Sample{
+					{Name: "widget_basic"},
+				},
+			},
+			want: false,
+		},
+		{
+			name: "exclude_delete is true",
+			res: api.Resource{
+				Name:              "Widget",
+				ExcludeDelete:     true,
+				TargetVersionName: "ga",
+				ProductMetadata:   mkProduct("ga"),
+				Samples: []*resource.Sample{
+					{Name: "widget_basic"},
+				},
+			},
+			want: false,
+		},
+		{
+			name: "beta-only resource at ga target",
+			res: api.Resource{
+				Name:              "Widget",
+				MinVersion:        "beta",
+				TargetVersionName: "ga",
+				ProductMetadata:   mkProduct("ga"),
+				Samples: []*resource.Sample{
+					{Name: "widget_basic"},
+				},
+			},
+			want: false,
+		},
+		{
+			name: "beta-only resource at beta target",
+			res: api.Resource{
+				Name:              "Widget",
+				MinVersion:        "beta",
+				TargetVersionName: "beta",
+				ProductMetadata:   mkProduct("beta"),
+				Samples: []*resource.Sample{
+					{Name: "widget_basic"},
+				},
+			},
+			want: true,
+		},
+		{
+			name: "all samples have exclude_test",
+			res: api.Resource{
+				Name:              "Widget",
+				TargetVersionName: "ga",
+				ProductMetadata:   mkProduct("ga"),
+				Samples: []*resource.Sample{
+					{Name: "widget_basic", ExcludeTest: true},
+				},
+			},
+			want: false,
+		},
+		{
+			name: "only beta sample at ga target",
+			res: api.Resource{
+				Name:              "Widget",
+				TargetVersionName: "ga",
+				ProductMetadata:   mkProduct("ga"),
+				Samples: []*resource.Sample{
+					{Name: "widget_beta", MinVersion: "beta"},
+				},
+			},
+			want: false,
+		},
+		{
+			name: "only beta sample at beta target",
+			res: api.Resource{
+				Name:              "Widget",
+				TargetVersionName: "beta",
+				ProductMetadata:   mkProduct("beta"),
+				Samples: []*resource.Sample{
+					{Name: "widget_beta", MinVersion: "beta"},
+				},
+			},
+			want: true,
+		},
+		{
+			name: "no samples",
+			res: api.Resource{
+				Name:              "Widget",
+				TargetVersionName: "ga",
+				ProductMetadata:   mkProduct("ga"),
+			},
+			want: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := tc.res.HasGeneratedDestroyProducer(); got != tc.want {
+				t.Errorf("HasGeneratedDestroyProducer() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

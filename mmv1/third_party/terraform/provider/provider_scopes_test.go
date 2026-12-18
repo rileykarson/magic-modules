@@ -46,6 +46,7 @@ func testAccSdkProvider_scopes_providerDefault(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		// No PreCheck for checking ENVs
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("provider configuration test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccSdkProvider_scopes_unset(),
@@ -70,6 +71,7 @@ func testAccSdkProvider_scopes_setInConfig(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		// No PreCheck for checking ENVs
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("provider configuration test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccSdkProvider_scopes_inProviderBlock(context),
@@ -92,6 +94,7 @@ func testAccSdkProvider_scopes_emptyArray(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		// No PreCheck for checking ENVs
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("provider configuration test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccSdkProvider_scopes_inProviderBlock(context),
@@ -117,6 +120,7 @@ func testAccSdkProvider_scopes_usage(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		// No PreCheck for checking ENVs
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("provider configuration test"),
 		Steps: []resource.TestStep{
 			{
 				Config:      testAccSdkProvider_scopes_affectsProvisioning(context),

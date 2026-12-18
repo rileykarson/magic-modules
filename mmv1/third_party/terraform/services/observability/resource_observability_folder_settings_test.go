@@ -29,6 +29,7 @@ func TestAccObservabilityFolderSettings_update(t *testing.T) {
 		ExternalProviders: map[string]resource.ExternalProvider{
 			"time": {},
 		},
+		CheckDestroy: acctest.SkipCheckDestroy("resource does not support deletion"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccObservabilityFolderSettings_basic(context),
@@ -155,6 +156,7 @@ func TestAccObservabilityFolderSettings_globalUpdate(t *testing.T) {
 		ExternalProviders: map[string]resource.ExternalProvider{
 			"time": {},
 		},
+		CheckDestroy: acctest.SkipCheckDestroy("resource does not support deletion"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccObservabilityFolderSettings_global(context, "us"),

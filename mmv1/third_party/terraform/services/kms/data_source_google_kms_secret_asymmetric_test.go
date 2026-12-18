@@ -38,6 +38,7 @@ func TestAccKmsSecretAsymmetricBasic(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("data source test"),
 		Steps: []resource.TestStep{
 			{
 				Config: kmsCryptoKeyAsymmetricDecryptBasic(projectID, projectOrg, projectBillingAccount, keyRingName, cryptoKeyName),
@@ -51,6 +52,7 @@ func TestAccKmsSecretAsymmetricBasic(t *testing.T) {
 					acctest.VcrTest(t, resource.TestCase{
 						PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 						ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+						CheckDestroy:             acctest.SkipCheckDestroy("data source test"),
 						Steps: []resource.TestStep{
 							{
 								Config: googleKmsSecretAsymmetricDatasource(cryptoKeyVersionID, ciphertext),

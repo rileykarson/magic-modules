@@ -25,6 +25,7 @@ func TestAccBigQueryJob_withLocation(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("resource does not support deletion"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccBigQueryJob_withLocation(context),
@@ -94,6 +95,7 @@ func TestAccBigQueryJob_validationErrors(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("test only expects errors"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccBigQueryJob_missingProjectId(context),

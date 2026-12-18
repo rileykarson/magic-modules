@@ -27,6 +27,7 @@ func TestAccEphemeralServiceAccountJwt_basic(t *testing.T) {
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
 		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("ephemeral resource test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccEphemeralServiceAccountJwt_basic(context),
@@ -64,6 +65,7 @@ func TestAccEphemeralServiceAccountJwt_withDelegates(t *testing.T) {
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
 		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("ephemeral resource test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccEphemeralServiceAccountJwt_withDelegates(context),
@@ -97,6 +99,7 @@ func TestAccEphemeralServiceAccountJwt_withExpiresIn(t *testing.T) {
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
 		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("ephemeral resource test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccEphemeralServiceAccountJwt_withExpiresIn(context),

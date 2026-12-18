@@ -52,6 +52,7 @@ func testAccSdkProvider_project_configPrecedenceOverEnvironmentVariables(t *test
 	acctest.VcrTest(t, resource.TestCase{
 		// No PreCheck for checking ENVs
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("provider configuration test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccSdkProvider_projectInProviderBlock(context),
@@ -77,6 +78,7 @@ func testAccSdkProvider_project_precedenceOrderEnvironmentVariables(t *testing.T
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("provider configuration test"),
 		Steps: []resource.TestStep{
 			{
 				// Unset all ENVs for project
@@ -164,6 +166,7 @@ func testAccSdkProvider_project_emptyStringValidation(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("provider configuration test"),
 		Steps: []resource.TestStep{
 			{
 				Config:      testAccSdkProvider_projectInProviderBlock(context),

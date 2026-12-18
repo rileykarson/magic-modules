@@ -23,6 +23,7 @@ func TestAccDialogflowFulfillment_update(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("dialogflow fulfillment cannot be deleted, only reset on destroy"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccDialogflowFulfillment_basic(context),

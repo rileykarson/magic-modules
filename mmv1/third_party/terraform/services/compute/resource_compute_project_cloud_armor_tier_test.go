@@ -26,6 +26,7 @@ func TestAccComputeProjectCloudArmorTier_basic(t *testing.T) {
 		ExternalProviders: map[string]resource.ExternalProvider{
 			"time": {},
 		},
+		CheckDestroy: acctest.SkipCheckDestroy("resource is only removed from state on destroy"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccComputeProject_cloudArmorTier_standard(context),
@@ -54,6 +55,7 @@ func TestAccComputeProjectCloudArmorTier_modify(t *testing.T) {
 		ExternalProviders: map[string]resource.ExternalProvider{
 			"time": {},
 		},
+		CheckDestroy: acctest.SkipCheckDestroy("resource is only removed from state on destroy"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccComputeProject_cloudArmorTier_standard(context),

@@ -21,6 +21,7 @@ func TestAccAppEngineApplication_basic(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("App Engine application cannot be deleted once created"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccAppEngineApplication_basic(pid, org, billingAccount),
@@ -59,6 +60,7 @@ func TestAccAppEngineApplication_withIAPWriteOnly(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("App Engine application cannot be deleted once created"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccAppEngineApplication_withIAPWriteOnly(pid, org, billingAccount),
@@ -106,6 +108,7 @@ func TestAccAppEngineApplication_withIAP(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("App Engine application cannot be deleted once created"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccAppEngineApplication_withIAP(pid, org, billingAccount),
@@ -131,6 +134,7 @@ func TestAccAppEngineApplication_withSSLPolicy(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("App Engine application cannot be deleted once created"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccAppEngineApplication_withSSLPolicy(pid, org, billingAccount),

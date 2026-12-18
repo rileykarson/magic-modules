@@ -25,6 +25,7 @@ func TestAccDataSourceGoogleBackupDRDataSourceReferences_basic(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("data source test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccDataSourceGoogleBackupDRDataSourceReferences_basic(context),
@@ -162,6 +163,7 @@ func TestAccDataSourceGoogleBackupDRDataSourceReference_basic(t *testing.T) {
 		ExternalProviders: map[string]resource.ExternalProvider{
 			"time": {},
 		},
+		CheckDestroy: acctest.SkipCheckDestroy("data source test"),
 		Steps: []resource.TestStep{
 			{
 				// All logic is now in a single HCL block and a single step.
@@ -288,6 +290,7 @@ func TestAccDataSourceGoogleBackupDRDataSourceReference_MultiRegion(t *testing.T
 		ExternalProviders: map[string]resource.ExternalProvider{
 			"time": {},
 		},
+		CheckDestroy: acctest.SkipCheckDestroy("data source test"),
 		Steps: []resource.TestStep{
 			{
 				// All logic is now in a single HCL block and a single step.

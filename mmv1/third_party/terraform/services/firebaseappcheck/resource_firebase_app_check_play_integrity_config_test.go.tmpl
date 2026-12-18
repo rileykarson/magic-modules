@@ -29,6 +29,7 @@ func TestAccFirebaseAppCheckPlayIntegrityConfig_firebaseAppCheckPlayIntegrityCon
 			"random": {},
 			"time":   {},
 		},
+		CheckDestroy: acctest.SkipCheckDestroy("resource does not support deletion"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccFirebaseAppCheckPlayIntegrityConfig_firebaseAppCheckPlayIntegrityConfigMinimalExample(context),

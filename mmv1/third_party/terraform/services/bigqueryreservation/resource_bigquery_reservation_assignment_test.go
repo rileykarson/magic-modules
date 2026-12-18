@@ -19,6 +19,7 @@ func TestAccBigqueryReservationReservationAssignment_bareNameWithoutLocation(t *
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("test only expects errors"),
 		Steps: []resource.TestStep{
 			{
 				Config:      testAccBigqueryReservationReservationAssignment_bareNameWithoutLocation(context),

@@ -267,10 +267,38 @@ func vcrFileName(name string) string {
 var createDurationRegex = regexp.MustCompile(`create_duration\s*=\s*"\d+[smh]"`)
 var destroyDurationRegex = regexp.MustCompile(`destroy_duration\s*=\s*"\d+[smh]"`)
 
+// SkipCheckDestroy returns a no-op resource.TestCheckFunc for tests that do not
+// create deletable GCP resources (for example: non-deletable/exclude_delete
+// resources, data-source-only, IAM, list, ephemeral, provider-config,
+// ExpectError-only, or PlanOnly tests).
+//
+// A non-empty reason is required; passing an empty or whitespace-only string
+// returns nil so VcrTest rejects the test case.
+func SkipCheckDestroy(reason string) resource.TestCheckFunc {
+	if strings.TrimSpace(reason) == "" {
+		return nil
+	}
+	return func(*terraform.State) error {
+		return nil
+	}
+}
+
+// ValidateVcrTestCase checks invariants required for every VcrTest TestCase.
+func ValidateVcrTestCase(c resource.TestCase) error {
+	if c.CheckDestroy == nil {
+		return errors.New("TestCase.CheckDestroy must be set; provide a destroy check function or acctest.SkipCheckDestroy(reason) with a non-empty reason")
+	}
+	return nil
+}
+
 // VcrTest is a wrapper for resource.Test to swap out providers for VCR providers and handle VCR specific things
 // Can be called when VCR is not enabled, and it will behave as normal
 func VcrTest(t *testing.T, c resource.TestCase) {
 	t.Helper()
+
+	if err := ValidateVcrTestCase(c); err != nil {
+		t.Fatalf("invalid VcrTest case: %v", err)
+	}
 
 	if IsVcrEnabled() {
 		defer closeRecorder(t)

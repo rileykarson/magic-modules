@@ -47,6 +47,7 @@ func TestAccProject_createWithoutOrg(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckGoogleProjectDestroyProducer(t),
 		Steps: []resource.TestStep{
 			// This step creates a new project
 			{
@@ -72,6 +73,7 @@ func TestAccProject_importBlockWithResourceIdentity(t *testing.T) {
 		},
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckGoogleProjectDestroyProducer(t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccProject(pid, org),
@@ -107,6 +109,7 @@ func TestAccProject_create(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckGoogleProjectDestroyProducer(t),
 		Steps: []resource.TestStep{
 			// This step creates a new project
 			{
@@ -145,6 +148,7 @@ func TestAccProject_billing(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckGoogleProjectDestroyProducer(t),
 		Steps: []resource.TestStep{
 			// This step creates a new project with a billing account
 			{
@@ -187,6 +191,7 @@ func TestAccProject_labels(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckGoogleProjectDestroyProducer(t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccProject_labels(pid, org, "test", "that"),
@@ -236,6 +241,7 @@ func TestAccProject_deleteDefaultNetwork(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckGoogleProjectDestroyProducer(t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccProject_deleteDefaultNetwork(pid, org, billingId),
@@ -253,6 +259,7 @@ func TestAccProject_parentFolder(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckGoogleProjectDestroyProducer(t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccProject_parentFolder(pid, folderDisplayName, org),
@@ -270,6 +277,7 @@ func TestAccProject_migrateParent(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckGoogleProjectDestroyProducer(t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccProject_migrateParentFolder(pid, folderDisplayName, org),
@@ -321,6 +329,7 @@ func TestAccProject_tags(t *testing.T) {
 			"time": {},
 		},
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckGoogleProjectDestroyProducer(t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccProject_tags(context),
@@ -468,6 +477,7 @@ func TestAccProject_noAllowDestroy(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckGoogleProjectDestroyProducer(t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccProject_noAllowDestroy(pid, org),
@@ -498,6 +508,7 @@ func TestAccProject_abandon(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("test verifies deletion_policy ABANDON leaves the project intact"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccProject_abandon(pid, org),
@@ -693,4 +704,27 @@ resource "google_project" "acceptance" {
   }
 }
 `, context)
+}
+
+func testAccCheckGoogleProjectDestroyProducer(t *testing.T) func(s *terraform.State) error {
+	return func(s *terraform.State) error {
+		config := acctest.GoogleProviderConfig(t)
+
+		for name, rs := range s.RootModule().Resources {
+			if rs.Type != "google_project" {
+				continue
+			}
+			if strings.HasPrefix(name, "data.") {
+				continue
+			}
+
+			pid := rs.Primary.Attributes["project_id"]
+			found, err := rmClient.NewClient(config, config.UserAgent).Projects.Get(pid).Do()
+			if err == nil && found.LifecycleState == "ACTIVE" {
+				return fmt.Errorf("Project %s still exists and is ACTIVE", pid)
+			}
+		}
+
+		return nil
+	}
 }

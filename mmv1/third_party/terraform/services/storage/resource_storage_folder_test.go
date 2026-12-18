@@ -24,6 +24,7 @@ func TestAccStorageFolder_storageFolderBasic(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckStorageFolderDestroyProducer(t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccStorageFolder_storageBucket(bucketName, true, true) + testAccStorageFolder_storageFolder(true),
@@ -46,6 +47,7 @@ func TestAccStorageFolder_hnsDisabled(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("test only expects errors"),
 		Steps: []resource.TestStep{
 			{
 				Config:      testAccStorageFolder_storageBucket(bucketName, false, true) + testAccStorageFolder_storageFolder(true),
@@ -70,6 +72,7 @@ func TestAccStorageFolder_FolderForceDestroy(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckStorageFolderDestroyProducer(t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccStorageFolder_storageBucketObject(bucketName, true, true, testFile.Name()),
@@ -89,6 +92,7 @@ func TestAccStorageFolder_DeleteEmptyFolderWithForceDestroyDefault(t *testing.T)
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckStorageFolderDestroyProducer(t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccStorageFolder_storageBucket(bucketName, true, true) + testAccStorageFolder_storageOneFolder(false),
@@ -105,6 +109,7 @@ func TestAccStorageFolder_FailDeleteNonEmptyFolder(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckStorageFolderDestroyProducer(t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccStorageFolder_storageBucketAndFolders(bucketName, false),

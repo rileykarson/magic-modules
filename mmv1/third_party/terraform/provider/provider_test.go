@@ -94,6 +94,7 @@ func TestAccProviderEmptyStrings(t *testing.T) {
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
 		// No TestDestroy since that's not really the point of this test
+		CheckDestroy: acctest.SkipCheckDestroy("provider configuration test"),
 		Steps: []resource.TestStep{
 			// When no values are set in the provider block there are no errors
 			// This test case is a control to show validation doesn't accidentally flag unset fields
@@ -179,6 +180,7 @@ func TestAccProvider_external_credentials_upgrade(t *testing.T) {
 	}
 
 	acctest.VcrTest(t, resource.TestCase{
+		CheckDestroy: acctest.SkipCheckDestroy("provider configuration test"),
 		Steps: []resource.TestStep{
 			// old provider - access_token
 			{

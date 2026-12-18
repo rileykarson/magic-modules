@@ -63,6 +63,7 @@ func testAccSdkProvider_access_token_configPrecedenceOverEnvironmentVariables(t 
 	acctest.VcrTest(t, resource.TestCase{
 		// No PreCheck for checking ENVs
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("provider configuration test"),
 		Steps: []resource.TestStep{
 			{
 				// Apply-time error; bad value in config is used over of good values in ENVs
@@ -89,6 +90,7 @@ func testAccSdkProvider_access_token_precedenceOrderEnvironmentVariables(t *test
 	acctest.VcrTest(t, resource.TestCase{
 		// No PreCheck for checking ENVs
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("provider configuration test"),
 		Steps: []resource.TestStep{
 			{
 				// GOOGLE_OAUTH_ACCESS_TOKEN is used if config doesn't provide a value
@@ -119,6 +121,7 @@ func testAccSdkProvider_access_token_emptyStringValidation(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		// No PreCheck for checking ENVs
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("provider configuration test"),
 		Steps: []resource.TestStep{
 			{
 				Config:      testAccSdkProvider_access_tokenInProviderBlock(context),
@@ -171,6 +174,7 @@ credentials = "%s"
 	acctest.VcrTest(t, resource.TestCase{
 		// No PreCheck for checking ENVs
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("provider configuration test"),
 		Steps: []resource.TestStep{
 			{
 				// Conflicts when both set in the provider block in the configuration
@@ -234,6 +238,7 @@ func testAccSdkProvider_access_token_authInUse(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		// No PreCheck for checking ENVs
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("provider configuration test"),
 		Steps: []resource.TestStep{
 			{
 				PreConfig: func() {

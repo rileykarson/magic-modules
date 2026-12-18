@@ -31,6 +31,7 @@ func TestAccComputeSharedVpc_basic(t *testing.T) {
 		ExternalProviders: map[string]resource.ExternalProvider{
 			"time": {},
 		},
+		CheckDestroy: acctest.SkipCheckDestroy("shared VPC disable is verified in the final test step while projects still exist"),
 		Steps: []resource.TestStep{
 			//Create resources with the deletion_policy flag
 			{

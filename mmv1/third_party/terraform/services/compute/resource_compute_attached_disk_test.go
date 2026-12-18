@@ -24,7 +24,7 @@ func TestAccComputeAttachedDisk_basic(t *testing.T) {
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
 		// Check destroy isn't a good test here, see comment on testCheckAttachedDiskIsNowDetached
-		CheckDestroy: nil,
+		CheckDestroy: acctest.SkipCheckDestroy("attachment destroy is verified in the final test step"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAttachedDiskResource(diskName, instanceName) + testAttachedDiskResourceAttachment(),
@@ -56,7 +56,7 @@ func TestAccComputeAttachedDisk_full(t *testing.T) {
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
 		// Check destroy isn't a good test here, see comment on testCheckAttachedDiskIsNowDetached
-		CheckDestroy: nil,
+		CheckDestroy: acctest.SkipCheckDestroy("attachment destroy is verified in the final test step"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAttachedDiskResource(diskName, instanceName) + testAttachedDiskResourceAttachmentFull(),
@@ -83,7 +83,7 @@ func TestAccComputeAttachedDisk_region(t *testing.T) {
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
 		// Check destroy isn't a good test here, see comment on testCheckAttachedDiskIsNowDetached
-		CheckDestroy: nil,
+		CheckDestroy: acctest.SkipCheckDestroy("attachment destroy is verified in the final test step"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAttachedDiskResource_region(diskName, instanceName),
@@ -109,7 +109,7 @@ func TestAccComputeAttachedDisk_count(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
-		CheckDestroy:             nil,
+		CheckDestroy:             acctest.SkipCheckDestroy("attachment destroy is verified in the final test step"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAttachedDiskResourceCount(diskPrefix, instanceName, count),
@@ -132,7 +132,7 @@ func TestAccComputeAttachedDisk_zoneless(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
 		// Check destroy isn't a good test here, see comment on testCheckAttachedDiskIsNowDetached
-		CheckDestroy: nil,
+		CheckDestroy: acctest.SkipCheckDestroy("attachment destroy is verified in the final test step"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAttachedDiskResource(diskName, instanceName) + testAttachedDiskResourceAttachment(),
@@ -361,7 +361,7 @@ func TestAccComputeAttachedDisk_diskInterface(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
-		CheckDestroy:             nil,
+		CheckDestroy:             acctest.SkipCheckDestroy("attachment destroy is verified in the final test step"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAttachedDiskResource(diskName1, instanceName1) + testAccComputeAttachedDisk_interface(attachedDiskName1, "SCSI"),

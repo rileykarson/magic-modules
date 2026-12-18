@@ -64,6 +64,11 @@ func TestAcc{{ $.ResourceName }}IamBindingGenerated(t *testing.T) {
 	{{- end }}
 		},
 {{-  end }}
+{{- if $.HasGeneratedDestroyProducer }}
+		CheckDestroy: testAccCheck{{ $.ResourceName }}DestroyProducer(t),
+{{- else }}
+		CheckDestroy: acctest.SkipCheckDestroy("IAM test"),
+{{- end }}
 		Steps: []resource.TestStep{
 			{
 				Config: testAcc{{ $.ResourceName }}IamBinding_basicGenerated(context),
@@ -120,6 +125,11 @@ func TestAcc{{ $.ResourceName }}IamMemberGenerated(t *testing.T) {
 	{{- end }}
 	    },
 {{-  end }}
+{{- if $.HasGeneratedDestroyProducer }}
+		CheckDestroy: testAccCheck{{ $.ResourceName }}DestroyProducer(t),
+{{- else }}
+		CheckDestroy: acctest.SkipCheckDestroy("IAM test"),
+{{- end }}
 		Steps: []resource.TestStep{
 			{
 				// Test Iam Member creation (no update for member, no need to test)
@@ -165,6 +175,11 @@ func TestAcc{{ $.ResourceName }}IamPolicyGenerated(t *testing.T) {
 	{{- end }}
 	    },
 {{-  end }}
+{{- if $.HasGeneratedDestroyProducer }}
+		CheckDestroy: testAccCheck{{ $.ResourceName }}DestroyProducer(t),
+{{- else }}
+		CheckDestroy: acctest.SkipCheckDestroy("IAM test"),
+{{- end }}
 		Steps: []resource.TestStep{
 			{
 				Config: testAcc{{ $.ResourceName }}IamPolicy_basicGenerated(context),
@@ -216,6 +231,11 @@ func TestAcc{{ $.ResourceName }}IamBindingGenerated_withCondition(t *testing.T) 
 	{{- end }}
 	    },
 {{-  end }}
+{{- if $.HasGeneratedDestroyProducer }}
+		CheckDestroy: testAccCheck{{ $.ResourceName }}DestroyProducer(t),
+{{- else }}
+		CheckDestroy: acctest.SkipCheckDestroy("IAM test"),
+{{- end }}
 		Steps: []resource.TestStep{
 			{
 				Config: testAcc{{ $.ResourceName }}IamBinding_withConditionGenerated(context),
@@ -252,6 +272,11 @@ func TestAcc{{ $.ResourceName }}IamBindingGenerated_withAndWithoutCondition(t *t
 	{{- end }}
 	    },
 {{-  end }}
+{{- if $.HasGeneratedDestroyProducer }}
+		CheckDestroy: testAccCheck{{ $.ResourceName }}DestroyProducer(t),
+{{- else }}
+		CheckDestroy: acctest.SkipCheckDestroy("IAM test"),
+{{- end }}
 		Steps: []resource.TestStep{
 			{
 				Config: testAcc{{ $.ResourceName }}IamBinding_withAndWithoutConditionGenerated(context),
@@ -299,6 +324,11 @@ func TestAcc{{ $.ResourceName }}IamMemberGenerated_withCondition(t *testing.T) {
 	{{- end }}
 	    },
 {{-  end }}
+{{- if $.HasGeneratedDestroyProducer }}
+		CheckDestroy: testAccCheck{{ $.ResourceName }}DestroyProducer(t),
+{{- else }}
+		CheckDestroy: acctest.SkipCheckDestroy("IAM test"),
+{{- end }}
 		Steps: []resource.TestStep{
 			{
 				Config: testAcc{{ $.ResourceName }}IamMember_withConditionGenerated(context),
@@ -335,6 +365,11 @@ func TestAcc{{ $.ResourceName }}IamMemberGenerated_withAndWithoutCondition(t *te
 	{{- end }}
 	    },
 {{-  end }}
+{{- if $.HasGeneratedDestroyProducer }}
+		CheckDestroy: testAccCheck{{ $.ResourceName }}DestroyProducer(t),
+{{- else }}
+		CheckDestroy: acctest.SkipCheckDestroy("IAM test"),
+{{- end }}
 		Steps: []resource.TestStep{
 			{
 				Config: testAcc{{ $.ResourceName }}IamMember_withAndWithoutConditionGenerated(context),
@@ -396,6 +431,11 @@ func TestAcc{{ $.ResourceName }}IamPolicyGenerated_withCondition(t *testing.T) {
 	{{- end }}
 	    },
 {{-  end }}
+{{- if $.HasGeneratedDestroyProducer }}
+		CheckDestroy: testAccCheck{{ $.ResourceName }}DestroyProducer(t),
+{{- else }}
+		CheckDestroy: acctest.SkipCheckDestroy("IAM test"),
+{{- end }}
 		Steps: []resource.TestStep{
 			{
 				Config: testAcc{{ $.ResourceName }}IamPolicy_withConditionGenerated(context),

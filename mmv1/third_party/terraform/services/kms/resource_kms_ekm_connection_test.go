@@ -21,6 +21,7 @@ func TestAccKMSEkmConnection_kmsEkmConnectionBasicExample_update(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("resource does not support deletion"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccKMSEkmConnection_kmsEkmConnectionBasicExample_full(context),

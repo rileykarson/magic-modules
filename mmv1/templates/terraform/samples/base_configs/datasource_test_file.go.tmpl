@@ -74,6 +74,8 @@ func TestAccDataSource{{ $.Res.ResourceName }}_basic(t *testing.T) {
 	{{- end }}
 	{{- if not $.Res.ExcludeDelete }}
 		CheckDestroy: testAccCheck{{ $.Res.ResourceName }}DestroyProducer(t),
+	{{- else }}
+		CheckDestroy: acctest.SkipCheckDestroy("resource does not support deletion"),
 {{- end }}
 		Steps: []resource.TestStep{
 			{

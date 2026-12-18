@@ -269,15 +269,7 @@ func (t *Terraform) GenerateResourceMetadataFile(object api.Resource, targetFile
 }
 
 func (t *Terraform) hasEligibleSample(object api.Resource) bool {
-	for _, sample := range object.Samples {
-		if sample.ExcludeTest {
-			continue
-		}
-		if object.ProductMetadata.VersionObjOrClosest(t.Product.Version.Name).CompareTo(object.ProductMetadata.VersionObjOrClosest(sample.MinVersion)) >= 0 {
-			return true
-		}
-	}
-	return false
+	return object.HasEligibleTestSample()
 }
 
 func (t *Terraform) GenerateResourceTests(object api.Resource, templateData TemplateData, outputFolder string) {

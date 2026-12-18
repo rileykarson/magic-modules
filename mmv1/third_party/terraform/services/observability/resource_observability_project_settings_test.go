@@ -29,6 +29,7 @@ func TestAccObservabilityProjectSettings_update(t *testing.T) {
 		ExternalProviders: map[string]resource.ExternalProvider{
 			"time": {},
 		},
+		CheckDestroy: acctest.SkipCheckDestroy("resource does not support deletion"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccObservabilityProjectSettings_basic(context),
@@ -193,6 +194,7 @@ func TestAccObservabilityProjectSettings_globalUpdate(t *testing.T) {
 		ExternalProviders: map[string]resource.ExternalProvider{
 			"time": {},
 		},
+		CheckDestroy: acctest.SkipCheckDestroy("resource does not support deletion"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccObservabilityProjectSettings_global(context, "eu"),

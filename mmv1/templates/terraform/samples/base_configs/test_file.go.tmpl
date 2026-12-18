@@ -140,6 +140,8 @@ func {{ if $s.SequentialTestGroup }}{{ $s.SequentialTestFuncName $.Res.ProductMe
 	{{- end }}
 	{{- if not $.Res.ExcludeDelete }}
 		CheckDestroy: testAccCheck{{ $.Res.ResourceName }}DestroyProducer(t),
+	{{- else }}
+		CheckDestroy: acctest.SkipCheckDestroy("resource does not support deletion"),
 	{{- end }}
 		Steps: []resource.TestStep{
 		{{- range $i, $st := $s.TestSteps }}

@@ -33,6 +33,7 @@ func TestAccKmsSecret_basic(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("data source test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testGoogleKmsCryptoKey_basic(projectId, projectOrg, projectBillingAccount, keyRingName, cryptoKeyName),
@@ -47,6 +48,7 @@ func TestAccKmsSecret_basic(t *testing.T) {
 					acctest.VcrTest(t, resource.TestCase{
 						PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 						ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+						CheckDestroy:             acctest.SkipCheckDestroy("data source test"),
 						Steps: []resource.TestStep{
 							{
 								Config: testGoogleKmsSecret_datasource(cryptoKeyId.TerraformId(), ciphertext),
@@ -72,6 +74,7 @@ func TestAccKmsSecret_basic(t *testing.T) {
 					acctest.VcrTest(t, resource.TestCase{
 						PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 						ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+						CheckDestroy:             acctest.SkipCheckDestroy("data source test"),
 						Steps: []resource.TestStep{
 							{
 								Config: testGoogleKmsSecret_aadDatasource(cryptoKeyId.TerraformId(), ciphertext, base64.StdEncoding.EncodeToString([]byte(aad))),

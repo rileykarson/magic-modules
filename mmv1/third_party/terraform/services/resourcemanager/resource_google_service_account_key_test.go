@@ -2,6 +2,7 @@ package resourcemanager_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -21,6 +22,7 @@ func TestAccServiceAccountKey_basic(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckGoogleServiceAccountKeyDestroyProducer(t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccServiceAccountKey(accountID, displayName),
@@ -45,6 +47,7 @@ func TestAccServiceAccountKey_fromEmail(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckGoogleServiceAccountKeyDestroyProducer(t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccServiceAccountKey_fromEmail(accountID, displayName),
@@ -69,6 +72,7 @@ func TestAccServiceAccountKey_fromCertificate(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckGoogleServiceAccountKeyDestroyProducer(t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccServiceAccountKey_fromCertificate(accountID, displayName),
@@ -82,6 +86,27 @@ func TestAccServiceAccountKey_fromCertificate(t *testing.T) {
 			},
 		},
 	})
+}
+
+func testAccCheckGoogleServiceAccountKeyDestroyProducer(t *testing.T) func(s *terraform.State) error {
+	return func(s *terraform.State) error {
+		for name, rs := range s.RootModule().Resources {
+			if rs.Type != "google_service_account_key" {
+				continue
+			}
+			if strings.HasPrefix(name, "data.") {
+				continue
+			}
+
+			config := acctest.GoogleProviderConfig(t)
+			_, err := iambeta.NewClient(config, config.UserAgent).Projects.ServiceAccounts.Keys.Get(rs.Primary.ID).Do()
+			if err == nil {
+				return fmt.Errorf("Service Account Key still exists at %s", rs.Primary.ID)
+			}
+		}
+
+		return nil
+	}
 }
 
 func testAccCheckGoogleServiceAccountKeyExists(t *testing.T, r string) resource.TestCheckFunc {

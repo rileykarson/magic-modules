@@ -29,6 +29,7 @@ func TestAccEphemeralServiceAccountToken_basic(t *testing.T) {
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
 		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("ephemeral resource test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccEphemeralServiceAccountToken_basic(context),
@@ -65,6 +66,7 @@ func TestAccEphemeralServiceAccountToken_withDelegates(t *testing.T) {
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
 		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("ephemeral resource test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccEphemeralServiceAccountToken_withDelegates(context),
@@ -97,6 +99,7 @@ func TestAccEphemeralServiceAccountToken_withCustomLifetime(t *testing.T) {
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
 		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("ephemeral resource test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccEphemeralServiceAccountToken_withCustomLifetime(context),

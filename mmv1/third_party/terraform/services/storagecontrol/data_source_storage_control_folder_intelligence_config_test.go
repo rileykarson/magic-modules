@@ -24,6 +24,7 @@ func TestAccDataSourceGoogleStorageControlFolderIntelligenceConfig_basic(t *test
 		ExternalProviders: map[string]resource.ExternalProvider{
 			"time": {},
 		},
+		CheckDestroy: acctest.SkipCheckDestroy("data source test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccDataSourceGoogleStorageControlFolderIntelligenceConfig_basic(context),

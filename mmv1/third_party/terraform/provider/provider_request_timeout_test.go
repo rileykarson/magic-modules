@@ -47,6 +47,7 @@ func testAccSdkProvider_request_timeout_providerDefault(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		// No PreCheck for checking ENVs
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("provider configuration test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccSdkProvider_request_timeout_unset(),
@@ -77,6 +78,7 @@ func testAccSdkProvider_request_timeout_setInConfig(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		// No PreCheck for checking ENVs
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("provider configuration test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccSdkProvider_request_timeout_inProviderBlock(context1),
@@ -104,6 +106,7 @@ func testAccSdkProvider_request_timeout_emptyStringValidation(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		// No PreCheck for checking ENVs
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("provider configuration test"),
 		Steps: []resource.TestStep{
 			{
 				Config:      testAccSdkProvider_request_timeout_inProviderBlock(context),
@@ -132,6 +135,7 @@ func testAccSdkProvider_request_timeout_usage(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		// No PreCheck for checking ENVs
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("provider configuration test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccSdkProvider_request_timeout_provisionWithTimeout(context1),

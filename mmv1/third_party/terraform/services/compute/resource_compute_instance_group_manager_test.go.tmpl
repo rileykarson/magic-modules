@@ -2669,6 +2669,7 @@ func TestAccComputeInstanceGroupManager_updatePolicyAllowedActionsValidation(t *
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderBetaFactories(t),
+		CheckDestroy: acctest.SkipCheckDestroy("test only expects errors"),
 		Steps: []resource.TestStep{
 			{
 				Config:      testAccComputeInstanceGroupManager_updatePolicyBothMinimalAndAllowed(igmName, instanceTemplateName),

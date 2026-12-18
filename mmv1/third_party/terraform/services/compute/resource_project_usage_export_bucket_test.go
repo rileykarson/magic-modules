@@ -25,6 +25,7 @@ func TestAccComputeResourceUsageExportBucket(t *testing.T) {
 		ExternalProviders: map[string]resource.ExternalProvider{
 			"time": {},
 		},
+		CheckDestroy: acctest.SkipCheckDestroy("usage export bucket is a project setting cleared on destroy while project is deleted"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccResourceUsageExportBucket(baseProject, org, billingId),

@@ -70,6 +70,7 @@ func TestAccBigqueryDatasetIamMember_afterDatasetCreation(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("IAM test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccBigqueryDatasetIamMember_afterDatasetAccessCreation(projectID, datasetID, authDatasetID, routineID, tableID, saID),
@@ -108,6 +109,7 @@ func TestAccBigqueryDatasetIamMember_serviceAccount(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("IAM test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccBigqueryDatasetIamMember_serviceAccount(datasetID, saID),
@@ -131,6 +133,7 @@ func TestAccBigqueryDatasetIamMember_iamMemberWithIAMCondition(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("IAM test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccBigqueryDatasetIamMember_withServiceAccountAndIAMCondition(datasetID, wifIDs),
@@ -166,6 +169,7 @@ func TestAccBigqueryDatasetIamMember_datasetUpdatedDuringMemberDeletion(t *testi
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("IAM test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccBigqueryDatasetIamMember_datasetWithDescription(datasetID, saID, "Initial description"),
@@ -194,6 +198,7 @@ func TestAccBigqueryDatasetIamMember_withDatasetAccessBlockAndIgnoreChanges(t *t
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("IAM test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccBigqueryDatasetIamMember_datasetWithAccessAndIgnoreChanges(datasetID, saID, ownerSaID, "Initial description"),
@@ -221,6 +226,7 @@ func TestAccBigqueryDatasetIamMember_iamMember(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("IAM test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccBigqueryDatasetIamMember_iamMember(datasetID, wifIDs),
@@ -250,6 +256,7 @@ func TestAccBigqueryDatasetIamMember_withDeletedServiceAccount(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("IAM test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccBigqueryDatasetIamMember_withServiceAccount(datasetID, serviceAccountID),

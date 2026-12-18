@@ -3,15 +3,19 @@ package gemini_test
 import (
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
 
 	"github.com/hashicorp/terraform-provider-google/google/acctest"
 	_ "github.com/hashicorp/terraform-provider-google/google/services/developerconnect"
-	_ "github.com/hashicorp/terraform-provider-google/google/services/gemini"
+	"github.com/hashicorp/terraform-provider-google/google/services/gemini"
 	"github.com/hashicorp/terraform-provider-google/google/services/kms"
 	_ "github.com/hashicorp/terraform-provider-google/google/services/resourcemanager"
+	"github.com/hashicorp/terraform-provider-google/google/tpgresource"
+	transport_tpg "github.com/hashicorp/terraform-provider-google/google/transport"
 )
 
 func TestAccGeminiCodeRepositoryIndex_update(t *testing.T) {
@@ -25,6 +29,7 @@ func TestAccGeminiCodeRepositoryIndex_update(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckGeminiCodeRepositoryIndexDestroyProducer(t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccGeminiCodeRepositoryIndex_basic(context),
@@ -65,6 +70,7 @@ func TestAccGeminiCodeRepositoryIndex_delete(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckGeminiCodeRepositoryIndexDestroyProducer(t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccGeminiCodeRepositoryIndex_withChildren_basic(context),
@@ -203,4 +209,43 @@ resource "google_gemini_code_repository_index" "example" {
   kms_key = "%{kms_key}"
 }
 `, context)
+}
+
+func testAccCheckGeminiCodeRepositoryIndexDestroyProducer(t *testing.T) func(s *terraform.State) error {
+	return func(s *terraform.State) error {
+		for name, rs := range s.RootModule().Resources {
+			if rs.Type != "google_gemini_code_repository_index" {
+				continue
+			}
+			if strings.HasPrefix(name, "data.") {
+				continue
+			}
+
+			config := acctest.GoogleProviderConfig(t)
+			url, err := tpgresource.ReplaceVarsForTest(config, rs, transport_tpg.BaseUrl(gemini.Product, config)+"projects/{{project}}/locations/{{location}}/codeRepositoryIndexes/{{code_repository_index_id}}")
+			if err != nil {
+				return err
+			}
+
+			billingProject := ""
+
+			if config.BillingProject != "" {
+				billingProject = config.BillingProject
+			}
+
+			_, err = transport_tpg.SendRequest(transport_tpg.SendRequestOptions{
+				Config:               config,
+				Method:               "GET",
+				Project:              billingProject,
+				RawURL:               url,
+				UserAgent:            config.UserAgent,
+				ErrorRetryPredicates: []transport_tpg.RetryErrorPredicateFunc{transport_tpg.IsCodeRepositoryIndexUnreadyError, transport_tpg.IsRepositoryGroupQueueError},
+			})
+			if err == nil {
+				return fmt.Errorf("GeminiCodeRepositoryIndex still exists at %s", url)
+			}
+		}
+
+		return nil
+	}
 }

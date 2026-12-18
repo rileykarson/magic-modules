@@ -35,6 +35,7 @@ func TestAccEphemeralKmsSecret_basic(t *testing.T) {
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
 		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("ephemeral resource test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccEphemeralKmsSecret_basic(context),
@@ -85,6 +86,7 @@ func TestAccEphemeralKmsSecret_withAAD(t *testing.T) {
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
 		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("ephemeral resource test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccEphemeralKmsSecret_withAAD(contextValid),
@@ -129,6 +131,7 @@ func TestAccEphemeralKmsSecret_writeOnly(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("ephemeral resource test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccEphemeralKmsSecret_writeOnly(context),
@@ -153,6 +156,7 @@ func TestAccEphemeralKmsSecret_invalidCryptoKey(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("ephemeral resource test"),
 		Steps: []resource.TestStep{
 			{
 				Config:      testAccEphemeralKmsSecret_invalidCryptoKey(context),

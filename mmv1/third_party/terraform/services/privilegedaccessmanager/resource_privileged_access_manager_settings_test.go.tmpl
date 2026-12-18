@@ -27,6 +27,7 @@ func TestAccPrivilegedAccessManagerSettings_privilegedAccessManagerSettings_basi
         ExternalProviders: map[string]resource.ExternalProvider{
             "time": {},
         },
+		CheckDestroy: acctest.SkipCheckDestroy("resource does not support deletion"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccPrivilegedAccessManagerSettings_privilegedAccessManagerSettings_basic(context),
@@ -65,6 +66,7 @@ func TestAccPrivilegedAccessManagerSettings_privilegedAccessManagerSettings_full
         ExternalProviders: map[string]resource.ExternalProvider{
             "time": {},
         },
+		CheckDestroy: acctest.SkipCheckDestroy("resource does not support deletion"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccPrivilegedAccessManagerSettings_privilegedAccessManagerSettings_full(context),
@@ -103,6 +105,7 @@ func TestAccPrivilegedAccessManagerSettings_privilegedAccessManagerSettings_part
         ExternalProviders: map[string]resource.ExternalProvider{
             "time": {},
         },
+		CheckDestroy: acctest.SkipCheckDestroy("resource does not support deletion"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccPrivilegedAccessManagerSettings_privilegedAccessManagerSettings_partial(context),
@@ -132,6 +135,7 @@ func TestAccPrivilegedAccessManagerSettings_privilegedAccessManagerSettings_disa
         ExternalProviders: map[string]resource.ExternalProvider{
             "time": {},
         },
+		CheckDestroy: acctest.SkipCheckDestroy("resource does not support deletion"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccPrivilegedAccessManagerSettings_privilegedAccessManagerSettings_disable_all_notifications(context),
@@ -161,6 +165,7 @@ func TestAccPrivilegedAccessManagerSettings_privilegedAccessManagerSettings_empt
         ExternalProviders: map[string]resource.ExternalProvider{
             "time": {},
         },
+		CheckDestroy: acctest.SkipCheckDestroy("resource does not support deletion"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccPrivilegedAccessManagerSettings_privilegedAccessManagerSettings_empty(context),

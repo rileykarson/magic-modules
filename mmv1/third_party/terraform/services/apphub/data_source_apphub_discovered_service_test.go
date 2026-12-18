@@ -26,6 +26,7 @@ func TestAccDataSourceApphubDiscoveredService_basic(t *testing.T) {
 		ExternalProviders: map[string]resource.ExternalProvider{
 			"time": {},
 		},
+		CheckDestroy: acctest.SkipCheckDestroy("data source test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testDataSourceApphubDiscoveredService_basic(context),

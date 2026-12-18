@@ -38,6 +38,7 @@ func TestAccServiceUsageV2ConsumerPolicy_update(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderBetaFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("service usage consumer policy is a singleton resource that cannot be deleted, only cleared on destroy"),
 		Steps: []resource.TestStep{
 			{
 				Config:      testAccServiceUsageV2ConsumerPolicy_serviceusagev2Consumerpolicy_dependencyError(context),

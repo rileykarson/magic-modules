@@ -2472,6 +2472,46 @@ func (r Resource) IsExcluded() bool {
 	return r.Exclude || r.ExcludeResource
 }
 
+// HasEligibleTestSample reports whether r has at least one non-excluded sample
+// eligible for the resource's target version.
+func (r Resource) HasEligibleTestSample() bool {
+	if r.ProductMetadata == nil {
+		return false
+	}
+	targetVersion := r.ProductMetadata.Version
+	if targetVersion == nil {
+		targetVersion = r.ProductMetadata.VersionObjOrClosest(r.TargetVersionName)
+	}
+	for _, sample := range r.Samples {
+		if sample.ExcludeTest {
+			continue
+		}
+		if targetVersion.CompareTo(r.ProductMetadata.VersionObjOrClosest(sample.MinVersion)) >= 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// HasGeneratedDestroyProducer reports whether GenerateResourceTests emits
+// testAccCheck<ResourceName>DestroyProducer for r at its target version.
+func (r Resource) HasGeneratedDestroyProducer() bool {
+	if r.IsExcluded() || r.ExcludeDelete {
+		return false
+	}
+	if r.ProductMetadata == nil {
+		return false
+	}
+	targetVersion := r.ProductMetadata.Version
+	if targetVersion == nil {
+		targetVersion = r.ProductMetadata.VersionObjOrClosest(r.TargetVersionName)
+	}
+	if r.NotInVersion(targetVersion) {
+		return false
+	}
+	return r.HasEligibleTestSample()
+}
+
 func (r Resource) TestSamples() []*resource.Sample {
 	return google.Reject(r.Samples, func(s *resource.Sample) bool {
 		if s.ExcludeTest {

@@ -24,6 +24,7 @@ func TestAccStorageControlFolderIntelligenceConfig_update(t *testing.T) {
 		ExternalProviders: map[string]resource.ExternalProvider{
 			"time": {},
 		},
+		CheckDestroy: acctest.SkipCheckDestroy("resource does not support deletion"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccStorageControlFolderIntelligenceConfig_basic(context),

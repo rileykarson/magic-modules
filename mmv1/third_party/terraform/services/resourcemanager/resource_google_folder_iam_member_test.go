@@ -20,6 +20,7 @@ func TestAccFolderIamMember_basic(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("IAM test"),
 		Steps: []resource.TestStep{
 			// Create a new folder
 			{
@@ -52,6 +53,7 @@ func TestAccFolderIamMember_multiple(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("IAM test"),
 		Steps: []resource.TestStep{
 			// Create a new folder
 			{
@@ -94,6 +96,7 @@ func TestAccFolderIamMember_remove(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("IAM test"),
 		Steps: []resource.TestStep{
 			// Create a new folder
 			{

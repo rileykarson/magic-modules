@@ -33,6 +33,7 @@ func TestAccDataSourceGoogleCloudIdentityPolicies(t *testing.T) {
 			}
 		},
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("data source test"),
 		Steps: []resource.TestStep{
 			{
 				Config: `

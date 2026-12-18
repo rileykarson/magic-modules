@@ -42,6 +42,7 @@ func testAccSdkProvider_terraform_attribution_label_addition_strategy_configUsed
 	acctest.VcrTest(t, resource.TestCase{
 		// No PreCheck for checking ENVs
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("provider configuration test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccSdkProvider_terraform_attribution_label_addition_strategy_inProviderBlock(context1),
@@ -67,6 +68,7 @@ func testAccSdkProvider_terraform_attribution_label_addition_strategy_defaultVal
 	acctest.VcrTest(t, resource.TestCase{
 		// No PreCheck for checking ENVs
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("provider configuration test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccSdkProvider_terraform_attribution_label_addition_strategy_inEnvsOnly(context),

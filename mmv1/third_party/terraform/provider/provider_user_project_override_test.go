@@ -60,6 +60,7 @@ func testAccSdkProvider_user_project_override_configPrecedenceOverEnvironmentVar
 	acctest.VcrTest(t, resource.TestCase{
 		// No PreCheck for checking ENVs
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("provider configuration test"),
 		Steps: []resource.TestStep{
 			{
 				// Apply-time error; bad value in config is used over of good values in ENVs
@@ -84,6 +85,7 @@ func testAccSdkProvider_user_project_override_precedenceOrderEnvironmentVariable
 	acctest.VcrTest(t, resource.TestCase{
 		// No PreCheck for checking ENVs
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("provider configuration test"),
 		Steps: []resource.TestStep{
 			{
 				PreConfig: func() {
@@ -128,6 +130,7 @@ func testAccSdkProvider_user_project_override_booleansInConfigOnly(t *testing.T)
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("provider configuration test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccSdkProvider_user_project_overrideInProviderBlock_boolean(context_true),
@@ -165,6 +168,7 @@ func testAccSdkProvider_user_project_override_envStringsAccepted(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("provider configuration test"),
 		Steps: []resource.TestStep{
 			{
 				PreConfig: func() {
@@ -268,6 +272,7 @@ func testAccProviderUserProjectOverride(t *testing.T) {
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
 		// No TestDestroy since that's not really the point of this test
+		CheckDestroy: acctest.SkipCheckDestroy("provider configuration test"),
 		Steps: []resource.TestStep{
 			{
 				Config:      testAccProviderUserProjectOverride_step2(accessToken, pid, false, topicName),
@@ -315,6 +320,7 @@ func testAccProviderIndirectUserProjectOverride(t *testing.T) {
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
 		// No TestDestroy since that's not really the point of this test
+		CheckDestroy: acctest.SkipCheckDestroy("provider configuration test"),
 		Steps: []resource.TestStep{
 			{
 				Config:      testAccProviderIndirectUserProjectOverride_step2(pid, accessToken, false),

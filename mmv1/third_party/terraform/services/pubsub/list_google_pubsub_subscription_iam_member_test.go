@@ -30,6 +30,7 @@ func TestAccPubsubSubscriptionIamMemberListResource_queryIdentity(t *testing.T) 
 		TerraformVersionChecks: []tfversion.TerraformVersionCheck{
 			tfversion.SkipBelow(tfversion.Version1_14_0),
 		},
+		CheckDestroy: acctest.SkipCheckDestroy("list resource test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccPubsubSubscriptionIamMember(project, topic, account, subscription, role),

@@ -17,6 +17,7 @@ func TestAccContainerRegistry_basic(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("container registry backing bucket cannot be deleted"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccContainerRegistry_basic(),
@@ -32,6 +33,7 @@ func TestAccContainerRegistry_iam(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("IAM test; container registry backing bucket cannot be deleted"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccContainerRegistry_iam(account),

@@ -22,6 +22,7 @@ func TestAccDataSourceStorageBucketObjectContent_Basic(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("data source test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccDataSourceStorageBucketObjectContent_Basic(content, bucket),
@@ -64,6 +65,7 @@ func TestAccDataSourceStorageBucketObjectContent_FileContentBase64(t *testing.T)
 				VersionConstraint: "> 2.5.0",
 			},
 		},
+		CheckDestroy: acctest.SkipCheckDestroy("data source test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccDataSourceStorageBucketObjectContent_FileContentBase64(bucket, folderName),
@@ -155,6 +157,7 @@ func TestAccDataSourceStorageBucketObjectContent_Issue15717(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("data source test"),
 		Steps: []resource.TestStep{
 			{
 				Config: fmt.Sprintf(`
@@ -180,6 +183,7 @@ func TestAccDataSourceStorageBucketObjectContent_Issue15717BackwardCompatibility
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("data source test"),
 		Steps: []resource.TestStep{
 			{
 				Config: fmt.Sprintf(`

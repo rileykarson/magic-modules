@@ -28,6 +28,7 @@ func TestAccBinaryAuthorizationPolicy_basic(t *testing.T) {
 		ExternalProviders: map[string]resource.ExternalProvider{
 			"time": {},
 		},
+		CheckDestroy: acctest.SkipCheckDestroy("binary authorization policy cannot be deleted, only reset to default (verified in final test step)"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccBinaryAuthorizationPolicyBasic(pid, org, billingId),
@@ -59,6 +60,7 @@ func TestAccBinaryAuthorizationPolicy_full(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("binary authorization policy cannot be deleted, only reset to default (verified in final test step)"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccBinaryAuthorizationPolicyFull(pid, org, billingId, note, attestor, "ENABLE"),
@@ -91,6 +93,7 @@ func TestAccBinaryAuthorizationPolicy_separateProject(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("binary authorization policy cannot be deleted, only reset to default (verified in final test step)"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccBinaryAuthorizationPolicy_separateProject(pid, org, billingId, note, attestor),
@@ -125,6 +128,7 @@ func TestAccBinaryAuthorizationPolicy_update(t *testing.T) {
 		ExternalProviders: map[string]resource.ExternalProvider{
 			"time": {},
 		},
+		CheckDestroy: acctest.SkipCheckDestroy("binary authorization policy cannot be deleted, only reset to default (verified in final test step)"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccBinaryAuthorizationPolicyBasic(pid, org, billingId),

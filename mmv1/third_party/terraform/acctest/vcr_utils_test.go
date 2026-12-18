@@ -8,9 +8,13 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
+	"strings"
 	"testing"
 
 	"github.com/dnaeon/go-vcr/cassette"
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-provider-google/google/acctest"
 )
 
@@ -553,5 +557,141 @@ func TestRunVcrSubtest(t *testing.T) {
 			}
 		}()
 		t.Parallel()
+	})
+}
+
+func TestSkipCheckDestroy(t *testing.T) {
+	t.Parallel()
+
+	if fn := acctest.SkipCheckDestroy(""); fn != nil {
+		t.Errorf("SkipCheckDestroy(\"\") = non-nil, want nil")
+	}
+	if fn := acctest.SkipCheckDestroy("   \t\n"); fn != nil {
+		t.Errorf("SkipCheckDestroy(whitespace) = non-nil, want nil")
+	}
+
+	fn := acctest.SkipCheckDestroy("resource does not support deletion")
+	if fn == nil {
+		t.Fatalf("SkipCheckDestroy(valid reason) = nil, want non-nil")
+	}
+	if err := fn(nil); err != nil {
+		t.Errorf("SkipCheckDestroy(valid reason)(nil) = %v, want nil", err)
+	}
+	if err := fn(&terraform.State{}); err != nil {
+		t.Errorf("SkipCheckDestroy(valid reason)(empty state) = %v, want nil", err)
+	}
+}
+
+func TestValidateVcrTestCase(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		tc      resource.TestCase
+		wantErr bool
+	}{
+		{
+			name:    "nil CheckDestroy is rejected",
+			tc:      resource.TestCase{},
+			wantErr: true,
+		},
+		{
+			name: "empty SkipCheckDestroy reason is rejected",
+			tc: resource.TestCase{
+				CheckDestroy: acctest.SkipCheckDestroy(""),
+			},
+			wantErr: true,
+		},
+		{
+			name: "whitespace SkipCheckDestroy reason is rejected",
+			tc: resource.TestCase{
+				CheckDestroy: acctest.SkipCheckDestroy("   \t"),
+			},
+			wantErr: true,
+		},
+		{
+			name: "SkipCheckDestroy with valid reason passes",
+			tc: resource.TestCase{
+				CheckDestroy: acctest.SkipCheckDestroy("data source test"),
+			},
+			wantErr: false,
+		},
+		{
+			name: "explicit CheckDestroy function passes",
+			tc: resource.TestCase{
+				CheckDestroy: func(*terraform.State) error { return nil },
+			},
+			wantErr: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := acctest.ValidateVcrTestCase(tc.tc)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("ValidateVcrTestCase() = nil, want error")
+				}
+				if !strings.Contains(err.Error(), "acctest.SkipCheckDestroy") {
+					t.Errorf("ValidateVcrTestCase() error = %q, want mention of acctest.SkipCheckDestroy", err.Error())
+				}
+				return
+			}
+			if err != nil {
+				t.Errorf("ValidateVcrTestCase() = %v, want nil", err)
+			}
+		})
+	}
+}
+
+func invokeVcrTestForUnitTest(t *testing.T, tc resource.TestCase) {
+	t.Helper()
+	acctest.VcrTest(t, tc)
+}
+
+func TestVcrTest_requiresCheckDestroy(t *testing.T) {
+	switch mode := os.Getenv("TPG_TEST_VCR_CHECK_DESTROY_MODE"); mode {
+	case "nil":
+		invokeVcrTestForUnitTest(t, resource.TestCase{})
+		return
+	case "empty_skip":
+		invokeVcrTestForUnitTest(t, resource.TestCase{
+			CheckDestroy: acctest.SkipCheckDestroy(""),
+		})
+		return
+	case "whitespace_skip":
+		invokeVcrTestForUnitTest(t, resource.TestCase{
+			CheckDestroy: acctest.SkipCheckDestroy("   "),
+		})
+		return
+	}
+
+	for _, mode := range []string{"nil", "empty_skip", "whitespace_skip"} {
+		t.Run("rejects_"+mode, func(t *testing.T) {
+			cmd := exec.Command(os.Args[0], "-test.run=^TestVcrTest_requiresCheckDestroy$")
+			cmd.Env = append(os.Environ(), "TPG_TEST_VCR_CHECK_DESTROY_MODE="+mode, "TF_ACC=", "RELEASE_DIFF=")
+			out, err := cmd.CombinedOutput()
+			if err == nil {
+				t.Fatalf("expected VcrTest to fail for mode %q, but succeeded; output:\n%s", mode, out)
+			}
+			if !strings.Contains(string(out), "TestCase.CheckDestroy must be set") {
+				t.Errorf("expected failure output to mention missing CheckDestroy, got:\n%s", out)
+			}
+		})
+	}
+
+	t.Run("accepts_valid_check_destroy", func(t *testing.T) {
+		t.Setenv("TF_ACC", "")
+		t.Setenv("VCR_PATH", "")
+		t.Setenv("VCR_MODE", "")
+		t.Setenv("RELEASE_DIFF", "")
+		invokeVcrTestForUnitTest(t, resource.TestCase{
+			ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+			CheckDestroy:             acctest.SkipCheckDestroy("unit test"),
+			Steps: []resource.TestStep{
+				{Config: "# empty"},
+			},
+		})
 	})
 }

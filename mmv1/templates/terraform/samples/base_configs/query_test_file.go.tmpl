@@ -118,6 +118,8 @@ func TestAcc{{ $.ResourceName }}ListQuery_generated(t *testing.T) {
 {{- end }}
 {{- if not $.ExcludeDelete }}
 		CheckDestroy: testAccCheck{{ $.ResourceName }}DestroyProducer(t),
+{{- else }}
+		CheckDestroy: acctest.SkipCheckDestroy("resource does not support deletion"),
 {{- end }}
 		Steps: []resource.TestStep{
 			{

@@ -27,6 +27,7 @@ func TestAccProjectService_basic(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("project service destroy behavior is verified in test steps before project deletion"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccProjectService_basic(services, pid, org),
@@ -92,6 +93,7 @@ func TestAccProjectService_disableDependentServices(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("google_project_service defaults to disable_on_destroy=false and temp project is deleted on teardown"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccProjectService_disableDependentServices(services, pid, org, billingId, "false"),
@@ -140,6 +142,7 @@ func TestAccProjectService_handleNotFound(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("project is deleted before teardown and disable_on_destroy defaults to false"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccProjectService_handleNotFound(service, pid, org),
@@ -173,6 +176,7 @@ func TestAccProjectService_renamedService(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("google_project_service defaults to disable_on_destroy=false and temp project is deleted on teardown"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccProjectService_single(newName, pid, org),
@@ -204,6 +208,7 @@ func TestAccProjectService_importBlockWithResourceIdentity(t *testing.T) {
 		},
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("google_project_service defaults to disable_on_destroy=false to avoid disabling services on shared test project"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccProjectService_identityImport(project, service),
@@ -268,6 +273,7 @@ func TestAccProjectService_checkUsageOfServices(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderBetaFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("google_project_service defaults to disable_on_destroy=false and temp project is deleted on teardown"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccProjectService_checkUsage(services, pid, org, "false"),

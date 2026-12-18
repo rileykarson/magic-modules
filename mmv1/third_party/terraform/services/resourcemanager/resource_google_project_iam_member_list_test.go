@@ -26,6 +26,7 @@ func TestAccProjectIamMemberListResource_queryIdentity(t *testing.T) {
 		TerraformVersionChecks: []tfversion.TerraformVersionCheck{
 			tfversion.SkipBelow(tfversion.Version1_14_0),
 		},
+		CheckDestroy: acctest.SkipCheckDestroy("list resource test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccProjectIamMemberCreate(project, role, member),
@@ -61,6 +62,7 @@ func TestAccProjectIamMemberListResource_queryIdentityWithFilter(t *testing.T) {
 		TerraformVersionChecks: []tfversion.TerraformVersionCheck{
 			tfversion.SkipBelow(tfversion.Version1_14_0),
 		},
+		CheckDestroy: acctest.SkipCheckDestroy("list resource test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccProjectIamMemberCreate(project, role, member),

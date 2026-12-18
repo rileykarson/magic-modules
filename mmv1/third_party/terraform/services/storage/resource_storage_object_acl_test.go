@@ -44,6 +44,7 @@ func TestAccStorageObjectAcl_basic(t *testing.T) {
 			acctest.AccTestPreCheck(t)
 		},
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccStorageObjectAclDestroyProducer(t),
 		Steps: []resource.TestStep{
 			{
 				Config: testGoogleStorageObjectsAclBasic1(bucketName, objectName),
@@ -360,7 +361,8 @@ func TestAccStorageObjectAcl_noOwner(t *testing.T) {
 			}
 			acctest.AccTestPreCheck(t)
 		},
-		Providers: providers,
+		Providers:    providers,
+		CheckDestroy: acctest.SkipCheckDestroy("plan-only test"),
 		Steps: []resource.TestStep{
 			{
 				Config:             testGoogleStorageObjectsAclBasic1(bucketName, objectName),

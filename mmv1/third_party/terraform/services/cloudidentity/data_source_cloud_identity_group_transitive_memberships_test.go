@@ -32,6 +32,7 @@ func testAccDataSourceCloudIdentityGroupTransitiveMemberships_basicTest(t *testi
 		ExternalProviders: map[string]resource.ExternalProvider{
 			"time": {},
 		},
+		CheckDestroy: acctest.SkipCheckDestroy("data source test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccCloudIdentityGroupTransitiveMembershipConfig(context),

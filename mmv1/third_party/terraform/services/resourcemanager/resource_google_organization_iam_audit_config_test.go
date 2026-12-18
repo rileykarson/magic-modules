@@ -34,6 +34,7 @@ func TestAccOrganizationIamAuditConfig_basic(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("IAM test"),
 		Steps: []resource.TestStep{
 			// Apply an IAM audit config
 			{
@@ -56,6 +57,7 @@ func TestAccOrganizationIamAuditConfig_multiple(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("IAM test"),
 		Steps: []resource.TestStep{
 			// Apply an IAM audit config
 			{
@@ -85,6 +87,7 @@ func TestAccOrganizationIamAuditConfig_multipleAtOnce(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("IAM test"),
 		Steps: []resource.TestStep{
 			// Apply an IAM audit config
 			{
@@ -107,6 +110,7 @@ func TestAccOrganizationIamAuditConfig_update(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("IAM test"),
 		Steps: []resource.TestStep{
 			// Apply an IAM audit config
 			{
@@ -143,6 +147,7 @@ func TestAccOrganizationIamAuditConfig_remove(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("IAM test"),
 		Steps: []resource.TestStep{
 			// Apply multiple IAM audit configs
 			{
@@ -173,6 +178,7 @@ func TestAccOrganizationIamAuditConfig_addFirstExemptMember(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("IAM test"),
 		Steps: []resource.TestStep{
 			// Apply IAM audit config with no members
 			{
@@ -202,6 +208,7 @@ func TestAccOrganizationIamAuditConfig_removeLastExemptMember(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("IAM test"),
 		Steps: []resource.TestStep{
 			// Apply IAM audit config with member
 			{
@@ -231,6 +238,7 @@ func TestAccOrganizationIamAuditConfig_updateNoExemptMembers(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("IAM test"),
 		Steps: []resource.TestStep{
 			// Apply IAM audit config with DATA_READ
 			{

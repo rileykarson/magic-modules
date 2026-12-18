@@ -24,6 +24,7 @@ func TestAccComputeProjectDefaultNetworkTier_basic(t *testing.T) {
 		ExternalProviders: map[string]resource.ExternalProvider{
 			"time": {},
 		},
+		CheckDestroy: acctest.SkipCheckDestroy("resource is only removed from state on destroy"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccComputeProject_defaultNetworkTier_premium(projectID, org, billingId),
@@ -50,6 +51,7 @@ func TestAccComputeProjectDefaultNetworkTier_modify(t *testing.T) {
 		ExternalProviders: map[string]resource.ExternalProvider{
 			"time": {},
 		},
+		CheckDestroy: acctest.SkipCheckDestroy("resource is only removed from state on destroy"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccComputeProject_defaultNetworkTier_premium(projectID, org, billingId),

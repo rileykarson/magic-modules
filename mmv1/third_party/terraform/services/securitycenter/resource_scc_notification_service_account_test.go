@@ -83,6 +83,7 @@ func TestAccSecurityCenterNotificationServiceAccount_basic(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("SCC notification service account cannot be deleted"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccSecurityCenterNotificationServiceAccount_basic(org),
@@ -108,6 +109,7 @@ func TestAccSecurityCenterNotificationServiceAccount_project(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("SCC notification service account cannot be deleted"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccSecurityCenterNotificationServiceAccount_project(project),

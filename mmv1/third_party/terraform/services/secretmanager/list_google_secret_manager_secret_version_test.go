@@ -26,6 +26,7 @@ func TestAccSecretManagerSecretVersionListResource_basic(t *testing.T) {
 		},
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("list resource test"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccSecretManagerSecretVersionListResourceBasic(project, secretName),

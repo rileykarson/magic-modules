@@ -51,6 +51,7 @@ func testAccSdkProvider_credentials_validJsonFilePath(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		// No PreCheck for checking ENVs
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("provider configuration test"),
 		Steps: []resource.TestStep{
 			{
 				// Credentials set as what we expect
@@ -80,6 +81,7 @@ func testAccSdkProvider_credentials_badJsonFilepathCausesError(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		// No PreCheck for checking ENVs
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("provider configuration test"),
 		Steps: []resource.TestStep{
 			{
 				// Apply-time error due to the file not existing
@@ -110,6 +112,7 @@ func testAccSdkProvider_credentials_configPrecedenceOverEnvironmentVariables(t *
 	acctest.VcrTest(t, resource.TestCase{
 		// No PreCheck for checking ENVs
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("provider configuration test"),
 		Steps: []resource.TestStep{
 			{
 				// Apply-time error; bad value in config is used over of good values in ENVs
@@ -142,6 +145,7 @@ func testAccSdkProvider_credentials_precedenceOrderEnvironmentVariables(t *testi
 	acctest.VcrTest(t, resource.TestCase{
 		// No PreCheck for checking ENVs
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("provider configuration test"),
 		Steps: []resource.TestStep{
 			{
 				// GOOGLE_CREDENTIALS is used 1st if set
@@ -228,6 +232,7 @@ func testAccSdkProvider_credentials_emptyStringValidation(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		// No PreCheck for checking ENVs
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("provider configuration test"),
 		Steps: []resource.TestStep{
 			{
 				Config:      testAccSdkProvider_credentialsInProviderBlock(context),

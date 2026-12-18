@@ -30,6 +30,7 @@ func TestAccKMSFolderKajPolicyConfig_update(t *testing.T) {
 			"random": {},
 			"time":   {},
 		},
+		CheckDestroy: acctest.SkipCheckDestroy("resource does not support deletion"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccKMSFolderKajPolicyConfig_basic(context),

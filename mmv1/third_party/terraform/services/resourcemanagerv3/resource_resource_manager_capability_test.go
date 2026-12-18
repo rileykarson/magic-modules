@@ -29,6 +29,7 @@ func TestAccResourceManagerCapability_resourceManagerCapabilityExample_basic(t *
 		ExternalProviders: map[string]resource.ExternalProvider{
 			"time": {},
 		},
+		CheckDestroy: acctest.SkipCheckDestroy("resource does not support deletion"),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccResourceManagerCapability_resourceManagerCapabilityExample_basic(context),

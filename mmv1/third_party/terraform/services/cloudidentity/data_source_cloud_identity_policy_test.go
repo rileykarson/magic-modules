@@ -38,6 +38,7 @@ func TestAccDataSourceGoogleCloudIdentityPolicy(t *testing.T) {
 			t.Logf("Discovered policy: %s", policyName)
 		},
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("data source test"),
 		Steps: []resource.TestStep{
 			{
 				Config: fmt.Sprintf(`

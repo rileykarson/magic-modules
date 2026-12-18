@@ -22,6 +22,7 @@ func TestAccFolderIamAuditConfig_basic(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("IAM test"),
 		Steps: []resource.TestStep{
 			// Create a new folder
 			{
@@ -52,6 +53,7 @@ func TestAccFolderIamAuditConfig_multiple(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("IAM test"),
 		Steps: []resource.TestStep{
 			// Create a new folder
 			{
@@ -86,6 +88,7 @@ func TestAccFolderIamAuditConfig_multipleAtOnce(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("IAM test"),
 		Steps: []resource.TestStep{
 			// Create a new folder
 			{
@@ -113,6 +116,7 @@ func TestAccFolderIamAuditConfig_update(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("IAM test"),
 		Steps: []resource.TestStep{
 			// Create a new folder
 			{
@@ -151,6 +155,7 @@ func TestAccFolderIamAuditConfig_remove(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("IAM test"),
 		Steps: []resource.TestStep{
 			// Create a new folder
 			{
@@ -187,6 +192,7 @@ func TestAccFolderIamAuditConfig_addFirstExemptMember(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("IAM test"),
 		Steps: []resource.TestStep{
 			// Create a new folder
 			{
@@ -220,6 +226,7 @@ func TestAccFolderIamAuditConfig_removeLastExemptMember(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("IAM test"),
 		Steps: []resource.TestStep{
 			// Create a new folder
 			{
@@ -253,6 +260,7 @@ func TestAccFolderIamAuditConfig_updateNoExemptMembers(t *testing.T) {
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             acctest.SkipCheckDestroy("IAM test"),
 		Steps: []resource.TestStep{
 			// Create a new folder
 			{
