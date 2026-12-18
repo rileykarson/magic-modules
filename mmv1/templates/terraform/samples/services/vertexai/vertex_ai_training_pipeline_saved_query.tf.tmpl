@@ -23,9 +23,9 @@ resource "google_vertex_ai_training_pipeline" "{{$.PrimaryResourceId}}" {
   })
 
   input_data_config {
-    dataset_id            = "{{index $.ResourceIdVars "dataset_id"}}"
+    dataset_id            = google_vertex_ai_dataset.dataset.name
     annotation_schema_uri = "gs://google-cloud-aiplatform/schema/dataset/annotation/image_classification_1.0.0.yaml"
-    saved_query_id        = "{{index $.ResourceIdVars "saved_query_id"}}"
+    saved_query_id        = google_vertex_ai_dataset.dataset.saved_queries[0].name
 
     bigquery_destination {
       output_uri = "bq://{{index $.TestEnvVars "project"}}"
@@ -34,5 +34,16 @@ resource "google_vertex_ai_training_pipeline" "{{$.PrimaryResourceId}}" {
 
   labels = {
     env = "test"
+  }
+}
+
+resource "google_vertex_ai_dataset" "dataset" {
+  display_name        = "{{index $.ResourceIdVars "dataset_name"}}"
+  metadata_schema_uri = "gs://google-cloud-aiplatform/schema/dataset/metadata/image_1.0.0.yaml"
+  region              = "us-central1"
+
+  saved_queries {
+    display_name = "tf-saved-query"
+    problem_type = "IMAGE_CLASSIFICATION_SINGLE_LABEL"
   }
 }

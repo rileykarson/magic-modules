@@ -189,14 +189,10 @@ samples:
       - name: vertex_ai_training_pipeline_saved_query
         resource_id_vars:
           display_name: test-training-pipeline-sq
-          dataset_id: test-dataset-sq
-          saved_query_id: test-saved-query
+          dataset_name: test-dataset-sq
           model_id: test-model-id
         test_env_vars:
           project: PROJECT_NAME
-        test_vars_overrides:
-          dataset_id: 'bootstrapTestDatasetWithSavedQuery(t, "us-central1").DatasetId'
-          saved_query_id: 'bootstrapTestDatasetWithSavedQuery(t, "us-central1").SavedQueryId'
         ignore_read_extra:
           - end_time
           - error
