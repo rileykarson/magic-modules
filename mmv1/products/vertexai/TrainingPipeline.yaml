@@ -69,7 +69,7 @@ samples:
           parent_model: test-parent-model
           bucket_name: test-model-bucket
         test_vars_overrides:
-          parent_model: 'bootstrapTestParentModel(t, "us-central1")'
+          parent_model: 'vertexai.BootstrapVertexAIModel(t, "us-central1")'
         ignore_read_extra:
           - end_time
           - error

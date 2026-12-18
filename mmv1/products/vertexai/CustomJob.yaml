@@ -71,7 +71,7 @@ samples:
           display_name: example-custom-job-models
           model: example-model
         test_vars_overrides:
-          model: 'bootstrapTestParentModel(t, "us-central1")'
+          model: 'vertexai.BootstrapVertexAIModel(t, "us-central1")'
   - name: vertex_ai_custom_job_python_package
     primary_resource_id: custom_job
     bootstrap_iam:
