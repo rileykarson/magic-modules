@@ -71,6 +71,9 @@ func terraformWorkflow(t *testing.T, dir, name string) {
 	if err != nil {
 		t.Fatalf("error reading %s.tf: %v", name, err)
 	}
+	if tryBatchedTerraformWorkflow(t, dir, name, tfBytes) {
+		return
+	}
 	runCachedTerraformWorkflow(t, dir, name, tfBytes)
 }
 

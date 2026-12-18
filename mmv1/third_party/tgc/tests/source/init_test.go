@@ -48,7 +48,7 @@ func TestMain(m *testing.M) {
 		log.SetOutput(io.Discard)
 	}
 	initTestData()
-	os.Exit(m.Run())
+	os.Exit(runTestsWithBatchCleanup(m))
 }
 
 // initTestData initializes the variables used for testing. As tests rely on
