@@ -35,12 +35,8 @@ timeouts:
   insert_minutes: 20
   update_minutes: 20
   delete_minutes: 20
-sweeper:
-  identifier_field: displayName
-  url_substitutions:
-    - region: us-east4
-    - region: southamerica-west1
-    - region: asia-east2
+# Hand-written sweeper in resource_integrations_certificate_sweeper.go handles duplicate displayName entries whose UUIDs are masked by ListCertificates.
+exclude_sweeper: true
 custom_code:
   post_create: templates/terraform/post_create/integrations_certificate.go.tmpl
   pre_update: templates/terraform/pre_update/integrations_certificate.go.tmpl
