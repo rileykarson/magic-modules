@@ -21,7 +21,7 @@ references:
     'Create and manage security profile groups': 'https://cloud.google.com/firewall/docs/configure-security-profile-groups'
   api: 'https://cloud.google.com/firewall/docs/reference/network-security/rest/v1/organizations.locations.securityProfileGroups'
 docs:
-base_url: '{{parent}}/locations/{{location}}securityProfileGroups'
+base_url: '{{parent}}/locations/{{location}}/securityProfileGroups'
 self_link: '{{parent}}/locations/{{location}}/securityProfileGroups/{{name}}'
 create_url: '{{parent}}/locations/{{location}}/securityProfileGroups?securityProfileGroupId={{name}}'
 update_verb: 'PATCH'
@@ -42,6 +42,17 @@ async:
   include_project: true
 custom_code:
 include_in_tgc_next: true
+sweeper:
+  url_substitutions:
+    - parent: "organizations/${ORG_ID}"
+      region: "global"
+    - parent: "projects/${PROJECT_NAME}"
+      region: "global"
+  dependencies:
+    - google_compute_network_firewall_policy
+    - google_compute_region_network_firewall_policy
+    - google_compute_network_firewall_policy_with_rules
+    - google_compute_region_network_firewall_policy_with_rules
 samples:
   - name: 'network_security_security_profile_group_basic'
     primary_resource_id: 'default'
