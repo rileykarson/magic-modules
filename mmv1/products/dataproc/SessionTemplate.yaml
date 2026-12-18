@@ -28,11 +28,9 @@ collection_url_key: sessionTemplates
 id_format: '{{name}}'
 import_format:
   - '{{name}}'
-sweeper:
-  url_substitutions:
-    - region: us-central1
-    - region: us-west1
-    - region: us-east1
+# Handwritten sweeper in third_party/terraform/services/dataproc/resource_dataproc_session_template_sweeper.go
+# deletes by full resource name because self_link is '{{name}}'.
+exclude_sweeper: true
 autogen_async: true
 error_retry_predicates:
   - transport_tpg.DataprocResourceNotReady
