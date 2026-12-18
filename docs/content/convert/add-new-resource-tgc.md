@@ -225,7 +225,7 @@ make tgc OUTPUT_PATH="/path/to/your/terraform-google-conversion"
 export WRITE_FILES=true
 ```
 
-2. Please request the necessary permission for the GCS bucket [cai_assets_metadata](https://pantheon.corp.google.com/storage/browser/cai_assets_metadata;tab=permissions?forceOnBucketsSortingFiltering=true&e=13802955&inv=1&invt=Ab0TPA&mods=ml_engine_alpha_ng2&project=tgc-test-infra&prefix=&forceOnObjectsSortingFiltering=false), which stores the nightly test metadata required to run the integration tests.
+2. Please request the necessary permission for the GCS bucket [cai_assets_metadata](https://console.cloud.google.com/storage/browser/cai_assets_metadata), which stores the nightly test metadata required to run the integration tests.
 
 	Ensure you have the correct Go version installed. Follow [Before you begin](https://googlecloudplatform.github.io/magic-modules/get-started/generate-providers/#before-you-begin) and [Setup your development environment](https://googlecloudplatform.github.io/magic-modules/develop/set-up-dev-environment/) from the [Magic Modules documentation](https://googlecloudplatform.github.io/magic-modules/get-started/generate-providers/).
 

@@ -145,7 +145,7 @@ When an acceptance test needs PEM certificates, public keys, or private keys, re
 
   `pubsub_topic_minimal.tf.tmpl`:
    ```tf
-   resource "google_pubsub_topic" "{{.PrimaryResourceId}}" {
+   resource "google_pubsub_topic" "{{$.PrimaryResourceId}}" {
      name          = "{{index $.ResourceIdVars "resource_name"}}"
      network       = google_compute_network.network.name
 
@@ -163,7 +163,7 @@ When an acceptance test needs PEM certificates, public keys, or private keys, re
 
   `pubsub_topic_full.tf.tmpl`: (This file added the `display_name` variable).
    ```tf
-   resource "google_pubsub_topic" "{{.PrimaryResourceId}}" {
+   resource "google_pubsub_topic" "{{$.PrimaryResourceId}}" {
      name          = "{{index $.ResourceIdVars "resource_name"}}"
 
      # This is an example of a field whose value changes between steps
