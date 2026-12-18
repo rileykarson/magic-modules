@@ -60,18 +60,9 @@ custom_diff:
   - resourceComputeSubnetworkSecondaryIpRangeSetStyleDiff
   - resourceComputeSubnetworkSecondaryIpRangeCustomDiff
   - resourceComputeSubnetworkIpv6ConditionalForceNew
-sweeper:
-  url_substitutions:
-    - region: us-west2
-    - region: us-central1
-    - region: us-east1
-    - region: europe-west4
-    - region: europe-west1
-    - region: southamerica-west1
-    - region: us-west1
-    - region: us-south1
-  dependencies:
-    - google_compute_forwarding_rule
+# Handwritten sweeper in mmv1/third_party/terraform/services/compute/resource_compute_subnetwork_sweeper.go
+# skips auto-mode subnetworks (which GCE forbids deleting directly; they are removed with their parent network).
+exclude_sweeper: true
 async:
   operation:
     base_url: '{{op_id}}'
