@@ -44,13 +44,10 @@ async:
     resource_inside_response: false
 autogen_async: true
 include_in_tgc_next: true
-sweeper:
-  url_substitutions:
-    - location: us-central1
-    - location: us-east4
-    - location: us-west1
-    - location: us-west2
-    - location: us-west4
+# Handwritten sweeper in third_party/terraform/services/netapp/resource_netapp_backup_vault_sweeper.go
+# deletes nested backups (including scheduled backups) and waits for deletion LROs
+# before deleting each BackupVault.
+exclude_sweeper: true
 custom_code:
 samples:
   - name: netapp_backup_vault
