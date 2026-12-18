@@ -2,13 +2,17 @@ package securitycenter_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-provider-google/google/acctest"
 	"github.com/hashicorp/terraform-provider-google/google/envvar"
 	_ "github.com/hashicorp/terraform-provider-google/google/services/bigquery"
-	_ "github.com/hashicorp/terraform-provider-google/google/services/securitycenter"
+	"github.com/hashicorp/terraform-provider-google/google/services/securitycenter"
+	"github.com/hashicorp/terraform-provider-google/google/tpgresource"
+	transport_tpg "github.com/hashicorp/terraform-provider-google/google/transport"
 )
 
 func TestAccSecurityCenterOrganizationBigQueryExportConfig_basic(t *testing.T) {
@@ -34,6 +38,7 @@ func TestAccSecurityCenterOrganizationBigQueryExportConfig_basic(t *testing.T) {
 			"random": {},
 			"time":   {},
 		},
+		CheckDestroy: testAccCheckSecurityCenterOrganizationSccBigQueryExportDestroyProducer(t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccSecurityCenterOrganizationBigQueryExportConfig_basic(context),
@@ -143,4 +148,42 @@ resource "time_sleep" "wait_for_cleanup" {
 	depends_on = [google_scc_organization_scc_big_query_export.default]
 }
 `, context)
+}
+
+func testAccCheckSecurityCenterOrganizationSccBigQueryExportDestroyProducer(t *testing.T) func(s *terraform.State) error {
+	return func(s *terraform.State) error {
+		for name, rs := range s.RootModule().Resources {
+			if rs.Type != "google_scc_organization_scc_big_query_export" {
+				continue
+			}
+			if strings.HasPrefix(name, "data.") {
+				continue
+			}
+
+			config := acctest.GoogleProviderConfig(t)
+			url, err := tpgresource.ReplaceVarsForTest(config, rs, transport_tpg.BaseUrl(securitycenter.Product, config)+"organizations/{{organization}}/bigQueryExports/{{big_query_export_id}}")
+			if err != nil {
+				return err
+			}
+
+			billingProject := ""
+
+			if config.BillingProject != "" {
+				billingProject = config.BillingProject
+			}
+
+			_, err = transport_tpg.SendRequest(transport_tpg.SendRequestOptions{
+				Config:    config,
+				Method:    "GET",
+				Project:   billingProject,
+				RawURL:    url,
+				UserAgent: config.UserAgent,
+			})
+			if err == nil {
+				return fmt.Errorf("SecurityCenterOrganizationSccBigQueryExport still exists at %s", url)
+			}
+		}
+
+		return nil
+	}
 }
