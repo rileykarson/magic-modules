@@ -2,7 +2,6 @@ package accesscontextmanager_test
 
 import (
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -12,7 +11,6 @@ import (
 	"github.com/hashicorp/terraform-provider-google/google/acctest"
 	"github.com/hashicorp/terraform-provider-google/google/envvar"
 	"github.com/hashicorp/terraform-provider-google/google/services/accesscontextmanager"
-	"github.com/hashicorp/terraform-provider-google/google/services/iambeta"
 	"github.com/hashicorp/terraform-provider-google/google/services/resourcemanager"
 	rmClient "github.com/hashicorp/terraform-provider-google/google/services/resourcemanager/client"
 	"github.com/hashicorp/terraform-provider-google/google/tpgresource"
@@ -83,11 +81,8 @@ func testAccAccessContextManagerServicePerimeterDryRunEgressPolicy_basicTest(t *
 	org := envvar.GetTestOrgFromEnv(t)
 	//projects := BootstrapServicePerimeterProjects(t, 1)
 
-	// Bootstrap a service account to use as egress from identity
-	initialServiceAccount := envvar.GetTestServiceAccountFromEnv(t)
-	serviceAccount := iambeta.BootstrapServiceAccount(t, "acm-egress-1", initialServiceAccount)
-
 	policyTitle := acctest.RandString(t, 10)
+	accountId := "tf-test-acm-" + acctest.RandString(t, 10)
 	perimeterTitle := "tf_test_perimeter"
 	projectNumber := envvar.GetTestProjectNumberFromEnv()
 
@@ -96,7 +91,7 @@ func testAccAccessContextManagerServicePerimeterDryRunEgressPolicy_basicTest(t *
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
 		Steps: []resource.TestStep{
 			{
-				Config: testAccAccessContextManagerServicePerimeterDryRunEgressPolicy_basic(org, policyTitle, perimeterTitle, projectNumber, serviceAccount),
+				Config: testAccAccessContextManagerServicePerimeterDryRunEgressPolicy_basic(org, policyTitle, perimeterTitle, projectNumber, accountId),
 			},
 			{
 				Config: testAccAccessContextManagerServicePerimeterDryRunEgressPolicy_destroy(org, policyTitle, perimeterTitle),
@@ -153,9 +148,14 @@ func testAccCheckAccessContextManagerServicePerimeterDryRunEgressPolicyDestroyPr
 	}
 }
 
-func testAccAccessContextManagerServicePerimeterDryRunEgressPolicy_basic(org, policyTitle, perimeterTitleName, projectNumber, serviceAccount string) string {
+func testAccAccessContextManagerServicePerimeterDryRunEgressPolicy_basic(org, policyTitle, perimeterTitleName, projectNumber, accountId string) string {
 	return fmt.Sprintf(`
 %s
+
+resource "google_service_account" "test-account" {
+  account_id   = "%s"
+  display_name = "Test Service Account"
+}
 
 resource "google_access_context_manager_access_level" "test-access" {
   parent      = "accessPolicies/${google_access_context_manager_access_policy.test-access.name}"
@@ -217,7 +217,7 @@ resource "google_access_context_manager_service_perimeter_dry_run_egress_policy"
 resource "google_access_context_manager_service_perimeter_dry_run_egress_policy" "test-identity1" {
   perimeter = google_access_context_manager_service_perimeter.test-access.name
 	egress_from {
-		identities = ["serviceAccount:%s"]
+		identities = ["serviceAccount:${upper(google_service_account.test-account.email)}"]
 	}
 	egress_to {
 	  operations {
@@ -230,7 +230,7 @@ resource "google_access_context_manager_service_perimeter_dry_run_egress_policy"
 	depends_on = [google_access_context_manager_service_perimeter_dry_run_egress_policy.test-access3]
 }
 
-`, testAccAccessContextManagerServicePerimeterDryRunEgressPolicy_destroy(org, policyTitle, perimeterTitleName), projectNumber, strings.ToUpper(serviceAccount))
+`, testAccAccessContextManagerServicePerimeterDryRunEgressPolicy_destroy(org, policyTitle, perimeterTitleName), accountId, projectNumber)
 	// Using an uppercase service account to test normalization of IAM principal casing
 }
 
