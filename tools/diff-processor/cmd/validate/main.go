@@ -72,7 +72,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	report, err := run(ctx, opts, os.Stderr, &validate.LegacyDiffBackend{})
+	report, err := run(ctx, opts, os.Stderr, &validate.ExternalSchemaDiffBackend{})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
@@ -305,30 +305,32 @@ func validateVersion(
 		return validate.VersionResult{Version: version, Error: fmt.Sprintf("generate current %s provider: %v", version, newErr)}
 	}
 
-	equal, changedServices, err := validate.DiffTrees(oldDir, newDir, pkgDir)
+	td, err := validate.DiffTrees(oldDir, newDir, pkgDir)
 	if err != nil {
 		return validate.VersionResult{Version: version, Error: fmt.Sprintf("diff generated %s trees: %v", version, err)}
 	}
-	if equal {
-		logf(logW, "[%s] Generated trees are identical; skipping diff-processor.\n", tag)
+	if td.Equal || (!td.SchemaChanged && len(td.ChangedServices) == 0) {
+		logf(logW, "[%s] No schema or service test diff detected; skipping checks.\n", tag)
 		return validate.VersionResult{Version: version, SkippedNoDiff: true, Checks: validate.AllCleanChecks()}
 	}
 
-	logf(logW, "[%s] Running diff-processor checks (changed services: %s)...\n", tag, formatServices(changedServices))
+	logf(logW, "[%s] Running diff-processor checks (changed services: %s, schema changed: %v)...\n", tag, formatServices(td.ChangedServices), td.SchemaChanged)
 	res, err := backend.Run(ctx, validate.BackendRequest{
 		Version:         version,
 		RepoRoot:        repoRoot,
 		RunDir:          runDir,
 		OldDir:          oldDir,
 		NewDir:          newDir,
-		ChangedServices: changedServices,
+		ChangedServices: td.ChangedServices,
+		SchemaChanged:   td.SchemaChanged,
 		Exhaustive:      exhaustive,
+		Serial:          serial,
 	})
 	if err != nil {
-		return validate.VersionResult{Version: version, ChangedServices: changedServices, Error: err.Error()}
+		return validate.VersionResult{Version: version, ChangedServices: td.ChangedServices, Error: err.Error()}
 	}
 	res.Version = version
-	res.ChangedServices = changedServices
+	res.ChangedServices = td.ChangedServices
 	return res
 }
 

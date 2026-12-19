@@ -23,7 +23,16 @@ type BackendRequest struct {
 	OldDir          string
 	NewDir          string
 	ChangedServices []string
+	SchemaChanged   bool
 	Exhaustive      bool
+	Serial          bool
+}
+
+// TreeDiff summarizes differences between generated old and new provider trees.
+type TreeDiff struct {
+	Equal           bool
+	SchemaChanged   bool
+	ChangedServices []string
 }
 
 // CheckResult holds the outcome of a single diff-processor check.
@@ -95,22 +104,26 @@ func AllCleanChecks() []CheckResult {
 
 // DiffTrees compares two generated provider trees byte-for-byte across all files
 // (including docs, non-service packages, additions, and deletions) and returns
-// whether they are identical along with the sorted list of changed service names.
-func DiffTrees(oldDir, newDir, pkgDir string) (bool, []string, error) {
+// equality, whether any schema-affecting (non-website, non-*_test.go) files
+// changed, and the sorted list of changed service names.
+func DiffTrees(oldDir, newDir, pkgDir string) (TreeDiff, error) {
 	oldFiles, err := indexTree(oldDir)
 	if err != nil {
-		return false, nil, err
+		return TreeDiff{}, err
 	}
 	newFiles, err := indexTree(newDir)
 	if err != nil {
-		return false, nil, err
+		return TreeDiff{}, err
 	}
 
-	equal := true
+	res := TreeDiff{Equal: true}
 	changedSvc := make(map[string]struct{})
 	svcPrefix := pkgDir + "/services/"
 	markDiff := func(rel string) {
-		equal = false
+		res.Equal = false
+		if !strings.HasPrefix(rel, "website/") && !strings.HasSuffix(rel, "_test.go") {
+			res.SchemaChanged = true
+		}
 		if strings.HasPrefix(rel, svcPrefix) {
 			if svc, _, ok := strings.Cut(strings.TrimPrefix(rel, svcPrefix), "/"); ok && svc != "" {
 				changedSvc[svc] = struct{}{}
@@ -126,7 +139,7 @@ func DiffTrees(oldDir, newDir, pkgDir string) (bool, []string, error) {
 		}
 		same, err := entriesEqual(filepath.Join(oldDir, filepath.FromSlash(rel)), oldEntry, filepath.Join(newDir, filepath.FromSlash(rel)), newEntry)
 		if err != nil {
-			return false, nil, err
+			return TreeDiff{}, err
 		}
 		if !same {
 			markDiff(rel)
@@ -138,12 +151,12 @@ func DiffTrees(oldDir, newDir, pkgDir string) (bool, []string, error) {
 		}
 	}
 
-	services := make([]string, 0, len(changedSvc))
+	res.ChangedServices = make([]string, 0, len(changedSvc))
 	for svc := range changedSvc {
-		services = append(services, svc)
+		res.ChangedServices = append(res.ChangedServices, svc)
 	}
-	sort.Strings(services)
-	return equal, services, nil
+	sort.Strings(res.ChangedServices)
+	return res, nil
 }
 
 type indexedEntry struct {

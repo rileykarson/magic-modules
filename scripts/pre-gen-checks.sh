@@ -248,9 +248,9 @@ MMV1_PID=$!
     (cd tools/test-reader && go test ./...)
     ran_any=1
   fi
-  if [ "$RUN_ALL" -eq 1 ] || echo "$CHANGED_FILES" | grep -q -E '^tools/diff-processor/(validate|cmd/validate)/|validate_provider_changes\.sh$'; then
-    echo "Testing tools/diff-processor/validate and cmd/validate..."
-    (cd tools/diff-processor && GOWORK=off go test ./validate ./cmd/validate)
+  if [ "$RUN_ALL" -eq 1 ] || echo "$CHANGED_FILES" | grep -q -E '^tools/diff-processor/(snapshot|runner|validate|cmd/check|cmd/validate)/|validate_provider_changes\.sh$'; then
+    echo "Testing tools/diff-processor provider-free packages..."
+    (cd tools/diff-processor && GOWORK=off go test ./snapshot ./runner ./validate ./cmd/check ./cmd/validate)
     ran_any=1
   fi
   if [ "$RUN_ALL" -eq 1 ] || echo "$CHANGED_FILES" | grep -q '^\.ci/'; then
