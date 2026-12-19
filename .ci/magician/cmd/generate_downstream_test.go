@@ -263,3 +263,78 @@ func TestExecGenerateDownstream_RejectsInvalidBaseBranch(t *testing.T) {
 		})
 	}
 }
+
+func TestExecGenerateDownstream_UsesSharedClone(t *testing.T) {
+	cases := map[string]struct {
+		command string
+		wantRef string
+	}{
+		"head checks out HEAD": {
+			command: "head",
+			wantRef: "HEAD",
+		},
+		"base checks out HEAD~": {
+			command: "base",
+			wantRef: "HEAD~",
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			rnr := NewMockRunner()
+			ctlr := source.NewController("/go", "modular-magician", "secret-token", rnr)
+			err := execGenerateDownstream("main", tc.command, "terraform", "ga", "12345", &mockGithub{}, rnr, ctlr)
+			if err != nil {
+				t.Fatalf("execGenerateDownstream() unexpected error: %v", err)
+			}
+
+			calls, ok := rnr.Calls("Run")
+			if !ok || len(calls) < 2 {
+				t.Fatalf("expected Run calls, got %v", calls)
+			}
+
+			wantClonePath := "/mock/dir/mm-terraform-ga-" + tc.command
+			wantClone := ParameterList{
+				"/mock/dir/magic-modules/.ci/magician",
+				"git",
+				[]string{"clone", "--shared", "--no-checkout", "/mock/dir/magic-modules", wantClonePath},
+				map[string]string(nil),
+			}
+			if !reflect.DeepEqual(calls[0], wantClone) {
+				t.Errorf("first Run call = %v, want %v", calls[0], wantClone)
+			}
+
+			wantCheckout := ParameterList{
+				"/mock/dir/magic-modules/.ci/magician",
+				"git",
+				[]string{"-C", wantClonePath, "checkout", "--detach", tc.wantRef},
+				map[string]string(nil),
+			}
+			if !reflect.DeepEqual(calls[1], wantCheckout) {
+				t.Errorf("second Run call = %v, want %v", calls[1], wantCheckout)
+			}
+
+			wantRemove := ParameterList{
+				"/go/src/github.com/hashicorp/terraform-provider-google",
+				"rm",
+				[]string{"-rf", wantClonePath},
+				map[string]string(nil),
+			}
+			if !reflect.DeepEqual(calls[len(calls)-1], wantRemove) {
+				t.Errorf("last Run call = %v, want %v", calls[len(calls)-1], wantRemove)
+			}
+
+			for _, call := range calls {
+				if call[1] == "cp" {
+					t.Errorf("unexpected cp invocation: %v", call)
+				}
+				if call[0] == wantClonePath && call[1] == "git" {
+					args := call[2].([]string)
+					if len(args) > 0 && args[0] == "config" {
+						t.Errorf("unexpected git config inside magic-modules clone: %v", call)
+					}
+				}
+			}
+		})
+	}
+}

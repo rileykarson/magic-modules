@@ -138,25 +138,36 @@ func execGenerateDownstream(baseBranch, command, repo, version, ref string, gh G
 
 	mmLocalPath := filepath.Join(rnr.GetCWD(), "..", "..")
 	mmCopyPath := filepath.Join(mmLocalPath, "..", fmt.Sprintf("mm-%s-%s-%s", repo, version, command))
-	if _, err := rnr.Run("cp", []string{"-rp", mmLocalPath, mmCopyPath}, nil); err != nil {
-		return fmt.Errorf("error copying magic modules: %w", err)
+	mmRef := "HEAD"
+	if command == "base" {
+		// In this case, there is guaranteed to be a merge commit,
+		// and the *left* side of it is the old main branch.
+		// the *right* side of it is the code to be merged.
+		mmRef = "HEAD~"
 	}
-	mmRepo := &source.Repo{
-		Name: "magic-modules",
-		Path: mmCopyPath,
+	// Use a local shared clone rather than `cp -rp` or `git worktree add`:
+	// it avoids copying untracked files/caches (such as Bazel caches under
+	// /workspace) and does not write into mmLocalPath/.git, which would race
+	// across parallel Cloud Build generate-downstream steps.
+	if _, err := rnr.Run("git", []string{"clone", "--shared", "--no-checkout", mmLocalPath, mmCopyPath}, nil); err != nil {
+		return fmt.Errorf("error cloning magic modules: %w", err)
+	}
+	defer func() {
+		if _, err := rnr.Run("rm", []string{"-rf", mmCopyPath}, nil); err != nil {
+			fmt.Printf("Warning: failed to remove magic modules clone %s: %v\n", mmCopyPath, err)
+		}
+	}()
+	if _, err := rnr.Run("git", []string{"-C", mmCopyPath, "checkout", "--detach", mmRef}, nil); err != nil {
+		return fmt.Errorf("error checking out %s in magic modules clone: %w", mmRef, err)
 	}
 
-	downstreamRepo, scratchRepo, commitMessage, err := cloneRepo(mmRepo, baseBranch, repo, version, command, ref, rnr, ctlr)
+	downstreamRepo, scratchRepo, commitMessage, err := cloneRepo(baseBranch, repo, version, command, ref, rnr, ctlr)
 	if err != nil {
 		return fmt.Errorf("error cloning repo: %w", err)
 	}
 
 	if err := rnr.PushDir(mmCopyPath); err != nil {
-		return fmt.Errorf("error changing directory to copied magic modules: %w", err)
-	}
-
-	if err := setGitConfig(rnr); err != nil {
-		return fmt.Errorf("error setting config: %w", err)
+		return fmt.Errorf("error changing directory to magic modules clone: %w", err)
 	}
 
 	if err := runMake(downstreamRepo, command, rnr); err != nil {
@@ -217,7 +228,7 @@ func pushWithRetry(rnr ExecRunner, remote, branch string) error {
 	return fmt.Errorf("push of branch %s failed after %d attempts: %w", branch, len(pushRetryBackoffs)+1, err)
 }
 
-func cloneRepo(mmRepo *source.Repo, baseBranch, repo, version, command, ref string, rnr ExecRunner, ctlr *source.Controller) (*source.Repo, *source.Repo, string, error) {
+func cloneRepo(baseBranch, repo, version, command, ref string, rnr ExecRunner, ctlr *source.Controller) (*source.Repo, *source.Repo, string, error) {
 	downstreamRepo := &source.Repo{
 		Title:  repo,
 		Branch: baseBranch,
@@ -265,12 +276,6 @@ func cloneRepo(mmRepo *source.Repo, baseBranch, repo, version, command, ref stri
 		scratchRepo.Branch = "auto-pr-" + ref
 		commitMessage = fmt.Sprintf("New generated code for MM PR %s.", ref)
 	case "base":
-		// In this case, there is guaranteed to be a merge commit,
-		// and the *left* side of it is the old main branch.
-		// the *right* side of it is the code to be merged.
-		if err := ctlr.Checkout(mmRepo, "HEAD~"); err != nil {
-			return nil, nil, "", err
-		}
 		scratchRepo.Branch = fmt.Sprintf("auto-pr-%s-old", ref)
 		commitMessage = fmt.Sprintf("Old generated code for MM PR %s.", ref)
 	case "downstream":
