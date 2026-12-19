@@ -1,0 +1,8 @@
+filegroup(
+    name = "terraform_validation_files",
+    srcs = glob([
+        "terraform/**/*.tmpl",
+        "terraform/website/docs/**/*.markdown",
+    ]),
+    visibility = ["//mmv1/test:__pkg__"],
+)

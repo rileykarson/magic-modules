@@ -1,0 +1,26 @@
+# Shared Bazel configuration for magic-modules (local dev, worktrees, and CI).
+
+# Bound per-worktree Bazel server lifetime and heap so parallel worktrees do
+# not accumulate idle JVMs.
+startup --max_idle_secs=300
+startup --host_jvm_args=-Xmx2g
+
+# Enforce a clean MODULE.bazel.lock everywhere. Pass --lockfile_mode=update
+# when intentionally updating MODULE.bazel.
+common --lockfile_mode=error
+
+# Share downloaded external repos and built action outputs across git worktrees
+# on the same machine (and across CI runs via actions/cache).
+common --repository_cache=~/.cache/magic-modules/bazel-repo
+build --disk_cache=~/.cache/magic-modules/bazel-disk
+build --experimental_disk_cache_gc_max_size=10G
+
+# Print failing test logs immediately.
+test --test_output=errors
+
+# CI profile (GitHub Actions). Keep the disk cache safely under GHA's 10 GB cap.
+build:ci --show_timestamps
+build:ci --experimental_disk_cache_gc_max_size=8G
+
+# Optional per-developer overrides (gitignored).
+try-import %workspace%/user.bazelrc

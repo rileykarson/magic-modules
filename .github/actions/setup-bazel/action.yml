@@ -1,0 +1,111 @@
+name: setup-bazel
+description: Installs pinned Bazelisk and configures Bazel repository and disk caches
+
+inputs:
+  working-directory:
+    description: 'Path to the magic-modules repository root containing .bazelversion and MODULE.bazel.lock'
+    required: false
+    default: '.'
+  cache-key-prefix:
+    description: 'Cache namespace for the Bazel disk cache (e.g. mmv1-tests)'
+    required: true
+  runner-image:
+    description: 'Runner OS image identifier included in cache keys'
+    required: false
+    default: 'ubuntu-24.04'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Compute Bazel cache metadata
+      id: meta
+      shell: bash
+      env:
+        WORKING_DIR: ${{ inputs.working-directory }}
+        RUNNER_ARCH: ${{ runner.arch }}
+      run: |
+        set -euo pipefail
+        bazelversion="${WORKING_DIR}/.bazelversion"
+        lockfile="${WORKING_DIR}/MODULE.bazel.lock"
+        if [ ! -f "$bazelversion" ] || [ ! -f "$lockfile" ]; then
+          echo "Expected ${bazelversion} and ${lockfile} to exist" >&2
+          exit 1
+        fi
+        lock_hash="$(sha256sum -- "$bazelversion" "$lockfile" | awk '{print $1}' | sha256sum | awk '{print $1}')"
+        case "${RUNNER_ARCH}" in
+          X64)
+            arch="amd64"
+            sha256="37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1"
+            ;;
+          ARM64)
+            arch="arm64"
+            sha256="202bd85dfd6b427187ffa0cf4892dbae7796ddd37a66f69c75519260492c4aaf"
+            ;;
+          *)
+            echo "Unsupported runner.arch: ${RUNNER_ARCH}" >&2
+            exit 1
+            ;;
+        esac
+        {
+          echo "lock_hash=${lock_hash}"
+          echo "bazelisk_arch=${arch}"
+          echo "bazelisk_sha256=${sha256}"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Install Bazelisk
+      shell: bash
+      env:
+        BAZELISK_VERSION: v1.31.0
+        BAZELISK_ARCH: ${{ steps.meta.outputs.bazelisk_arch }}
+        BAZELISK_SHA256: ${{ steps.meta.outputs.bazelisk_sha256 }}
+      run: |
+        set -euo pipefail
+        bin_dir="${RUNNER_TEMP:?RUNNER_TEMP must be set}/bazelisk/bin"
+        mkdir -p -- "$bin_dir"
+        dest="${bin_dir}/bazelisk"
+        url="https://github.com/bazelbuild/bazelisk/releases/download/${BAZELISK_VERSION}/bazelisk-linux-${BAZELISK_ARCH}"
+        curl -fsSL --retry 3 --retry-delay 2 -o "$dest" "$url"
+        echo "${BAZELISK_SHA256}  ${dest}" | sha256sum -c -
+        chmod +x "$dest"
+        ln -sf "$dest" "${bin_dir}/bazel"
+        echo "$bin_dir" >> "$GITHUB_PATH"
+
+    - name: Restore Bazel repository cache
+      uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+      if: github.event_name != 'push'
+      with:
+        path: |
+          ~/.cache/bazelisk
+          ~/.cache/magic-modules/bazel-repo
+        key: ${{ inputs.runner-image }}-${{ runner.arch }}-bazel-repo-${{ steps.meta.outputs.lock_hash }}
+        restore-keys: |
+          ${{ inputs.runner-image }}-${{ runner.arch }}-bazel-repo-
+
+    - name: Cache Bazel repository cache on push
+      uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+      if: github.event_name == 'push'
+      with:
+        path: |
+          ~/.cache/bazelisk
+          ~/.cache/magic-modules/bazel-repo
+        key: ${{ inputs.runner-image }}-${{ runner.arch }}-bazel-repo-${{ steps.meta.outputs.lock_hash }}
+
+    - name: Restore Bazel disk cache
+      uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+      if: github.event_name != 'push'
+      with:
+        path: ~/.cache/magic-modules/bazel-disk
+        key: ${{ inputs.runner-image }}-${{ runner.arch }}-bazel-disk-${{ inputs.cache-key-prefix }}-${{ steps.meta.outputs.lock_hash }}-${{ github.sha }}
+        restore-keys: |
+          ${{ inputs.runner-image }}-${{ runner.arch }}-bazel-disk-${{ inputs.cache-key-prefix }}-${{ steps.meta.outputs.lock_hash }}-
+          ${{ inputs.runner-image }}-${{ runner.arch }}-bazel-disk-${{ inputs.cache-key-prefix }}-
+
+    # Intentionally omit restore-keys on push so each commit builds into a
+    # clean disk cache and saves a bounded single-commit cache for PR and
+    # merge_group runs instead of accumulating stale objects across pushes.
+    - name: Cache Bazel disk cache on push
+      uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+      if: github.event_name == 'push'
+      with:
+        path: ~/.cache/magic-modules/bazel-disk
+        key: ${{ inputs.runner-image }}-${{ runner.arch }}-bazel-disk-${{ inputs.cache-key-prefix }}-${{ steps.meta.outputs.lock_hash }}-${{ github.sha }}

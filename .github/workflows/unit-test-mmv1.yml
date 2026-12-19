@@ -64,7 +64,7 @@ jobs:
         if: github.event_name != 'push'
         with:
           path: ~/go/pkg/mod
-          key: ${{ env.RUNNER_IMAGE }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-mmv1-tests--mod-${{ hashFiles('repo/mmv1/go.sum', 'repo/tools/template-check/go.sum') }}
+          key: ${{ env.RUNNER_IMAGE }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-mmv1-tests--mod-${{ hashFiles('repo/tools/template-check/go.sum') }}
           restore-keys: |
             ${{ env.RUNNER_IMAGE }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-mmv1-tests--mod-
       - name: Cache Go module cache on push
@@ -72,7 +72,7 @@ jobs:
         if: github.event_name == 'push'
         with:
           path: ~/go/pkg/mod
-          key: ${{ env.RUNNER_IMAGE }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-mmv1-tests--mod-${{ hashFiles('repo/mmv1/go.sum', 'repo/tools/template-check/go.sum') }}
+          key: ${{ env.RUNNER_IMAGE }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-mmv1-tests--mod-${{ hashFiles('repo/tools/template-check/go.sum') }}
       - name: Resolve base ref
         id: base-ref
         if: ${{ !cancelled() && steps.setup-go.outcome == 'success' }}
@@ -156,9 +156,16 @@ jobs:
         run: |
           cd repo
           xargs -d '\n' -r -P "$(nproc)" -n 25 "$RUNNER_TEMP/yamllint-venv/bin/yamllint" -c .yamllint < "$RUNNER_TEMP/yamlfiles.txt"
+      - name: Set up Bazel
+        if: ${{ !cancelled() && steps.base-ref.outcome == 'success' }}
+        uses: ./repo/.github/actions/setup-bazel
+        with:
+          working-directory: repo
+          cache-key-prefix: mmv1-tests
+          runner-image: ${{ env.RUNNER_IMAGE }}
       - name: Run mmv1 unit tests
         if: ${{ !cancelled() && steps.base-ref.outcome == 'success' }}
         run: |
-          cd repo/mmv1
-          go test ./...
+          cd repo
+          bazel test --config=ci //mmv1/... //:gazelle_test
 
