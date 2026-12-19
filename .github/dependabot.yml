@@ -1,7 +1,8 @@
 # Low-noise monthly Dependabot configuration.
 #
 # Each ecosystem uses monthly cadence, wildcard grouping, and
-# open-pull-requests-limit: 1 to avoid flooding reviewers with separate PRs.
+# open-pull-requests-limit: 1 (which applies per directory, not globally across
+# `directories:`) to avoid flooding reviewers with separate PRs.
 #
 # Intentionally excluded:
 # - /mmv1/third_party/terraform and /mmv1/third_party/tgc_next:
@@ -34,8 +35,9 @@ updates:
         patterns:
           - "*"
 
-  # CI container images. When updating golang tags here, keep them aligned with
-  # mmv1/third_party/terraform/.go-version and CI workflow Go pins.
+  # CI container images. Go base images (`golang`) are ignored here so Go
+  # version bumps stay synchronized with mmv1/third_party/terraform/.go-version
+  # and CI workflows.
   - package-ecosystem: "docker"
     directories:
       - "/.ci/containers/build-environment"
@@ -46,6 +48,8 @@ updates:
     open-pull-requests-limit: 1
     labels:
       - "dependencies"
+    ignore:
+      - dependency-name: "golang"
     groups:
       all-docker:
         patterns:
