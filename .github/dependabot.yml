@@ -1,0 +1,78 @@
+# Low-noise monthly Dependabot configuration.
+#
+# Each ecosystem uses monthly cadence, wildcard grouping, and
+# open-pull-requests-limit: 1 to avoid flooding reviewers with separate PRs.
+#
+# Intentionally excluded:
+# - /mmv1/third_party/terraform and /mmv1/third_party/tgc_next:
+#   Incomplete template modules; running `go mod tidy` directly strips
+#   dependencies used by generated code. Update provider dependencies by
+#   following docs/content/develop/update-dependencies.md (and generate TGC
+#   with `make tgc` to update tgc_next).
+# - /mmv1/third_party/go.mod:
+#   Empty sentinel file preventing tpgtools from traversing third_party/.
+# - /tools/diff-processor:
+#   Contains `replace google/provider/{old,new} => ./{old,new}`, which only
+#   exist after running `make clone` and `make copy-provider`.
+# - pip (requirements.txt under mmv1/third_party/terraform/services/*/test-fixtures/):
+#   Unpinned `>=` test fixtures, not runtime dependencies.
+# - mmv1/third_party/terraform/services/vertexai/test-fixtures/agent_src/Dockerfile:
+#   Test fixture image, not a CI or production container.
+
+version: 2
+updates:
+  # GitHub Actions workflows and composite actions (SHA-pinned).
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 1
+    labels:
+      - "dependencies"
+    groups:
+      all-actions:
+        patterns:
+          - "*"
+
+  # CI container images. When updating golang tags here, keep them aligned with
+  # mmv1/third_party/terraform/.go-version and CI workflow Go pins.
+  - package-ecosystem: "docker"
+    directories:
+      - "/.ci/containers/build-environment"
+      - "/.ci/containers/go-plus"
+      - "/.ci/containers/bash-plus"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 1
+    labels:
+      - "dependencies"
+    groups:
+      all-docker:
+        patterns:
+          - "*"
+
+  # Standalone Go modules (plus /docs Hugo module).
+  # Note: .ci/magician and tools/resource-template-converter have local replace
+  # directives targeting sibling modules checked into this repository.
+  - package-ecosystem: "gomod"
+    directories:
+      - "/mmv1"
+      - "/.ci/magician"
+      - "/mmv1/third_party/terraform/scripts"
+      - "/tools/go-changelog"
+      - "/tools/issue-labeler"
+      - "/tools/resource-template-converter"
+      - "/tools/teamcity-diff-check"
+      - "/tools/teamcity-generator"
+      - "/tools/template-check"
+      - "/tools/test-reader"
+      - "/docs"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 1
+    labels:
+      - "dependencies"
+    groups:
+      all-deps:
+        patterns:
+          - "*"

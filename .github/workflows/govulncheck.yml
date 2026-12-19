@@ -1,0 +1,140 @@
+name: govulncheck
+
+permissions:
+  contents: read
+
+# Scheduled and manual only so unrelated PRs are not blocked by newly
+# disclosed vulnerabilities.
+on:
+  workflow_dispatch:
+  schedule:
+    # Weekly on Mondays at 06:17 UTC.
+    - cron: '17 6 * * 1'
+
+jobs:
+  govulncheck:
+    if: github.event_name == 'workflow_dispatch' || github.repository == 'GoogleCloudPlatform/magic-modules'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version-file: mmv1/third_party/terraform/.go-version
+          cache: false
+
+      - name: Install govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Scan standalone Go modules
+        env:
+          # Scan using the Go toolchain from .go-version instead of silently
+          # downloading a newer patch release.
+          GOTOOLCHAIN: local
+        run: |
+          set -uo pipefail
+
+          # Standalone Go modules containing .go source files.
+          # Intentionally skipped (must be scanned separately or contain no Go code):
+          # - docs (Hugo module with no .go files; govulncheck exits 2)
+          # - mmv1/third_party/go.mod (empty sentinel file)
+          # - mmv1/third_party/terraform (incomplete template module; scan generated TPG)
+          # - mmv1/third_party/tgc_next (incomplete template module; scan generated TGC)
+          # - tools/diff-processor (requires generated ./old and ./new provider copies)
+          modules=(
+            "mmv1"
+            ".ci/magician"
+            "mmv1/third_party/terraform/scripts"
+            "tools/go-changelog"
+            "tools/issue-labeler"
+            "tools/resource-template-converter"
+            "tools/teamcity-diff-check"
+            "tools/teamcity-generator"
+            "tools/template-check"
+            "tools/test-reader"
+          )
+
+          failed=0
+          details_file="$(mktemp)"
+          trap 'rm -f "$details_file"' EXIT
+
+          {
+            echo "## govulncheck weekly scan"
+            echo ""
+            echo "Go version: \`$(go version)\`"
+            echo ""
+            echo "| Module | Status |"
+            echo "|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          for mod in "${modules[@]}"; do
+            echo "::group::govulncheck ${mod}"
+            output_file="$(mktemp)"
+            (cd "$mod" && govulncheck ./...) >"$output_file" 2>&1
+            rc=$?
+            cat "$output_file"
+            echo "::endgroup::"
+
+            if [ "$rc" -eq 0 ]; then
+              echo "| \`${mod}\` | Clean |" >> "$GITHUB_STEP_SUMMARY"
+            elif [ "$rc" -eq 3 ]; then
+              failed=1
+              echo "| \`${mod}\` | Vulnerabilities found (exit 3) |" >> "$GITHUB_STEP_SUMMARY"
+              {
+                echo "<details><summary><code>${mod}</code> (exit 3)</summary>"
+                echo ""
+                echo '```text'
+                head -n 300 "$output_file"
+                if [ "$(wc -l < "$output_file")" -gt 300 ]; then
+                  echo "... (truncated; see workflow log for full output)"
+                fi
+                echo '```'
+                echo "</details>"
+                echo ""
+              } >> "$details_file"
+            else
+              failed=1
+              echo "| \`${mod}\` | Scan error (exit ${rc}) |" >> "$GITHUB_STEP_SUMMARY"
+              {
+                echo "<details><summary><code>${mod}</code> (scan error, exit ${rc})</summary>"
+                echo ""
+                echo '```text'
+                head -n 300 "$output_file"
+                if [ "$(wc -l < "$output_file")" -gt 300 ]; then
+                  echo "... (truncated; see workflow log for full output)"
+                fi
+                echo '```'
+                echo "</details>"
+                echo ""
+              } >> "$details_file"
+            fi
+            rm -f "$output_file"
+          done
+
+          if [ -s "$details_file" ]; then
+            {
+              echo ""
+              echo "### Findings"
+              echo ""
+              cat "$details_file"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          {
+            echo ""
+            echo "### Skipped modules"
+            echo "- \`docs\`: Hugo module with no \`.go\` files."
+            echo "- \`mmv1/third_party/go.mod\`: empty sentinel file."
+            echo "- \`mmv1/third_party/terraform\`: incomplete template module (scan generated \`terraform-provider-google\` separately)."
+            echo "- \`mmv1/third_party/tgc_next\`: incomplete template module (scan generated \`terraform-google-conversion\` separately)."
+            echo "- \`tools/diff-processor\`: requires generated \`./old\` and \`./new\` provider directories."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          exit "$failed"
