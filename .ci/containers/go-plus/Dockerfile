@@ -33,6 +33,24 @@ RUN apt-get update && \
 
 COPY --from=hashicorp/terraform:1.14.3@sha256:20056ea0d2706f2a944e202befa8a558dbcc5798da0b64f884b2647aab82a4ef /bin/terraform /bin/terraform
 
+ARG TARGETARCH=amd64
+ENV BAZELISK_HOME=/var/cache/bazelisk
+COPY --from=builder /app1/magic-modules-main/.bazelversion /tmp/.bazelversion
+RUN case "${TARGETARCH}" in \
+      amd64) sha256="37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1" ;; \
+      arm64) sha256="202bd85dfd6b427187ffa0cf4892dbae7796ddd37a66f69c75519260492c4aaf" ;; \
+      *) echo "Unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac && \
+    curl -fsSL --retry 3 --retry-delay 2 -o /usr/local/bin/bazelisk \
+      "https://github.com/bazelbuild/bazelisk/releases/download/v1.31.0/bazelisk-linux-${TARGETARCH}" && \
+    echo "${sha256}  /usr/local/bin/bazelisk" | sha256sum -c - && \
+    chmod +x /usr/local/bin/bazelisk && \
+    ln -sf /usr/local/bin/bazelisk /usr/local/bin/bazel && \
+    mkdir -p "$BAZELISK_HOME" && \
+    (cd /tmp && bazel --version) && \
+    rm -f /tmp/.bazelversion && \
+    chmod -R 1777 "$BAZELISK_HOME"
+
 # Copy Go dependencies and Go build cache
 COPY --from=builder /go/pkg/mod /go/pkg/mod
 COPY --from=builder /go/cache /go/cache
