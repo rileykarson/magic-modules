@@ -248,6 +248,11 @@ MMV1_PID=$!
     (cd tools/test-reader && go test ./...)
     ran_any=1
   fi
+  if [ "$RUN_ALL" -eq 1 ] || echo "$CHANGED_FILES" | grep -q -E '^tools/diff-processor/(validate|cmd/validate)/|validate_provider_changes\.sh$'; then
+    echo "Testing tools/diff-processor/validate and cmd/validate..."
+    (cd tools/diff-processor && GOWORK=off go test ./validate ./cmd/validate)
+    ran_any=1
+  fi
   if [ "$RUN_ALL" -eq 1 ] || echo "$CHANGED_FILES" | grep -q '^\.ci/'; then
     echo "Testing .ci/magician..."
     (cd .ci/magician && go test ./...)

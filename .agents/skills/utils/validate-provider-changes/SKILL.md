@@ -41,6 +41,12 @@ To enable exhaustive missing-test analysis (verifying `SET`, `MODIFY`, and `UNSE
 ./.agents/skills/utils/validate-provider-changes/scripts/validate_provider_changes.sh --exhaustive [base_branch_or_commit]
 ```
 
+Additional options and environment variables:
+- `--json`: emit a structured JSON report to stdout (progress logs go to stderr).
+- `VPC_SERIAL=1`: run GA and Beta sequentially instead of in parallel (reduces peak memory usage).
+- `KEEP=1`: preserve the temporary scratch directory on exit for debugging.
+- `VPC_TMP_DIR=<dir>`: override the parent directory for temporary scratch files.
+
 Pass `--help` (or `-h`) to display usage and options.
 
 ### 2. Analyze the Output
