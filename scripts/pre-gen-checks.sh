@@ -208,7 +208,7 @@ TEMPLATE_PID=$!
       } | sort -u
     )
     if [ "${#yamlfiles[@]}" -gt 0 ]; then
-      yamllint -c .yamllint "${yamlfiles[@]}"
+      "${REPO_ROOT}/scripts/lint-yaml.sh" --config .yamllint "${yamlfiles[@]}"
       echo "YAML lint check passed for modified product YAML files."
     else
       echo "No modified product YAML files to lint. YAML lint check passed."

@@ -160,4 +160,7 @@ doctor:
 check:
 	./scripts/pre-gen-checks.sh
 
-.PHONY: mmv1 test clean-provider validate_environment doctor check
+lint-yaml:
+	./scripts/lint-yaml.sh --all
+
+.PHONY: mmv1 test clean-provider validate_environment doctor check lint-yaml
