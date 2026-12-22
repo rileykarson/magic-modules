@@ -55,6 +55,23 @@ func FromProperties(props []*api.Type) []Field {
 		}
 
 		fields = append(fields, f)
+		if !p.ProviderOnly() && !p.IsA("Map") {
+			for _, extraApiName := range p.AdditionalApiNames {
+				if extraApiName == "" {
+					continue
+				}
+				extraApiLineage := slices.Clone(apiLineage)
+				extraApiLineage[len(extraApiLineage)-1] = extraApiName
+				ef := Field{
+					ApiField: strings.Join(extraApiLineage, "."),
+					Json:     p.IsJsonField(),
+				}
+				if !IsDefaultLineage(lineage, extraApiLineage) {
+					ef.Field = strings.Join(lineage, ".")
+				}
+				fields = append(fields, ef)
+			}
+		}
 
 		if p.IsA("Map") && p.ValueKeyApiName != "" && !p.ProviderOnly() {
 			valueKeyApiLineage := append(slices.Clone(p.ApiLineage()), "value", p.ValueKeyApiName)

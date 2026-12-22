@@ -103,3 +103,5 @@ properties:
       The TagValue of the TagBinding. Must be either in id format `tagValues/{tag-value-id}`, or namespaced format `{parent-id}/{tag-key-short-name}/{tag-value-short-name}`.
     required: true
     ignore_read: true
+    additional_api_names:
+      - tagValueNamespacedName

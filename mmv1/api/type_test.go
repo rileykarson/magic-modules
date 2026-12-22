@@ -2839,3 +2839,107 @@ func TestTypeGetPrefix(t *testing.T) {
 		}
 	})
 }
+
+func TestTypeValidateAdditionalApiNames(t *testing.T) {
+	t.Parallel()
+
+	p := &Product{
+		Name: "TestProduct",
+		Versions: []*product.Version{
+			{Name: "ga", BaseUrl: "ga_url"},
+		},
+	}
+
+	cases := []struct {
+		description string
+		prop        *Type
+		wantErrors  []string
+	}{
+		{
+			description: "valid additional_api_names on string property",
+			prop: &Type{
+				Name:               "tagValue",
+				Type:               "String",
+				AdditionalApiNames: []string{"tagValueNamespacedName"},
+			},
+		},
+		{
+			description: "provider-only property returns error",
+			prop: &Type{
+				Name:               "tagValue",
+				Type:               "String",
+				UrlParamOnly:       true,
+				AdditionalApiNames: []string{"tagValueNamespacedName"},
+			},
+			wantErrors: []string{"property tag_value cannot set additional_api_names on a provider-only field in resource TestResource"},
+		},
+		{
+			description: "map property returns error",
+			prop: &Type{
+				Name:               "entries",
+				Type:               "Map",
+				KeyName:            "key",
+				ValueType:          &Type{Type: "String"},
+				AdditionalApiNames: []string{"extraEntries"},
+			},
+			wantErrors: []string{"property entries cannot set additional_api_names on a map or container field with nested properties in resource TestResource"},
+		},
+		{
+			description: "nested object container returns error",
+			prop: &Type{
+				Name: "nested",
+				Type: "NestedObject",
+				Properties: []*Type{
+					{Name: "leaf", Type: "String"},
+				},
+				AdditionalApiNames: []string{"otherNested"},
+			},
+			wantErrors: []string{"property nested cannot set additional_api_names on a map or container field with nested properties in resource TestResource"},
+		},
+		{
+			description: "invalid entries return errors",
+			prop: &Type{
+				Name:               "tagValue",
+				Type:               "String",
+				AdditionalApiNames: []string{"", "nested.field", " padded "},
+			},
+			wantErrors: []string{
+				`property tag_value has invalid additional_api_names entry "" in resource TestResource`,
+				`property tag_value has invalid additional_api_names entry "nested.field" in resource TestResource`,
+				`property tag_value has invalid additional_api_names entry " padded " in resource TestResource`,
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.description, func(t *testing.T) {
+			t.Parallel()
+			res := &Resource{
+				Name:       "TestResource",
+				Properties: []*Type{tc.prop},
+			}
+			res.SetDefault(p)
+
+			errs := tc.prop.Validate(res.Name)
+			if len(tc.wantErrors) == 0 {
+				if len(errs) > 0 {
+					t.Fatalf("expected no errors, got: %v", errs)
+				}
+				return
+			}
+			for _, want := range tc.wantErrors {
+				found := false
+				for _, err := range errs {
+					if strings.Contains(err.Error(), want) {
+						found = true
+						break
+					}
+				}
+				if !found {
+					t.Errorf("expected error containing %q, got: %v", want, errs)
+				}
+			}
+		})
+	}
+}

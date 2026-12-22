@@ -61,6 +61,11 @@ type Type struct {
 	// same as :name if not overridden in provider
 	ApiName string `yaml:"api_name,omitempty"`
 
+	// Additional REST API field names at the same nesting level that this Terraform
+	// field also maps to (for example, via custom pre_create/post_read logic).
+	// Emitted as extra entries in generated *_meta.yaml files for coverage tracking.
+	AdditionalApiNames []string `yaml:"additional_api_names,omitempty"`
+
 	// TODO rewrite: improve the parsing of properties based on type in resource yaml files.
 	Type string `yaml:"type"`
 
@@ -657,6 +662,20 @@ func (t *Type) Validate(rName string) (es []error) {
 			}
 			if t.FlattenObject || t.ParentMetadata.FlattenObject {
 				es = append(es, fmt.Errorf("property %s with api_name '.' cannot be used with flatten_object on the property or its parent in resource %s", fullFieldPath, rName))
+			}
+		}
+	}
+
+	if len(t.AdditionalApiNames) > 0 {
+		if t.ProviderOnly() {
+			es = append(es, fmt.Errorf("property %s cannot set additional_api_names on a provider-only field in resource %s", fullFieldPath, rName))
+		}
+		if t.IsA("Map") || len(t.NestedProperties()) > 0 {
+			es = append(es, fmt.Errorf("property %s cannot set additional_api_names on a map or container field with nested properties in resource %s", fullFieldPath, rName))
+		}
+		for _, extra := range t.AdditionalApiNames {
+			if extra == "" || strings.Contains(extra, ".") || strings.TrimSpace(extra) != extra {
+				es = append(es, fmt.Errorf("property %s has invalid additional_api_names entry %q in resource %s", fullFieldPath, extra, rName))
 			}
 		}
 	}

@@ -418,6 +418,21 @@ code generation, `api_name: '.'` is restricted to children of a `NestedObject`
 that sets both `custom_expand` and `custom_flatten`, and cannot be used with
 `flatten_object` on the property or its parent.
 
+### `additional_api_names`
+Specifies additional API field names that are also mapped to this Terraform
+field (for example, via custom code that reads/writes alternate API fields).
+These names are recorded in the resource's generated metadata (`meta.yaml`) so
+API coverage tooling recognizes all API fields handled by this Terraform field.
+Not supported on provider-only fields (`url_param_only` or `client_side`)
+or container fields (`Map` or properties with nested `properties`).
+
+```yaml
+- name: 'tagValue'
+  type: String
+  additional_api_names:
+    - tagValueNamespacedName
+```
+
 ### `url_param_only`
 If true, the field is not sent in the resource body, and the provider does
 not read the field value from the API response. If unset or false, the field

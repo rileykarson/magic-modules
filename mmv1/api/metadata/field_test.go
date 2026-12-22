@@ -225,6 +225,50 @@ func TestFromProperties(t *testing.T) {
 				},
 			},
 		},
+		{
+			name: "additional api names top-level",
+			properties: []*api.Type{
+				{
+					Name:               "tagValue",
+					Type:               "String",
+					AdditionalApiNames: []string{"tagValueNamespacedName"},
+				},
+			},
+			wantFields: []Field{
+				{
+					ApiField: "tagValue",
+				},
+				{
+					ApiField: "tagValueNamespacedName",
+					Field:    "tag_value",
+				},
+			},
+		},
+		{
+			name: "additional api names nested",
+			properties: []*api.Type{
+				{
+					Name: "parent",
+					Type: "NestedObject",
+					Properties: []*api.Type{
+						{
+							Name:               "child",
+							Type:               "String",
+							AdditionalApiNames: []string{"childAlias"},
+						},
+					},
+				},
+			},
+			wantFields: []Field{
+				{
+					ApiField: "parent.child",
+				},
+				{
+					ApiField: "parent.childAlias",
+					Field:    "parent.child",
+				},
+			},
+		},
 	}
 
 	for _, tc := range cases {
