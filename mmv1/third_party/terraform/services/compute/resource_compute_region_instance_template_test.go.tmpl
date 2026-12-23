@@ -6080,6 +6080,277 @@ resource "google_compute_region_instance_template" "foobar" {
 `, context)
 }
 
+func TestAccComputeRegionInstanceTemplate_sourceInstance(t *testing.T) {
+	t.Parallel()
+
+	var instanceTemplate map[string]interface{}
+	randomSuffix := acctest.RandString(t, 10)
+	context := map[string]interface{}{
+		"random_suffix": randomSuffix,
+	}
+
+	acctest.VcrTest(t, resource.TestCase{
+		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
+		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckComputeRegionInstanceTemplateDestroyProducer(t),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccComputeRegionInstanceTemplate_sourceInstanceWithParams(context),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckComputeRegionInstanceTemplateExists(
+						t, "google_compute_region_instance_template.foobar", &instanceTemplate),
+					resource.TestCheckResourceAttr("google_compute_region_instance_template.foobar", "machine_type", "e2-medium"),
+					resource.TestCheckResourceAttr("google_compute_region_instance_template.foobar", "disk.#", "2"),
+					resource.TestCheckResourceAttr("google_compute_region_instance_template.foobar", "disk.0.auto_delete", "false"),
+					resource.TestCheckResourceAttr("google_compute_region_instance_template.foobar", "disk.1.auto_delete", "true"),
+					resource.TestCheckResourceAttrSet("google_compute_region_instance_template.foobar", "metadata_fingerprint"),
+					resource.TestCheckResourceAttrSet("google_compute_region_instance_template.foobar", "tags_fingerprint"),
+					resource.TestCheckResourceAttr("google_compute_region_instance_template.foobar", "effective_labels.source_label", "source_val"),
+					resource.TestCheckResourceAttr("google_compute_region_instance_template.foobar", "terraform_labels.%", "0"),
+				),
+			},
+			{
+				ResourceName:      "google_compute_region_instance_template.foobar",
+				ImportState:       true,
+				ImportStateVerify: true,
+				// Compute Engine does not return sourceInstance or sourceInstanceParams on GET.
+				// Non-computed properties copied from the source instance (instance_description,
+				// metadata, tags) are skipped in Read while source_instance is set so those
+				// existing Optional fields remain non-Computed, and are populated on import.
+				ImportStateVerifyIgnore: []string{"source_instance", "source_instance_params", "instance_description", "metadata", "tags"},
+			},
+			{
+				Config: testAccComputeRegionInstanceTemplate_sourceInstanceDiskConfigsUnset(context),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckComputeRegionInstanceTemplateExists(
+						t, "google_compute_region_instance_template.foobar", &instanceTemplate),
+					// Verify omitting auto_delete inherits the source VM's disk defaults.
+					resource.TestCheckResourceAttr("google_compute_region_instance_template.foobar", "disk.#", "2"),
+					resource.TestCheckResourceAttr("google_compute_region_instance_template.foobar", "disk.0.auto_delete", "true"),
+					resource.TestCheckResourceAttr("google_compute_region_instance_template.foobar", "disk.1.auto_delete", "false"),
+				),
+			},
+			{
+				ResourceName:      "google_compute_region_instance_template.foobar",
+				ImportState:       true,
+				ImportStateVerify: true,
+				// Compute Engine does not return sourceInstance or sourceInstanceParams on GET.
+				// Non-computed properties copied from the source instance (instance_description,
+				// metadata, tags) are skipped in Read while source_instance is set so those
+				// existing Optional fields remain non-Computed, and are populated on import.
+				ImportStateVerifyIgnore: []string{"source_instance", "source_instance_params", "instance_description", "metadata", "tags"},
+			},
+			{
+				Config: testAccComputeRegionInstanceTemplate_sourceInstanceOnly(context),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckComputeRegionInstanceTemplateExists(
+						t, "google_compute_region_instance_template.foobar", &instanceTemplate),
+					resource.TestCheckResourceAttr("google_compute_region_instance_template.foobar", "machine_type", "e2-medium"),
+					resource.TestCheckResourceAttr("google_compute_region_instance_template.foobar", "disk.#", "2"),
+				),
+			},
+			{
+				ResourceName:      "google_compute_region_instance_template.foobar",
+				ImportState:       true,
+				ImportStateVerify: true,
+				// Compute Engine does not return sourceInstance on GET.
+				// Non-computed properties copied from the source instance (instance_description,
+				// metadata, tags) are skipped in Read while source_instance is set so those
+				// existing Optional fields remain non-Computed, and are populated on import.
+				ImportStateVerifyIgnore: []string{"source_instance", "instance_description", "metadata", "tags"},
+			},
+		},
+	})
+}
+
+func testAccComputeRegionInstanceTemplate_sourceInstanceWithParams(context map[string]interface{}) string {
+	return acctest.Nprintf(`
+data "google_compute_image" "my_image" {
+  family  = "debian-13"
+  project = "debian-cloud"
+}
+
+resource "google_compute_disk" "extra1" {
+  name  = "tf-test-disk1-%{random_suffix}"
+  zone  = "us-central1-a"
+  image = data.google_compute_image.my_image.self_link
+  size  = 10
+}
+
+resource "google_compute_instance" "source" {
+  name         = "tf-test-source-vm-%{random_suffix}"
+  machine_type = "e2-medium"
+  zone         = "us-central1-a"
+  description  = "source instance description"
+  tags         = ["source-tag-1", "source-tag-2"]
+
+  metadata = {
+    source_key = "source_val"
+  }
+
+  labels = {
+    source_label = "source_val"
+  }
+
+  boot_disk {
+    device_name = "boot-disk"
+    initialize_params {
+      image = data.google_compute_image.my_image.self_link
+    }
+  }
+
+  attached_disk {
+    source      = google_compute_disk.extra1.self_link
+    device_name = "extra-disk-1"
+    mode        = "READ_WRITE"
+  }
+
+  network_interface {
+    network = "default"
+  }
+}
+
+resource "google_compute_region_instance_template" "foobar" {
+  name            = "tf-test-rit-src-%{random_suffix}"
+  region          = "us-central1"
+  description     = "template created from source instance"
+  source_instance = google_compute_instance.source.self_link
+
+  source_instance_params {
+    disk_configs {
+      device_name      = "boot-disk"
+      auto_delete      = false
+      instantiate_from = "CUSTOM_IMAGE"
+      custom_image     = data.google_compute_image.my_image.self_link
+    }
+    disk_configs {
+      device_name      = "extra-disk-1"
+      auto_delete      = true
+      instantiate_from = "SOURCE_IMAGE"
+    }
+  }
+}
+`, context)
+}
+
+func testAccComputeRegionInstanceTemplate_sourceInstanceDiskConfigsUnset(context map[string]interface{}) string {
+	return acctest.Nprintf(`
+data "google_compute_image" "my_image" {
+  family  = "debian-13"
+  project = "debian-cloud"
+}
+
+resource "google_compute_disk" "extra1" {
+  name  = "tf-test-disk1-%{random_suffix}"
+  zone  = "us-central1-a"
+  image = data.google_compute_image.my_image.self_link
+  size  = 10
+}
+
+resource "google_compute_instance" "source" {
+  name         = "tf-test-source-vm-%{random_suffix}"
+  machine_type = "e2-medium"
+  zone         = "us-central1-a"
+  description  = "source instance description"
+  tags         = ["source-tag-1", "source-tag-2"]
+
+  metadata = {
+    source_key = "source_val"
+  }
+
+  labels = {
+    source_label = "source_val"
+  }
+
+  boot_disk {
+    device_name = "boot-disk"
+    initialize_params {
+      image = data.google_compute_image.my_image.self_link
+    }
+  }
+
+  attached_disk {
+    source      = google_compute_disk.extra1.self_link
+    device_name = "extra-disk-1"
+    mode        = "READ_WRITE"
+  }
+
+  network_interface {
+    network = "default"
+  }
+}
+
+resource "google_compute_region_instance_template" "foobar" {
+  name            = "tf-test-rit-src-%{random_suffix}"
+  region          = "us-central1"
+  description     = "template created from source instance with minimal disk configs"
+  source_instance = google_compute_instance.source.self_link
+
+  source_instance_params {
+    disk_configs {
+      device_name = "boot-disk"
+    }
+  }
+}
+`, context)
+}
+
+func testAccComputeRegionInstanceTemplate_sourceInstanceOnly(context map[string]interface{}) string {
+	return acctest.Nprintf(`
+data "google_compute_image" "my_image" {
+  family  = "debian-13"
+  project = "debian-cloud"
+}
+
+resource "google_compute_disk" "extra1" {
+  name  = "tf-test-disk1-%{random_suffix}"
+  zone  = "us-central1-a"
+  image = data.google_compute_image.my_image.self_link
+  size  = 10
+}
+
+resource "google_compute_instance" "source" {
+  name         = "tf-test-source-vm-%{random_suffix}"
+  machine_type = "e2-medium"
+  zone         = "us-central1-a"
+  description  = "source instance description"
+  tags         = ["source-tag-1", "source-tag-2"]
+
+  metadata = {
+    source_key = "source_val"
+  }
+
+  labels = {
+    source_label = "source_val"
+  }
+
+  boot_disk {
+    device_name = "boot-disk"
+    initialize_params {
+      image = data.google_compute_image.my_image.self_link
+    }
+  }
+
+  attached_disk {
+    source      = google_compute_disk.extra1.self_link
+    device_name = "extra-disk-1"
+    mode        = "READ_WRITE"
+  }
+
+  network_interface {
+    network = "default"
+  }
+}
+
+resource "google_compute_region_instance_template" "foobar" {
+  name            = "tf-test-rit-src-%{random_suffix}"
+  region          = "us-central1"
+  description     = "template created from source instance without params"
+  source_instance = google_compute_instance.source.self_link
+}
+`, context)
+}
+
 func testAccComputeRegionInstanceTemplate_workloadIdentity(suffix string) string {
 	return fmt.Sprintf(`
 data "google_compute_image" "my_image" {
