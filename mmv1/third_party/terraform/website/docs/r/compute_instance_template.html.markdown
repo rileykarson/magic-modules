@@ -323,11 +323,11 @@ Note that changing any field for this resource forces a new resource to be creat
 
 The following arguments are supported:
 
-* `disk` - (Required) Disks to attach to instances created from this template.
-    This can be specified multiple times for multiple disks. Structure is
+* `disk` - (Optional) Disks to attach to instances created from this template.
+    This can be specified multiple times for multiple disks. Required unless `source_instance` is set. Structure is
     [documented below](#nested_disk).
 
-* `machine_type` - (Required) The machine type to create.
+* `machine_type` - (Optional) The machine type to create. Required unless `source_instance` is set.
 
     To create a machine with a [custom type](https://cloud.google.com/dataproc/docs/concepts/compute/custom-machine-types) (such as extended memory), format the value like `custom-VCPUS-MEM_IN_MB` like `custom-6-20480` for 6 vCPU and 20GB of RAM.
 
@@ -376,7 +376,7 @@ The following arguments are supported:
     This replaces the startup-script metadata key on the created instance and
     thus the two mechanisms are not allowed to be used simultaneously.
 
-* `network_interface` - (Required) Networks to attach to instances created from
+* `network_interface` - (Optional) Networks to attach to instances created from
     this template. This can be specified multiple times for multiple networks.
     Structure is [documented below](#nested_network_interface).
 
@@ -434,6 +434,10 @@ The following arguments are supported:
 
 * `workload_identity_config` - (Optional) Workload Identity Config. More details about
     this configuration option are [detailed below](#nested_workload_identity_config).
+
+* `source_instance` - (Optional) The source instance used to create the template. You can provide this as a partial or full URL to the resource. Conflicts with instance property fields such as `disk`, `machine_type`, and `network_interface`. Because this field is create-only and not returned by the API, computed fields such as `disk`, `machine_type`, `network_interface`, and `effective_labels` are populated from the created template, while other non-computed property fields remain unset in state until imported.
+
+* `source_instance_params` - (Optional) The source instance params to use to create this instance template. Requires `source_instance`. Structure is [documented below](#nested_source_instance_params).
 
 
 <a name="nested_disk"></a>The `disk` block supports:
@@ -853,6 +857,20 @@ specified, then this instance will have no external IPv6 Internet access. Struct
 * `identity` - (Required) Identity SPIFFE id.
 
 * `identity_certificate_enabled` - (Required) Specifies whether identity certificates are enabled.
+
+<a name="nested_source_instance_params"></a>The `source_instance_params` block supports:
+
+* `disk_configs` - (Optional) Attached disks configuration. If not provided, defaults are applied: For boot disk and any other R/W disks, the source images for each disk will be used. For read-only disks, they will be attached in read-only mode. Local SSD disks will be created as blank volumes. Structure is [documented below](#nested_disk_configs).
+
+<a name="nested_disk_configs"></a>The `disk_configs` block supports:
+
+* `device_name` - (Required) Specifies the device name of the disk to which the configurations apply to.
+
+* `auto_delete` - (Optional) Specifies whether the disk will be auto-deleted when the instance is deleted (but not when the disk is detached from the instance).
+
+* `custom_image` - (Optional) The custom source image to be used. Only valid when `instantiate_from` is `CUSTOM_IMAGE`.
+
+* `instantiate_from` - (Optional) Specifies whether to include the disk and what image to use. Possible values are: `ATTACH_READ_ONLY`, `BLANK`, `CUSTOM_IMAGE`, `DEFAULT`, `DO_NOT_INCLUDE`, `SOURCE_IMAGE`, `SOURCE_IMAGE_FAMILY`.
 
 ## Attributes Reference
 

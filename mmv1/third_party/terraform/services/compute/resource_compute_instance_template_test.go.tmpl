@@ -6593,3 +6593,265 @@ resource "google_compute_instance_template" "foobar" {
 }
 `, context)
 }
+
+func TestAccComputeInstanceTemplate_sourceInstance(t *testing.T) {
+	t.Parallel()
+
+	var instanceTemplate map[string]interface{}
+	context := map[string]interface{}{
+		"random_suffix": acctest.RandString(t, 10),
+	}
+
+	acctest.VcrTest(t, resource.TestCase{
+		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
+		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckComputeInstanceTemplateDestroyProducer(t),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccComputeInstanceTemplate_sourceInstance(context),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckComputeInstanceTemplateExists(
+						t, "google_compute_instance_template.foobar", &instanceTemplate),
+					resource.TestCheckResourceAttr("google_compute_instance_template.foobar", "machine_type", "e2-medium"),
+					resource.TestCheckResourceAttr("google_compute_instance_template.foobar", "effective_labels.env", "test"),
+					resource.TestCheckResourceAttr("google_compute_instance_template.foobar", "terraform_labels.%", "0"),
+				),
+			},
+			{
+				ResourceName:      "google_compute_instance_template.foobar",
+				ImportState:       true,
+				ImportStateVerify: true,
+				// source_instance is a create-only API field not returned by Compute Engine GET instanceTemplates.
+				ImportStateVerifyIgnore: []string{"source_instance"},
+			},
+		},
+	})
+}
+
+func TestAccComputeInstanceTemplate_sourceInstanceParams(t *testing.T) {
+	t.Parallel()
+
+	var instanceTemplate map[string]interface{}
+	context := map[string]interface{}{
+		"random_suffix": acctest.RandString(t, 10),
+	}
+
+	acctest.VcrTest(t, resource.TestCase{
+		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
+		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
+		CheckDestroy:             testAccCheckComputeInstanceTemplateDestroyProducer(t),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccComputeInstanceTemplate_sourceInstanceParams(context),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckComputeInstanceTemplateExists(
+						t, "google_compute_instance_template.foobar", &instanceTemplate),
+					// Verify disk_configs took effect: 3rd disk excluded via DO_NOT_INCLUDE,
+					// boot disk auto_delete overridden to false via ForceSendFields, and
+					// data disk auto_delete overridden to true.
+					resource.TestCheckResourceAttr("google_compute_instance_template.foobar", "disk.#", "2"),
+					resource.TestCheckResourceAttr("google_compute_instance_template.foobar", "disk.0.auto_delete", "false"),
+					resource.TestCheckResourceAttr("google_compute_instance_template.foobar", "disk.1.auto_delete", "true"),
+				),
+			},
+			{
+				ResourceName:      "google_compute_instance_template.foobar",
+				ImportState:       true,
+				ImportStateVerify: true,
+				// source_instance and source_instance_params are create-only API fields not returned by Compute Engine GET instanceTemplates.
+				ImportStateVerifyIgnore: []string{"source_instance", "source_instance_params"},
+			},
+			{
+				Config: testAccComputeInstanceTemplate_sourceInstanceParamsUnset(context),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckComputeInstanceTemplateExists(
+						t, "google_compute_instance_template.foobar", &instanceTemplate),
+					// Verify omitting auto_delete inherits true from the source VM boot disk and includes all 3 disks.
+					resource.TestCheckResourceAttr("google_compute_instance_template.foobar", "disk.#", "3"),
+					resource.TestCheckResourceAttr("google_compute_instance_template.foobar", "disk.0.auto_delete", "true"),
+				),
+			},
+			{
+				ResourceName:      "google_compute_instance_template.foobar",
+				ImportState:       true,
+				ImportStateVerify: true,
+				// source_instance and source_instance_params are create-only API fields not returned by Compute Engine GET instanceTemplates.
+				ImportStateVerifyIgnore: []string{"source_instance", "source_instance_params"},
+			},
+		},
+	})
+}
+
+func testAccComputeInstanceTemplate_sourceInstance(context map[string]interface{}) string {
+	return acctest.Nprintf(`
+data "google_compute_image" "my_image" {
+  family  = "debian-12"
+  project = "debian-cloud"
+}
+
+resource "google_compute_instance" "vm" {
+  name         = "tf-test-vm-%{random_suffix}"
+  machine_type = "e2-medium"
+  zone         = "us-central1-a"
+
+  labels = {
+    env = "test"
+  }
+
+  boot_disk {
+    initialize_params {
+      image = data.google_compute_image.my_image.self_link
+    }
+  }
+
+  network_interface {
+    network = "default"
+  }
+}
+
+resource "google_compute_instance_template" "foobar" {
+  name            = "tf-test-instance-template-%{random_suffix}"
+  description     = "Template created from source instance"
+  source_instance = google_compute_instance.vm.self_link
+}
+`, context)
+}
+
+func testAccComputeInstanceTemplate_sourceInstanceParams(context map[string]interface{}) string {
+	return acctest.Nprintf(`
+data "google_compute_image" "my_image" {
+  family  = "debian-12"
+  project = "debian-cloud"
+}
+
+resource "google_compute_disk" "disk1" {
+  name = "tf-test-disk1-%{random_suffix}"
+  type = "pd-balanced"
+  zone = "us-central1-a"
+  size = 10
+}
+
+resource "google_compute_disk" "disk2" {
+  name = "tf-test-disk2-%{random_suffix}"
+  type = "pd-balanced"
+  zone = "us-central1-a"
+  size = 10
+}
+
+resource "google_compute_instance" "vm" {
+  name         = "tf-test-vm-%{random_suffix}"
+  machine_type = "e2-medium"
+  zone         = "us-central1-a"
+
+  boot_disk {
+    device_name = "boot-disk"
+    auto_delete = true
+    initialize_params {
+      image = data.google_compute_image.my_image.self_link
+    }
+  }
+
+  attached_disk {
+    source      = google_compute_disk.disk1.self_link
+    device_name = "data-disk-1"
+  }
+
+  attached_disk {
+    source      = google_compute_disk.disk2.self_link
+    device_name = "data-disk-2"
+  }
+
+  network_interface {
+    network = "default"
+  }
+}
+
+resource "google_compute_instance_template" "foobar" {
+  name            = "tf-test-instance-template-%{random_suffix}"
+  description     = "Template created from source instance with params"
+  source_instance = google_compute_instance.vm.self_link
+
+  source_instance_params {
+    disk_configs {
+      device_name      = "boot-disk"
+      auto_delete      = false
+      instantiate_from = "CUSTOM_IMAGE"
+      custom_image     = data.google_compute_image.my_image.self_link
+    }
+
+    disk_configs {
+      device_name = "data-disk-1"
+      auto_delete = true
+    }
+
+    disk_configs {
+      device_name      = "data-disk-2"
+      instantiate_from = "DO_NOT_INCLUDE"
+    }
+  }
+}
+`, context)
+}
+
+func testAccComputeInstanceTemplate_sourceInstanceParamsUnset(context map[string]interface{}) string {
+	return acctest.Nprintf(`
+data "google_compute_image" "my_image" {
+  family  = "debian-12"
+  project = "debian-cloud"
+}
+
+resource "google_compute_disk" "disk1" {
+  name = "tf-test-disk1-%{random_suffix}"
+  type = "pd-balanced"
+  zone = "us-central1-a"
+  size = 10
+}
+
+resource "google_compute_disk" "disk2" {
+  name = "tf-test-disk2-%{random_suffix}"
+  type = "pd-balanced"
+  zone = "us-central1-a"
+  size = 10
+}
+
+resource "google_compute_instance" "vm" {
+  name         = "tf-test-vm-%{random_suffix}"
+  machine_type = "e2-medium"
+  zone         = "us-central1-a"
+
+  boot_disk {
+    device_name = "boot-disk"
+    auto_delete = true
+    initialize_params {
+      image = data.google_compute_image.my_image.self_link
+    }
+  }
+
+  attached_disk {
+    source      = google_compute_disk.disk1.self_link
+    device_name = "data-disk-1"
+  }
+
+  attached_disk {
+    source      = google_compute_disk.disk2.self_link
+    device_name = "data-disk-2"
+  }
+
+  network_interface {
+    network = "default"
+  }
+}
+
+resource "google_compute_instance_template" "foobar" {
+  name            = "tf-test-instance-template-%{random_suffix}"
+  description     = "Template created from source instance with default disk config"
+  source_instance = google_compute_instance.vm.self_link
+
+  source_instance_params {
+    disk_configs {
+      device_name = "boot-disk"
+    }
+  }
+}
+`, context)
+}
