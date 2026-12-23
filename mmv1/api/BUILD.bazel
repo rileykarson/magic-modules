@@ -18,7 +18,7 @@ go_library(
         "//mmv1/api/resource",
         "//mmv1/api/utils",
         "//mmv1/google",
-        "@in_yaml_go_yaml_v3//:yaml",
+        "@in_yaml_go_yaml_v4//:yaml",
     ],
 )
 
@@ -36,6 +36,6 @@ go_test(
         "//mmv1/api/resource",
         "@com_github_google_go_cmp//cmp",
         "@com_github_google_go_cmp//cmp/cmpopts",
-        "@in_yaml_go_yaml_v3//:yaml",
+        "@in_yaml_go_yaml_v4//:yaml",
     ],
 )

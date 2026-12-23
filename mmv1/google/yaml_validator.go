@@ -17,7 +17,7 @@ import (
 	"bytes"
 	"log"
 
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 )
 
 // A helper class to validate contents coming from YAML files.

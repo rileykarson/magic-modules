@@ -6,7 +6,7 @@ import (
 	"testing/fstest"
 
 	"github.com/google/go-cmp/cmp"
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 
 	"github.com/GoogleCloudPlatform/magic-modules/mmv1/api/resource"
 )
