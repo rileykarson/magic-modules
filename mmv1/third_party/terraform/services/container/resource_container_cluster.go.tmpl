@@ -3697,9 +3697,11 @@ func resourceContainerClusterCreate(d *schema.ResourceData, meta interface{}) er
 		} else {
 			err = ContainerOperationWait(config, op, project, location, "removing default node pool", userAgent, d.Timeout(schema.TimeoutCreate))
 			if err != nil {
+				npCache.remove(parent)
 				return fmt.Errorf("Error while waiting to delete default node pool: %w", err)
 			}
 		}
+		npCache.remove(parent)
 	}
 
 	if needUpdateAfterCreate {
@@ -5059,7 +5061,9 @@ func resourceContainerClusterUpdate(d *schema.ResourceData, meta interface{}) er
 					}
 					updateF := updateFunc(req, "updating GKE default node pool node version")
 					// Call update serially.
-					if err := updateF(); err != nil {
+					err := updateF()
+					npCache.remove(fmt.Sprintf("%s/nodePools/%s", containerClusterFullName(project, location, clusterName), "default-pool"))
+					if err != nil {
 						return err
 					}
 					log.Printf("[INFO] GKE cluster %s: default node pool has been updated to %s", d.Id(),
@@ -5426,9 +5430,11 @@ func resourceContainerClusterUpdate(d *schema.ResourceData, meta interface{}) er
 		} else {
 			err = ContainerOperationWait(config, op, project, location, "removing default node pool", userAgent, d.Timeout(schema.TimeoutUpdate))
 			if err != nil {
+				npCache.remove(name)
 				return fmt.Errorf("Error deleting default node pool: %w", err)
 			}
 		}
+		npCache.remove(name)
 	}
 
 	if d.HasChange("resource_usage_export_config") {

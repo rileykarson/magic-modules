@@ -4606,6 +4606,12 @@ func nodePoolNodeConfigUpdate(d *schema.ResourceData, config *transport_tpg.Conf
 	}
 
 	if d.HasChange(prefix + "node_config") {
+		defer func() {
+			if name != "" {
+				npCache.remove(nodePoolInfo.fullyQualifiedName(name))
+			}
+			invalidateNodePoolIGMCache(d, prefix)
+		}()
 
 		if d.HasChange(prefix + "node_config.0.logging_variant") {
 			if v, ok := d.GetOk(prefix + "node_config.0.logging_variant"); ok {
