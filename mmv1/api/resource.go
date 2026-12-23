@@ -2376,6 +2376,21 @@ func (r Resource) DeleteUrlTemplate() string {
 	return fmt.Sprintf("%s%s", r.ProductBaseUrl(), r.DeleteUri())
 }
 
+// DeleteUrlUsesFullName reports whether DeleteUrlTemplate expects the full
+// relative resource path in {{name}} (for example self_link: "{{name}}" or
+// "v3/{{name}}?force={{force_delete}}") rather than a short resource id
+// appended to the collection URL.
+func (r Resource) DeleteUrlUsesFullName() bool {
+	delBase, _, _ := strings.Cut(r.DeleteUrlTemplate(), "?")
+	delPrefix, ok := strings.CutSuffix(delBase, "/{{name}}")
+	if !ok {
+		return false
+	}
+	listBase, _, _ := strings.Cut(r.ListUrlTemplate(), "?")
+	listBase = strings.TrimRight(listBase, "/")
+	return listBase != delBase && strings.HasPrefix(listBase, delPrefix+"/")
+}
+
 func (r Resource) LastNestedQueryKey() string {
 	if r.NestedQuery == nil {
 		return ""

@@ -1698,6 +1698,110 @@ func TestResourceVersionedUrl(t *testing.T) {
 	}
 }
 
+func TestDeleteUrlUsesFullName(t *testing.T) {
+	t.Parallel()
+
+	prod := func(base string) *api.Product {
+		return &api.Product{
+			Version: &product.Version{
+				Name:    "ga",
+				BaseUrl: base,
+			},
+		}
+	}
+
+	cases := []struct {
+		name     string
+		resource api.Resource
+		want     bool
+	}{
+		{
+			name: "self_link is bare name placeholder",
+			resource: api.Resource{
+				BaseUrl:         "projects/{{project}}/locations/{{location}}/sessionTemplates",
+				SelfLink:        "{{name}}",
+				ProductMetadata: prod("https://dataproc.googleapis.com/v1/"),
+			},
+			want: true,
+		},
+		{
+			name: "version-prefixed delete_url with query params",
+			resource: api.Resource{
+				BaseUrl:         "v3/projects/{{project}}/notificationChannels",
+				SelfLink:        "v3/{{name}}",
+				DeleteUrl:       "v3/{{name}}?force={{force_delete}}",
+				ProductMetadata: prod("https://monitoring.googleapis.com/"),
+			},
+			want: true,
+		},
+		{
+			name: "standard collection delete URL",
+			resource: api.Resource{
+				BaseUrl:         "projects/{{project}}/locations/{{location}}/sessionTemplates",
+				SelfLink:        "projects/{{project}}/locations/{{location}}/sessionTemplates/{{name}}",
+				ProductMetadata: prod("https://dataproc.googleapis.com/v1/"),
+			},
+			want: false,
+		},
+		{
+			name: "top-level collection delete URL",
+			resource: api.Resource{
+				BaseUrl:         "tagKeys",
+				SelfLink:        "tagKeys/{{name}}",
+				ProductMetadata: prod("https://cloudresourcemanager.googleapis.com/v3/"),
+			},
+			want: false,
+		},
+		{
+			name: "base_url equals self_link name placeholder",
+			resource: api.Resource{
+				BaseUrl:         "{{name}}",
+				SelfLink:        "{{name}}",
+				ProductMetadata: prod("https://servicedirectory.googleapis.com/v1/"),
+			},
+			want: false,
+		},
+		{
+			name: "delete_url with custom action suffix",
+			resource: api.Resource{
+				BaseUrl:         "projects/{{project}}/locations/{{location}}/keys",
+				SelfLink:        "{{name}}",
+				DeleteUrl:       "{{name}}:destroy",
+				ProductMetadata: prod("https://cloudkms.googleapis.com/v1/"),
+			},
+			want: false,
+		},
+		{
+			name: "delete_url with explicit id placeholder",
+			resource: api.Resource{
+				BaseUrl:         "projects/{{project}}/locations/{{location}}/schemas",
+				DeleteUrl:       "projects/{{project}}/locations/{{location}}/schemas/{{schema_id}}",
+				ProductMetadata: prod("https://documentai.googleapis.com/v1/"),
+			},
+			want: false,
+		},
+		{
+			name: "aggregated zonal resource",
+			resource: api.Resource{
+				BaseUrl:         "projects/{{project}}/zones/{{zone}}/vmExtensionPolicies",
+				SelfLink:        "projects/{{project}}/zones/{{zone}}/vmExtensionPolicies/{{name}}",
+				ProductMetadata: prod("https://compute.googleapis.com/compute/v1/"),
+			},
+			want: false,
+		},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := tc.resource.DeleteUrlUsesFullName(); got != tc.want {
+				t.Errorf("DeleteUrlUsesFullName() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestMergeApiVersions(t *testing.T) {
 	t.Parallel()
 

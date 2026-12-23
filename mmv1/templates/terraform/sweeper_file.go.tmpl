@@ -14,7 +14,7 @@ import (
 	"reflect"
 	"strconv"
 {{- end }}
-{{- if or (contains $.ListUrlTemplate "/aggregated/") (contains $.DeleteUrlTemplate "?") $.Sweeper.EnsureValue (and $.Sweeper.Parent $.Sweeper.Parent.ParentField $.Sweeper.Parent.ParentFieldExtractName) }}
+{{- if or (contains $.ListUrlTemplate "/aggregated/") (contains $.DeleteUrlTemplate "?") $.Sweeper.EnsureValue (and $.Sweeper.Parent $.Sweeper.Parent.ParentField $.Sweeper.Parent.ParentFieldExtractName) $.DeleteUrlUsesFullName }}
 	"strings"
 {{- end }}
 	"testing"
@@ -296,14 +296,32 @@ func deleteResource{{ $.ResourceName }}(config *transport_tpg.Config, d *tpgreso
 	// {{ $.Sweeper.IdentifierField }} decides whether this resource is sweepable, but the delete
 	// URL needs the resource's own id, which is usually a different value.
 	if obj["name"] != nil {
+		{{- if $.DeleteUrlUsesFullName }}
+		deleteId = strings.TrimPrefix(obj["name"].(string), "/")
+		{{- else }}
 		deleteId = tpgresource.GetResourceNameFromSelfLink(obj["name"].(string))
+		{{- end }}
 	} else if obj["id"] != nil {
+		{{- if $.DeleteUrlUsesFullName }}
+		deleteId = strings.TrimPrefix(obj["id"].(string), "/")
+		{{- else }}
 		deleteId = tpgresource.GetResourceNameFromSelfLink(obj["id"].(string))
+		{{- end }}
 	} else {
 		// The list response carries no id of its own, so {{ $.Sweeper.IdentifierField }} is all
 		// there is to delete by.
 		deleteId = name
 	}
+	{{- else if $.DeleteUrlUsesFullName }}
+	{{- $deleteId = "deleteId" }}
+	if obj["name"] == nil {
+		log.Printf("[INFO][SWEEPER_LOG] %s resource name was nil", resourceName)
+		return fmt.Errorf("%s resource name was nil", resourceName)
+	}
+
+	fullName := obj["name"].(string)
+	name = tpgresource.GetResourceNameFromSelfLink(fullName)
+	deleteId := strings.TrimPrefix(fullName, "/")
 	{{- else if contains $.DeleteUrlTemplate "_id" }}
 	// Id detected in the delete URL, attempt to use id.
 	if obj["id"] != nil {
