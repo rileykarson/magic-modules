@@ -11,7 +11,7 @@ import (
 	transport_tpg "github.com/hashicorp/terraform-provider-google/google/transport"
 )
 
-func TestFormatComputeReservationHostAssociation(t *testing.T) {
+func TestFormatComputeReservationAssociation(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
@@ -25,9 +25,9 @@ func TestFormatComputeReservationHostAssociation(t *testing.T) {
 		{"", "blk-1", "", "", true},
 		{"res-1", "", "sub-1", "", true},
 	} {
-		got, err := formatComputeReservationHostAssociation(tc.res, tc.block, tc.subBlock)
+		got, err := formatComputeReservationAssociation(tc.res, tc.block, tc.subBlock)
 		if (err != nil) != tc.wantErr || got != tc.want {
-			t.Errorf("formatComputeReservationHostAssociation(%q, %q, %q) = (%q, %v), want (%q, err=%v)",
+			t.Errorf("formatComputeReservationAssociation(%q, %q, %q) = (%q, %v), want (%q, err=%v)",
 				tc.res, tc.block, tc.subBlock, got, err, tc.want, tc.wantErr)
 		}
 	}

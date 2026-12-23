@@ -15,28 +15,6 @@ import (
 	transport_tpg "github.com/hashicorp/terraform-provider-google/google/transport"
 )
 
-func TestFormatComputeHostVersionAssociation(t *testing.T) {
-	t.Parallel()
-
-	for _, tc := range []struct {
-		res, block, subBlock, want string
-		wantErr                    bool
-	}{
-		{"", "", "", "", false},
-		{"res-1", "", "", "reservations/res-1", false},
-		{"res-1", "blk-1", "", "reservations/res-1/reservationBlocks/blk-1", false},
-		{"res-1", "blk-1", "sub-1", "reservations/res-1/reservationBlocks/blk-1/reservationSubBlocks/sub-1", false},
-		{"", "blk-1", "", "", true},
-		{"res-1", "", "sub-1", "", true},
-	} {
-		got, err := formatComputeHostVersionAssociation(tc.res, tc.block, tc.subBlock)
-		if (err != nil) != tc.wantErr || got != tc.want {
-			t.Errorf("formatComputeHostVersionAssociation(%q, %q, %q) = (%q, %v), want (%q, err=%v)",
-				tc.res, tc.block, tc.subBlock, got, err, tc.want, tc.wantErr)
-		}
-	}
-}
-
 func TestDataSourceGoogleComputeHostVersionRead(t *testing.T) {
 	t.Parallel()
 

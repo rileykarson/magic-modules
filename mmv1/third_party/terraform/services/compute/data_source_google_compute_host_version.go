@@ -274,28 +274,7 @@ func buildComputeHostVersionAssociation(d *schema.ResourceData) (string, error) 
 		}
 	}
 
-	return formatComputeHostVersionAssociation(reservation, reservationBlock, reservationSubBlock)
-}
-
-func formatComputeHostVersionAssociation(reservation, reservationBlock, reservationSubBlock string) (string, error) {
-	if reservationBlock != "" && reservation == "" {
-		return "", fmt.Errorf("reservation must be specified when reservation_block is set")
-	}
-	if reservationSubBlock != "" && (reservation == "" || reservationBlock == "") {
-		return "", fmt.Errorf("reservation and reservation_block must be specified when reservation_sub_block is set")
-	}
-
-	if reservation == "" {
-		return "", nil
-	}
-	parts := []string{"reservations", reservation}
-	if reservationBlock != "" {
-		parts = append(parts, "reservationBlocks", reservationBlock)
-	}
-	if reservationSubBlock != "" {
-		parts = append(parts, "reservationSubBlocks", reservationSubBlock)
-	}
-	return strings.Join(parts, "/"), nil
+	return formatComputeReservationAssociation(reservation, reservationBlock, reservationSubBlock)
 }
 
 func waitForComputeHostVersionOperation(config *transport_tpg.Config, rawOp map[string]interface{}, project, zone, activity, userAgent string, timeout time.Duration) (map[string]interface{}, map[string]interface{}, error) {

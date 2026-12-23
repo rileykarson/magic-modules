@@ -344,10 +344,10 @@ func buildComputeReservationHostAssociation(d *schema.ResourceData) (string, err
 		}
 	}
 
-	return formatComputeReservationHostAssociation(reservation, reservationBlock, reservationSubBlock)
+	return formatComputeReservationAssociation(reservation, reservationBlock, reservationSubBlock)
 }
 
-func formatComputeReservationHostAssociation(reservation, reservationBlock, reservationSubBlock string) (string, error) {
+func formatComputeReservationAssociation(reservation, reservationBlock, reservationSubBlock string) (string, error) {
 	if reservationBlock != "" && reservation == "" {
 		return "", fmt.Errorf("reservation must be specified when reservation_block is set")
 	}

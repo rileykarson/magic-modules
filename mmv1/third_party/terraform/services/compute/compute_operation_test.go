@@ -1,4 +1,3 @@
-{{- /* This file has no version-specific content */ -}}
 package compute
 
 import (

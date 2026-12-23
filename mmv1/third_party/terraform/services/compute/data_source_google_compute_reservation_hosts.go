@@ -349,28 +349,7 @@ func buildComputeReservationHostsAssociation(d *schema.ResourceData) (string, er
 		}
 	}
 
-	return formatComputeReservationHostsAssociation(reservation, reservationBlock, reservationSubBlock)
-}
-
-func formatComputeReservationHostsAssociation(reservation, reservationBlock, reservationSubBlock string) (string, error) {
-	if reservationBlock != "" && reservation == "" {
-		return "", fmt.Errorf("reservation must be specified when reservation_block is set")
-	}
-	if reservationSubBlock != "" && (reservation == "" || reservationBlock == "") {
-		return "", fmt.Errorf("reservation and reservation_block must be specified when reservation_sub_block is set")
-	}
-
-	if reservation == "" {
-		return "", nil
-	}
-	parts := []string{"reservations", reservation}
-	if reservationBlock != "" {
-		parts = append(parts, "reservationBlocks", reservationBlock)
-	}
-	if reservationSubBlock != "" {
-		parts = append(parts, "reservationSubBlocks", reservationSubBlock)
-	}
-	return strings.Join(parts, "/"), nil
+	return formatComputeReservationAssociation(reservation, reservationBlock, reservationSubBlock)
 }
 
 func flattenComputeReservationHostsItem(host map[string]interface{}) map[string]interface{} {
