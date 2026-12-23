@@ -49,6 +49,13 @@ Unit tests should be added to the appropriate folder in [`magic-modules/mmv1/thi
 
 Unit tests should be named like `TestFunctionName` - for example, `TestDiskImageDiffSuppress` would contain tests for the `DiskImageDiffSuppress` function.
 
+Prefer table-driven tests (`[]struct{...}` or `map[string]struct{...}`) over duplicated `t.Run` blocks, and reuse existing helpers before building custom mocks:
+
+- `verify.TestStringValidationCases` (`verify.StringValidationTestCase`) for string validators
+- `tpgresource.ResourceDiffMock` for `CustomizeDiff` functions
+- `tpgresource.SetupTestResourceDataFromConfigMap` for populated `*schema.ResourceData`
+- `cmp.Diff` (`github.com/google/go-cmp/cmp`) instead of `reflect.DeepEqual` or manual field-by-field comparisons
+
 Example:
 
 ```go

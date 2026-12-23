@@ -49,6 +49,7 @@ local precedent in the same resource or product for consistency.
       > Note:
       > Presubmit VCR tests run only against `google-beta`. Local acceptance testing against `google` is required for new and promoted GA features.
    1. newly added or modified diff suppress functions MUST be covered by at least one unit test.
+   1. unit tests SHOULD stay focused and proportionate, reusing existing helpers rather than bespoke harnesses; they SHOULD NOT test declarative schema properties and MUST NOT use `unsafe.Pointer` hacks to mutate unexported SDKv2 fields.
    1. the linked issue (if any) SHOULD be covered by at least one test that reproduces the issue:
       * for example, a bugfix SHOULD test the bug (or explain why it is not feasible to do so in the description, including manual results when possible), and an enhancement SHOULD test the new behaviour(s).
    1. all related PR presubmit tests MUST pass before merge, including:
