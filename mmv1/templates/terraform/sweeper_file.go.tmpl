@@ -354,6 +354,11 @@ func deleteResource{{ $.ResourceName }}(config *transport_tpg.Config, d *tpgreso
 	}
 
 	{{- if $.Sweeper.EnsureValue }}
+	if state, ok := obj["state"].(string); ok && state == "DELETING" {
+		log.Printf("[INFO][SWEEPER_LOG] Skipping %s resource already in DELETING state: %s", resourceName, name)
+		return nil
+	}
+
 	// Ensure required field value before deletion
 	targetValueStr := "{{ $.Sweeper.EnsureValue.Value }}"
 
