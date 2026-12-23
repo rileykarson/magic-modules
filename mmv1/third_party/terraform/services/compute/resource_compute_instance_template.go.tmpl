@@ -1620,7 +1620,7 @@ func isSourceInstanceConfigured(diff *schema.ResourceDiff) bool {
 		return true
 	}
 	rawConfig := diff.GetRawConfig()
-	if rawConfig != cty.NilVal && !rawConfig.IsNull() && rawConfig.IsKnown() && rawConfig.Type().HasAttribute("source_instance") {
+	if rawConfig != cty.NilVal && !rawConfig.IsNull() && rawConfig.IsKnown() && rawConfig.Type().IsObjectType() && rawConfig.Type().HasAttribute("source_instance") {
 		siVal := rawConfig.GetAttr("source_instance")
 		if !siVal.IsNull() && (!siVal.IsKnown() || siVal.AsString() != "") {
 			return true
@@ -1641,14 +1641,27 @@ func resourceComputeInstanceTemplateLabelsCustomizeDiff(ctx context.Context, dif
 	if err := diff.SetNew("terraform_labels", map[string]interface{}{}); err != nil {
 		return err
 	}
-	if diff.Id() == "" ||
-		diff.HasChange("source_instance") ||
-		diff.HasChange("source_instance_params") ||
-		diff.HasChange("description") ||
-		diff.HasChange("name") ||
-		diff.HasChange("name_prefix") ||
-		diff.HasChange("project") ||
-		diff.HasChange("region") {
+	// Use GetChangedKeysPrefix rather than HasChange so DiffSuppressFunc-equivalent
+	// URLs (e.g. relative vs full self_link) do not trigger a spurious ForceNew on
+	// effective_labels, while "" -> unknown transitions on existing resources are caught.
+	needsEffectiveLabels := diff.Id() == ""
+	if !needsEffectiveLabels {
+		for _, field := range []string{
+			"source_instance",
+			"source_instance_params",
+			"description",
+			"name",
+			"name_prefix",
+			"project",
+			"region",
+		} {
+			if len(diff.GetChangedKeysPrefix(field)) > 0 {
+				needsEffectiveLabels = true
+				break
+			}
+		}
+	}
+	if needsEffectiveLabels {
 		if err := diff.SetNewComputed("effective_labels"); err != nil {
 			return err
 		}

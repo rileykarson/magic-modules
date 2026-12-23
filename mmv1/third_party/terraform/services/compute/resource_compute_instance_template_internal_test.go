@@ -541,4 +541,188 @@ func TestComputeInstanceTemplate_sourceInstanceLabelsCustomizeDiff(t *testing.T)
 			}
 		}
 	})
+
+	cleanPriorAttrs := func(overrides map[string]cty.Value) cty.Value {
+		attrs := map[string]cty.Value{
+			"id":               cty.StringVal("projects/my-project/global/instanceTemplates/test-template"),
+			"name":             cty.StringVal("test-template"),
+			"project":          cty.StringVal("my-project"),
+			"region":           cty.StringVal("us-central1"),
+			"description":      cty.StringVal("initial"),
+			"can_ip_forward":   cty.False,
+			"machine_type":     cty.StringVal("e2-medium"),
+			"source_instance":  cty.StringVal("projects/my-project/zones/us-central1-a/instances/my-vm"),
+			"terraform_labels": cty.MapValEmpty(cty.String),
+			"effective_labels": cty.MapValEmpty(cty.String),
+		}
+		for _, listField := range []string{"confidential_instance_config", "disk", "network_interface", "scheduling", "shielded_instance_config"} {
+			attrs[listField] = cty.ListValEmpty(impliedType.AttributeType(listField).ElementType())
+		}
+		for k, v := range overrides {
+			attrs[k] = v
+		}
+		return makeInstanceTemplateCtyVal(impliedType, attrs)
+	}
+
+	t.Run("equivalent relative and full source_instance URLs do not diff effective_labels or require replacement", func(t *testing.T) {
+		t.Parallel()
+
+		priorStateVal := cleanPriorAttrs(nil)
+		configVal := makeInstanceTemplateCtyVal(impliedType, map[string]cty.Value{
+			"name":            cty.StringVal("test-template"),
+			"project":         cty.StringVal("my-project"),
+			"description":     cty.StringVal("initial"),
+			"source_instance": cty.StringVal("https://www.googleapis.com/compute/v1/projects/my-project/zones/us-central1-a/instances/my-vm"),
+		})
+
+		priorState, err := res.ShimInstanceStateFromValue(priorStateVal)
+		if err != nil {
+			t.Fatalf("ShimInstanceStateFromValue failed: %v", err)
+		}
+		priorState.RawState = priorStateVal
+		priorState.RawPlan = configVal
+		priorState.RawConfig = configVal
+
+		cfg := terraform.NewResourceConfigShimmed(configVal, schemaBlock)
+		diff, err := res.SimpleDiff(context.Background(), priorState, cfg, providerConfig)
+		if err != nil {
+			t.Fatalf("SimpleDiff failed: %v", err)
+		}
+
+		assertNoTerraformLabels(t, diff)
+		for k, attrDiff := range diff.Attributes {
+			if strings.HasPrefix(k, "effective_labels.") {
+				t.Errorf("expected no effective_labels diff for equivalent source_instance URL, got %s = %#v", k, attrDiff)
+			}
+		}
+		if diff.RequiresNew() {
+			t.Errorf("expected RequiresNew()=false for equivalent source_instance URL, got diff: %#v", diff.Attributes)
+		}
+	})
+
+	t.Run("equivalent relative and full custom_image URLs do not diff effective_labels or require replacement", func(t *testing.T) {
+		t.Parallel()
+
+		makeParams := func(img string) cty.Value {
+			return cty.ListVal([]cty.Value{
+				cty.ObjectVal(map[string]cty.Value{
+					"disk_configs": cty.ListVal([]cty.Value{
+						cty.ObjectVal(map[string]cty.Value{
+							"device_name":      cty.StringVal("boot-disk"),
+							"auto_delete":      cty.False,
+							"instantiate_from": cty.StringVal("CUSTOM_IMAGE"),
+							"custom_image":     cty.StringVal(img),
+						}),
+					}),
+				}),
+			})
+		}
+
+		priorStateVal := cleanPriorAttrs(map[string]cty.Value{
+			"source_instance_params": makeParams("projects/debian-cloud/global/images/debian-12"),
+		})
+		configVal := makeInstanceTemplateCtyVal(impliedType, map[string]cty.Value{
+			"name":                   cty.StringVal("test-template"),
+			"project":                cty.StringVal("my-project"),
+			"description":            cty.StringVal("initial"),
+			"source_instance":        cty.StringVal("projects/my-project/zones/us-central1-a/instances/my-vm"),
+			"source_instance_params": makeParams("https://www.googleapis.com/compute/v1/projects/debian-cloud/global/images/debian-12"),
+		})
+
+		priorState, err := res.ShimInstanceStateFromValue(priorStateVal)
+		if err != nil {
+			t.Fatalf("ShimInstanceStateFromValue failed: %v", err)
+		}
+		priorState.RawState = priorStateVal
+		priorState.RawPlan = configVal
+		priorState.RawConfig = configVal
+
+		cfg := terraform.NewResourceConfigShimmed(configVal, schemaBlock)
+		diff, err := res.SimpleDiff(context.Background(), priorState, cfg, providerConfig)
+		if err != nil {
+			t.Fatalf("SimpleDiff failed: %v", err)
+		}
+
+		assertNoTerraformLabels(t, diff)
+		for k, attrDiff := range diff.Attributes {
+			if strings.HasPrefix(k, "effective_labels.") {
+				t.Errorf("expected no effective_labels diff for equivalent custom_image URL, got %s = %#v", k, attrDiff)
+			}
+		}
+		if diff.RequiresNew() {
+			t.Errorf("expected RequiresNew()=false for equivalent custom_image URL, got diff: %#v", diff.Attributes)
+		}
+	})
+
+	t.Run("existing resource transitioning source_instance from empty to unknown marks effective_labels computed", func(t *testing.T) {
+		t.Parallel()
+
+		priorStateVal := cleanPriorAttrs(map[string]cty.Value{
+			"source_instance": cty.StringVal(""),
+			"effective_labels": cty.MapVal(map[string]cty.Value{
+				"env": cty.StringVal("prod"),
+			}),
+		})
+		configVal := makeInstanceTemplateCtyVal(impliedType, map[string]cty.Value{
+			"name":            cty.StringVal("test-template"),
+			"project":         cty.StringVal("my-project"),
+			"description":     cty.StringVal("initial"),
+			"source_instance": cty.UnknownVal(cty.String),
+		})
+
+		priorState, err := res.ShimInstanceStateFromValue(priorStateVal)
+		if err != nil {
+			t.Fatalf("ShimInstanceStateFromValue failed: %v", err)
+		}
+		priorState.RawState = priorStateVal
+		priorState.RawPlan = configVal
+		priorState.RawConfig = configVal
+
+		cfg := terraform.NewResourceConfigShimmed(configVal, schemaBlock)
+		diff, err := res.SimpleDiff(context.Background(), priorState, cfg, providerConfig)
+		if err != nil {
+			t.Fatalf("SimpleDiff failed: %v", err)
+		}
+
+		assertNoTerraformLabels(t, diff)
+		if got := diff.Attributes["effective_labels.%"]; got == nil || !got.NewComputed {
+			t.Errorf("expected effective_labels.%% to be NewComputed=true when source_instance transitions from empty to unknown, got %#v", got)
+		}
+	})
+
+	t.Run("existing resource transitioning description from empty to unknown marks effective_labels computed", func(t *testing.T) {
+		t.Parallel()
+
+		priorStateVal := cleanPriorAttrs(map[string]cty.Value{
+			"description": cty.StringVal(""),
+			"effective_labels": cty.MapVal(map[string]cty.Value{
+				"env": cty.StringVal("prod"),
+			}),
+		})
+		configVal := makeInstanceTemplateCtyVal(impliedType, map[string]cty.Value{
+			"name":            cty.StringVal("test-template"),
+			"project":         cty.StringVal("my-project"),
+			"description":     cty.UnknownVal(cty.String),
+			"source_instance": cty.StringVal("projects/my-project/zones/us-central1-a/instances/my-vm"),
+		})
+
+		priorState, err := res.ShimInstanceStateFromValue(priorStateVal)
+		if err != nil {
+			t.Fatalf("ShimInstanceStateFromValue failed: %v", err)
+		}
+		priorState.RawState = priorStateVal
+		priorState.RawPlan = configVal
+		priorState.RawConfig = configVal
+
+		cfg := terraform.NewResourceConfigShimmed(configVal, schemaBlock)
+		diff, err := res.SimpleDiff(context.Background(), priorState, cfg, providerConfig)
+		if err != nil {
+			t.Fatalf("SimpleDiff failed: %v", err)
+		}
+
+		assertNoTerraformLabels(t, diff)
+		if got := diff.Attributes["effective_labels.%"]; got == nil || !got.NewComputed {
+			t.Errorf("expected effective_labels.%% to be NewComputed=true when description transitions from empty to unknown, got %#v", got)
+		}
+	})
 }
