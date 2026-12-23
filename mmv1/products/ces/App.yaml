@@ -13,6 +13,8 @@
 
 ---
 name: App
+api_variant_patterns:
+  - projects/{project}/locations/{location}/apps/{app}
 description: Customer Engagement Suite App
 references:
   api: https://docs.cloud.google.com/customer-engagement-ai/conversational-agents/ps/reference/rest/v1/projects.locations.apps

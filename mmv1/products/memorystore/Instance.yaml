@@ -13,6 +13,8 @@
 
 ---
 name: Instance
+api_variant_patterns:
+  - projects/{project}/locations/{location}/instances/{instance}
 description: A Google Cloud Memorystore instance.
 references:
   guides:

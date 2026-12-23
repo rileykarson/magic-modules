@@ -14,6 +14,8 @@
 ---
 name: 'AppRootAgentAssociation'
 api_resource_type_kind: App
+api_variant_patterns:
+  - 'projects/{project}/locations/{location}/apps/{app}'
 description: |
   Sets the root agent of a CES App after both the app and the agent have
   been created.

@@ -14,6 +14,8 @@
 ---
 name: ChatEngine
 api_resource_type_kind: Engine
+api_variant_patterns:
+  - projects/{project}/locations/{location}/collections/{collection}/engines/{engine}
 description: |
   Vertex chat and Conversation Engine Chat type
 references:

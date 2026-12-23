@@ -14,6 +14,8 @@
 ---
 name: InstanceDesiredUserCreatedEndpoints
 api_resource_type_kind: Instance
+api_variant_patterns:
+  - projects/{project}/locations/{location}/instances/{instance}
 description: |
   Manages user created connections for Memorystore instance
 references:
