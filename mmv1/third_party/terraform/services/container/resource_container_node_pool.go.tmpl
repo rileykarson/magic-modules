@@ -124,6 +124,8 @@ func (instanceGroupManagerCache *instanceGroupManagerCache) get(fullyQualifiedNa
 	return igm.instanceGroupManager, true
 }
 
+const maxIGMListPages = 1000
+
 func (instanceGroupManagerCache *instanceGroupManagerCache) refreshIfNeeded(d *schema.ResourceData, config *transport_tpg.Config, userAgent string, npName string, igmUrl string) error {
 	instanceGroupManagerCache.mutex.Lock()
 	defer instanceGroupManagerCache.mutex.Unlock()
@@ -137,13 +139,21 @@ func (instanceGroupManagerCache *instanceGroupManagerCache) refreshIfNeeded(d *s
 		return nil
 	}
 
-    updateTime := time.Now()
+	if config == nil {
+		return fmt.Errorf("Error reading InstanceGroupManagers for node pool %q: config is nil", npName)
+	}
+
 	project := matches[1]
 	zone := matches[2]
 	computeBasePath := transport_tpg.BaseUrl(registry.GetProduct("compute"), config)
 	baseUrl := fmt.Sprintf("%sprojects/%s/zones/%s/instanceGroupManagers", computeBasePath, project, zone)
+	var pages []map[string]interface{}
+	seenTokens := make(map[string]struct{})
 	pageToken := ""
 	for {
+		if len(pages) >= maxIGMListPages {
+			return fmt.Errorf("Error reading InstanceGroupManagers for node pool %q: exceeded maximum page limit (%d)", npName, maxIGMListPages)
+		}
 		url := baseUrl
 		if pageToken != "" {
 			var err error
@@ -162,38 +172,69 @@ func (instanceGroupManagerCache *instanceGroupManagerCache) refreshIfNeeded(d *s
 		if err != nil {
 			return transport_tpg.HandleNotFoundError(err, d, fmt.Sprintf("InstanceGroupManagers for node pool %q", npName))
 		}
-		if err := instanceGroupManagerCache.processList(updateTime)(res); err != nil {
-			return err
-		}
+		pages = append(pages, res)
 		token, ok := res["nextPageToken"].(string)
 		if !ok || token == "" {
 			break
 		}
+		if _, seen := seenTokens[token]; seen {
+			return fmt.Errorf("Error reading InstanceGroupManagers for node pool %q: repeated pagination token %q", npName, token)
+		}
+		seenTokens[token] = struct{}{}
 		pageToken = token
+	}
+
+	// Commit all pages atomically after pagination completes and anchor TTL to
+	// completion time so slow refreshes do not immediately expire.
+	updateTime := time.Now()
+	listed := make(map[string]bool)
+	for _, page := range pages {
+		for key := range instanceGroupManagerCache.processList(updateTime, project, zone, page) {
+			listed[key] = true
+		}
+	}
+	zonePrefix := fmt.Sprintf("projects/%s/zones/%s/instanceGroupManagers/", project, zone)
+	for key := range instanceGroupManagerCache.instanceGroupManagers {
+		if strings.HasPrefix(key, zonePrefix) && !listed[key] {
+			delete(instanceGroupManagerCache.instanceGroupManagers, key)
+		}
 	}
 	return nil
 }
 
-func (instanceGroupManagerCache *instanceGroupManagerCache) processList(updateTime time.Time) func(map[string]interface{}) error {
-    return func(igmList map[string]interface{}) error {
-        rawItems, ok := igmList["items"].([]interface{})
-        if !ok {
-            return nil
-        }
-        for _, raw := range rawItems {
-            instanceGroupManager, ok := raw.(map[string]interface{})
-            if !ok {
-                continue
-            }
-            selfLink, _ := instanceGroupManager["selfLink"].(string)
-            fullyQualifiedName := instanceGroupManagerURL.FindString(selfLink)
-            instanceGroupManagerCache.instanceGroupManagers[fullyQualifiedName] = &instanceGroupManagerWithUpdateTime{
-                instanceGroupManager: instanceGroupManager,
-                updateTime:           updateTime,
-            }
-        }
-        return nil
-    }
+func (instanceGroupManagerCache *instanceGroupManagerCache) processList(updateTime time.Time, expectedProject, expectedZone string, igmList map[string]interface{}) map[string]bool {
+	listed := make(map[string]bool)
+	rawItems, ok := igmList["items"].([]interface{})
+	if !ok {
+		return listed
+	}
+	if instanceGroupManagerCache.instanceGroupManagers == nil {
+		instanceGroupManagerCache.instanceGroupManagers = make(map[string]*instanceGroupManagerWithUpdateTime)
+	}
+	for _, raw := range rawItems {
+		instanceGroupManager, ok := raw.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		selfLink, _ := instanceGroupManager["selfLink"].(string)
+		matches := instanceGroupManagerURL.FindStringSubmatch(selfLink)
+		if len(matches) < 4 || matches[1] == "" || matches[2] == "" || matches[3] == "" {
+			continue
+		}
+		if expectedProject != "" && matches[1] != expectedProject {
+			continue
+		}
+		if expectedZone != "" && matches[2] != expectedZone {
+			continue
+		}
+		key := matches[0]
+		listed[key] = true
+		instanceGroupManagerCache.instanceGroupManagers[key] = &instanceGroupManagerWithUpdateTime{
+			instanceGroupManager: instanceGroupManager,
+			updateTime:           updateTime,
+		}
+	}
+	return listed
 }
 
 func (instanceGroupManagerCache *instanceGroupManagerCache) needsRefresh(fullyQualifiedName string) bool {
