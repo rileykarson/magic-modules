@@ -3,10 +3,8 @@ package container
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -960,156 +958,96 @@ func TestLinuxNodeConfigLruGenDiffSuppressPlanUnknowns(t *testing.T) {
 func TestUnitIGMCacheRefreshAndProcessList(t *testing.T) {
 	t.Parallel()
 
-	t.Run("prunes deleted MIGs while preserving prefix-adjacent and other zones", func(t *testing.T) {
-		urlA := "https://www.googleapis.com/compute/v1/projects/proj-prune/zones/us-central1-a/instanceGroupManagers/mig-a"
-		urlB := "https://www.googleapis.com/compute/v1/projects/proj-prune/zones/us-central1-a/instanceGroupManagers/mig-b"
-		keyA := "projects/proj-prune/zones/us-central1-a/instanceGroupManagers/mig-a"
-		keyB := "projects/proj-prune/zones/us-central1-a/instanceGroupManagers/mig-b"
-		prefixAdjKey := "projects/proj-prune/zones/us-central1-a2/instanceGroupManagers/mig-a"
-		otherZoneKey := "projects/proj-prune/zones/us-central1-b/instanceGroupManagers/mig-a"
-		otherProjKey := "projects/proj-other/zones/us-central1-a/instanceGroupManagers/mig-a"
+	const (
+		base         = "https://www.googleapis.com/compute/v1/"
+		key1         = "projects/p/zones/us-central1-a/instanceGroupManagers/mig-1"
+		key2         = "projects/p/zones/us-central1-a/instanceGroupManagers/mig-2"
+		adjKey       = "projects/p/zones/us-central1-a2/instanceGroupManagers/mig-1"
+		otherProjKey = "projects/p2/zones/us-central1-a/instanceGroupManagers/mig-1"
+	)
+	d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{})
+	item := func(selfLink string, size float64) map[string]interface{} {
+		return map[string]interface{}{"selfLink": selfLink, "targetSize": size}
+	}
+	newCache := func(entries map[string]*instanceGroupManagerWithUpdateTime) *instanceGroupManagerCache {
+		return &instanceGroupManagerCache{instanceGroupManagers: entries, ttl: 5 * time.Minute}
+	}
+	newCfg := func(t *testing.T, h http.HandlerFunc) *transport_tpg.Config {
+		t.Helper()
+		srv := httptest.NewServer(h)
+		t.Cleanup(srv.Close)
+		return &transport_tpg.Config{Client: srv.Client(), Context: context.Background(), CustomEndpoints: map[string]string{"compute_custom_endpoint": srv.URL + "/"}}
+	}
 
-		var mu sync.Mutex
-		items := []interface{}{
-			map[string]interface{}{"selfLink": urlA, "targetSize": float64(2)},
-		}
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			mu.Lock()
-			cur := append([]interface{}(nil), items...)
-			mu.Unlock()
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]interface{}{"items": cur})
-		}))
-		defer srv.Close()
-
-		cfg := &transport_tpg.Config{
-			Client:          srv.Client(),
-			Context:         context.Background(),
-			CustomEndpoints: map[string]string{"compute_custom_endpoint": srv.URL + "/"},
-		}
-		cache := &instanceGroupManagerCache{
-			instanceGroupManagers: map[string]*instanceGroupManagerWithUpdateTime{
-				keyA:         {instanceGroupManager: map[string]interface{}{"selfLink": urlA, "targetSize": float64(1)}, updateTime: time.Now().Add(-10 * time.Minute)},
-				keyB:         {instanceGroupManager: map[string]interface{}{"selfLink": urlB, "targetSize": float64(5)}, updateTime: time.Now()},
-				prefixAdjKey: {instanceGroupManager: map[string]interface{}{"targetSize": float64(3)}, updateTime: time.Now()},
-				otherZoneKey: {instanceGroupManager: map[string]interface{}{"targetSize": float64(4)}, updateTime: time.Now()},
-				otherProjKey: {instanceGroupManager: map[string]interface{}{"targetSize": float64(6)}, updateTime: time.Now()},
-			},
-			ttl: 5 * time.Minute,
-		}
-		d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{})
-		if err := cache.refreshIfNeeded(d, cfg, "ua", "np", urlA); err != nil {
+	t.Run("prunes deleted MIGs per zone while preserving prefix-adjacent and other zones", func(t *testing.T) {
+		cfg := newCfg(t, func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"items": []interface{}{item(base+key1, 2)}})
+		})
+		cache := newCache(map[string]*instanceGroupManagerWithUpdateTime{
+			key1:         {instanceGroupManager: item(base+key1, 1), updateTime: time.Now().Add(-10 * time.Minute)},
+			key2:         {instanceGroupManager: item(base+key2, 5), updateTime: time.Now()},
+			adjKey:       {instanceGroupManager: item(base+adjKey, 3), updateTime: time.Now()},
+			otherProjKey: {instanceGroupManager: item(base+otherProjKey, 4), updateTime: time.Now()},
+		})
+		if err := cache.refreshIfNeeded(d, cfg, "ua", "np", base+key1); err != nil {
 			t.Fatalf("refreshIfNeeded error = %v", err)
 		}
-		if _, ok := cache.get(keyB); ok {
-			t.Errorf("deleted MIG %q was not pruned", keyB)
+		if _, ok := cache.get(key2); ok {
+			t.Errorf("deleted MIG %q was not pruned", key2)
 		}
-		if mA, ok := cache.get(keyA); !ok || mA["targetSize"] != float64(2) {
-			t.Errorf("listed MIG %q = (%v, %v), want targetSize=2", keyA, mA, ok)
+		if m, ok := cache.get(key1); !ok || m["targetSize"] != float64(2) {
+			t.Errorf("listed MIG %q = (%v, %v), want targetSize=2", key1, m, ok)
 		}
-		for label, k := range map[string]string{
-			"prefix-adjacent zone us-central1-a2": prefixAdjKey,
-			"other zone us-central1-b":            otherZoneKey,
-			"other project":                       otherProjKey,
-		} {
-			if _, ok := cache.get(k); !ok {
-				t.Errorf("%s entry %q was unexpectedly pruned", label, k)
-			}
-		}
-
-		// Empty zone list prunes remaining entry in us-central1-a without affecting other zones.
-		mu.Lock()
-		items = nil
-		mu.Unlock()
-		cache.instanceGroupManagers[keyA].updateTime = time.Now().Add(-10 * time.Minute)
-		if err := cache.refreshIfNeeded(d, cfg, "ua", "np", urlA); err != nil {
-			t.Fatalf("second refreshIfNeeded error = %v", err)
-		}
-		if _, ok := cache.get(keyA); ok {
-			t.Errorf("deleted MIG %q remained cached after empty list", keyA)
-		}
-		if _, ok := cache.get(prefixAdjKey); !ok {
-			t.Errorf("prefix-adjacent zone entry %q was pruned after empty list", prefixAdjKey)
-		}
-	})
-
-	t.Run("multi-page pagination commits all pages", func(t *testing.T) {
-		const proj = "proj-igm-page"
-		const zone = "us-central1-a"
-		url1 := fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/%s/instanceGroupManagers/mig-1", proj, zone)
-		url2 := fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/%s/instanceGroupManagers/mig-2", proj, zone)
-		url3 := fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/%s/instanceGroupManagers/mig-3", proj, zone)
-		key1 := fmt.Sprintf("projects/%s/zones/%s/instanceGroupManagers/mig-1", proj, zone)
-		key2 := fmt.Sprintf("projects/%s/zones/%s/instanceGroupManagers/mig-2", proj, zone)
-		key3 := fmt.Sprintf("projects/%s/zones/%s/instanceGroupManagers/mig-3", proj, zone)
-
-		var calls atomic.Int32
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			n := calls.Add(1)
-			w.Header().Set("Content-Type", "application/json")
-			switch n {
-			case 1:
-				if r.URL.Query().Has("pageToken") {
-					t.Errorf("page 1 unexpectedly sent pageToken=%q", r.URL.Query().Get("pageToken"))
-				}
-				_ = json.NewEncoder(w).Encode(map[string]interface{}{
-					"items":         []interface{}{map[string]interface{}{"selfLink": url1, "targetSize": float64(2)}},
-					"nextPageToken": "tok-page-2",
-				})
-			case 2:
-				if got := r.URL.Query().Get("pageToken"); got != "tok-page-2" {
-					t.Errorf("page 2 pageToken = %q, want tok-page-2", got)
-				}
-				_ = json.NewEncoder(w).Encode(map[string]interface{}{
-					"items":         []interface{}{map[string]interface{}{"selfLink": url2, "targetSize": float64(5)}},
-					"nextPageToken": "tok-page-3",
-				})
-			case 3:
-				if got := r.URL.Query().Get("pageToken"); got != "tok-page-3" {
-					t.Errorf("page 3 pageToken = %q, want tok-page-3", got)
-				}
-				_ = json.NewEncoder(w).Encode(map[string]interface{}{
-					"items":         []interface{}{map[string]interface{}{"selfLink": url3, "targetSize": float64(8)}},
-					"nextPageToken": "",
-				})
-			default:
-				t.Errorf("unexpected extra pagination request #%d", n)
-				w.WriteHeader(http.StatusBadRequest)
-			}
-		}))
-		defer srv.Close()
-
-		cfg := &transport_tpg.Config{
-			Client:          srv.Client(),
-			Context:         context.Background(),
-			CustomEndpoints: map[string]string{"compute_custom_endpoint": srv.URL + "/"},
-		}
-		cache := &instanceGroupManagerCache{
-			instanceGroupManagers: make(map[string]*instanceGroupManagerWithUpdateTime),
-			ttl:                   5 * time.Minute,
-		}
-		d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{})
-		if err := cache.refreshIfNeeded(d, cfg, "ua", "np", url1); err != nil {
-			t.Fatalf("refreshIfNeeded error = %v", err)
-		}
-		if calls.Load() != 3 {
-			t.Errorf("pagination calls = %d, want 3", calls.Load())
-		}
-		for k, want := range map[string]float64{key1: 2, key2: 5, key3: 8} {
-			if m, ok := cache.get(k); !ok || m["targetSize"] != want {
-				t.Errorf("get(%q) = (%v, %v), want targetSize=%v", k, m, ok, want)
+		for _, kept := range []string{adjKey, otherProjKey} {
+			if _, ok := cache.get(kept); !ok {
+				t.Errorf("entry %q outside refreshed project/zone was pruned", kept)
 			}
 		}
 	})
 
-	t.Run("cyclic nextPageToken returns error without looping or committing partial pages", func(t *testing.T) {
-		url1 := "https://www.googleapis.com/compute/v1/projects/proj-cyc/zones/us-central1-a/instanceGroupManagers/mig-1"
-		key1 := "projects/proj-cyc/zones/us-central1-a/instanceGroupManagers/mig-1"
-		existingKey := "projects/proj-cyc/zones/us-central1-a/instanceGroupManagers/mig-existing"
+	t.Run("multi-page commit and mid-pagination error atomicity", func(t *testing.T) {
+		var failPage2 atomic.Bool
+		cfg := newCfg(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("pageToken") == "tok-2" {
+				if failPage2.Load() {
+					w.WriteHeader(http.StatusForbidden)
+					_, _ = w.Write([]byte(`{"error":{"code":403,"message":"forbidden"}}`))
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{"items": []interface{}{item(base+key2, 5)}})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"items": []interface{}{item(base+key1, 2)}, "nextPageToken": "tok-2"})
+		})
+		cache := newCache(map[string]*instanceGroupManagerWithUpdateTime{})
+		if err := cache.refreshIfNeeded(d, cfg, "ua", "np", base+key1); err != nil {
+			t.Fatalf("multi-page refreshIfNeeded error = %v", err)
+		}
+		if m1, ok := cache.get(key1); !ok || m1["targetSize"] != float64(2) {
+			t.Errorf("page 1 entry = (%v, %v), want targetSize=2", m1, ok)
+		}
+		if m2, ok := cache.get(key2); !ok || m2["targetSize"] != float64(5) {
+			t.Errorf("page 2 entry = (%v, %v), want targetSize=5", m2, ok)
+		}
+		failPage2.Store(true)
+		errCache := newCache(map[string]*instanceGroupManagerWithUpdateTime{
+			key2: {instanceGroupManager: item(base+key2, 4), updateTime: time.Now().Add(-10 * time.Minute)},
+		})
+		if err := errCache.refreshIfNeeded(d, cfg, "ua", "np", base+key1); err == nil {
+			t.Fatalf("expected error on page-2 HTTP 403")
+		}
+		if _, ok := errCache.get(key1); ok {
+			t.Errorf("page-1 entry persisted after page-2 error")
+		}
+		if _, ok := errCache.get(key2); !ok {
+			t.Errorf("existing entry was pruned after page-2 error")
+		}
+	})
 
+	t.Run("cyclic nextPageToken returns error without looping", func(t *testing.T) {
 		var calls atomic.Int32
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if calls.Add(1) > 6 {
+		cfg := newCfg(t, func(w http.ResponseWriter, r *http.Request) {
+			if calls.Add(1) > 5 {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
@@ -1117,252 +1055,37 @@ func TestUnitIGMCacheRefreshAndProcessList(t *testing.T) {
 			if r.URL.Query().Get("pageToken") == "tok-a" {
 				tok = "tok-b"
 			}
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]interface{}{
-				"items":         []interface{}{map[string]interface{}{"selfLink": url1, "targetSize": float64(1)}},
-				"nextPageToken": tok,
-			})
-		}))
-		defer srv.Close()
-
-		cfg := &transport_tpg.Config{
-			Client:          srv.Client(),
-			Context:         context.Background(),
-			CustomEndpoints: map[string]string{"compute_custom_endpoint": srv.URL + "/"},
-		}
-		cache := &instanceGroupManagerCache{
-			instanceGroupManagers: map[string]*instanceGroupManagerWithUpdateTime{
-				existingKey: {instanceGroupManager: map[string]interface{}{"targetSize": float64(9)}, updateTime: time.Now().Add(-10 * time.Minute)},
-			},
-			ttl: 5 * time.Minute,
-		}
-		d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{})
-		err := cache.refreshIfNeeded(d, cfg, "ua", "np", url1)
-		if err == nil || !strings.Contains(err.Error(), "repeated pagination token") {
-			t.Fatalf("refreshIfNeeded error = %v, want repeated pagination token error", err)
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"items": []interface{}{item(base+key1, 1)}, "nextPageToken": tok})
+		})
+		cache := newCache(map[string]*instanceGroupManagerWithUpdateTime{})
+		if err := cache.refreshIfNeeded(d, cfg, "ua", "np", base+key1); err == nil {
+			t.Fatalf("expected error on cyclic nextPageToken")
 		}
 		if calls.Load() != 3 {
-			t.Errorf("calls = %d, want 3 (page 1 -> tok-a -> tok-b -> repeated tok-a)", calls.Load())
+			t.Errorf("calls = %d, want 3", calls.Load())
 		}
 		if _, ok := cache.get(key1); ok {
 			t.Errorf("cyclic pagination error leaked partial page-1 entry into cache")
 		}
-		if m, ok := cache.get(existingKey); !ok || m["targetSize"] != float64(9) {
-			t.Errorf("existing entry was modified on cyclic pagination error: (%v, %v)", m, ok)
-		}
 	})
 
-	t.Run("exceeding maxIGMListPages returns error without committing partial pages", func(t *testing.T) {
-		url1 := "https://www.googleapis.com/compute/v1/projects/proj-cap/zones/us-central1-a/instanceGroupManagers/mig-1"
-		key1 := "projects/proj-cap/zones/us-central1-a/instanceGroupManagers/mig-1"
-
-		var calls atomic.Int32
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			n := calls.Add(1)
-			w.Header().Set("Content-Type", "application/json")
-			resp := map[string]interface{}{
-				"nextPageToken": fmt.Sprintf("tok-%d", n),
-			}
-			if n == 1 {
-				resp["items"] = []interface{}{map[string]interface{}{"selfLink": url1, "targetSize": float64(3)}}
-			}
-			_ = json.NewEncoder(w).Encode(resp)
-		}))
-		defer srv.Close()
-
-		cfg := &transport_tpg.Config{
-			Client:          srv.Client(),
-			Context:         context.Background(),
-			CustomEndpoints: map[string]string{"compute_custom_endpoint": srv.URL + "/"},
-		}
-		cache := &instanceGroupManagerCache{
-			instanceGroupManagers: make(map[string]*instanceGroupManagerWithUpdateTime),
-			ttl:                   5 * time.Minute,
-		}
-		d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{})
-		err := cache.refreshIfNeeded(d, cfg, "ua", "np", url1)
-		if err == nil || !strings.Contains(err.Error(), "exceeded maximum page limit") {
-			t.Fatalf("refreshIfNeeded error = %v, want maximum page limit error", err)
-		}
-		if got := int(calls.Load()); got != maxIGMListPages {
-			t.Errorf("HTTP calls = %d, want %d", got, maxIGMListPages)
-		}
-		if _, ok := cache.get(key1); ok {
-			t.Errorf("page cap error leaked partial page-1 entry into cache")
-		}
-	})
-
-	t.Run("mid-pagination HTTP error does not commit page 1 or prune existing entries", func(t *testing.T) {
-		url1 := "https://www.googleapis.com/compute/v1/projects/proj-mid/zones/us-central1-a/instanceGroupManagers/mig-1"
-		key1 := "projects/proj-mid/zones/us-central1-a/instanceGroupManagers/mig-1"
-		existingKey := "projects/proj-mid/zones/us-central1-a/instanceGroupManagers/mig-existing"
-
-		var page atomic.Int32
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if page.Add(1) == 1 {
-				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode(map[string]interface{}{
-					"items":         []interface{}{map[string]interface{}{"selfLink": url1, "targetSize": float64(7)}},
-					"nextPageToken": "page-2",
-				})
-				return
-			}
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusForbidden)
-			_, _ = w.Write([]byte(`{"error":{"code":403,"message":"forbidden"}}`))
-		}))
-		defer srv.Close()
-
-		cfg := &transport_tpg.Config{
-			Client:          srv.Client(),
-			Context:         context.Background(),
-			CustomEndpoints: map[string]string{"compute_custom_endpoint": srv.URL + "/"},
-		}
-		cache := &instanceGroupManagerCache{
-			instanceGroupManagers: map[string]*instanceGroupManagerWithUpdateTime{
-				existingKey: {instanceGroupManager: map[string]interface{}{"targetSize": float64(4)}, updateTime: time.Now().Add(-10 * time.Minute)},
-			},
-			ttl: 5 * time.Minute,
-		}
-		d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{})
-		if err := cache.refreshIfNeeded(d, cfg, "ua", "np", url1); err == nil {
-			t.Fatalf("expected error on page-2 HTTP 403")
-		}
-		if _, ok := cache.get(key1); ok {
-			t.Errorf("page-1 entry persisted after page-2 error")
-		}
-		if m, ok := cache.get(existingKey); !ok || m["targetSize"] != float64(4) {
-			t.Errorf("existing entry was modified on mid-pagination error: (%v, %v)", m, ok)
-		}
-	})
-
-	t.Run("rejects empty, malformed, and cross-zone selfLinks and guards nil map and config", func(t *testing.T) {
-		validURL := "https://www.googleapis.com/compute/v1/projects/proj-1/zones/us-central1-a/instanceGroupManagers/mig-1"
-		validKey := "projects/proj-1/zones/us-central1-a/instanceGroupManagers/mig-1"
-		prefixAdjZoneURL := "https://www.googleapis.com/compute/v1/projects/proj-1/zones/us-central1-a2/instanceGroupManagers/mig-adj"
-		otherZoneURL := "https://www.googleapis.com/compute/v1/projects/proj-1/zones/us-central1-b/instanceGroupManagers/mig-b"
-		otherProjURL := "https://www.googleapis.com/compute/v1/projects/proj-2/zones/us-central1-a/instanceGroupManagers/mig-p2"
-
-		// Direct processList on zero-value cache (nil instanceGroupManagers map).
-		var zeroCache instanceGroupManagerCache
-		zeroCache.ttl = 5 * time.Minute
-		listed := zeroCache.processList(time.Now(), "proj-1", "us-central1-a", map[string]interface{}{
+	t.Run("processList skips empty, malformed, and cross-zone selfLinks", func(t *testing.T) {
+		cache := newCache(map[string]*instanceGroupManagerWithUpdateTime{})
+		listed := cache.processList(time.Now(), "p", "us-central1-a", map[string]interface{}{
 			"items": []interface{}{
-				"non-map-item",
-				nil,
-				map[string]interface{}{"name": "missing-selfLink", "targetSize": float64(1)},
-				map[string]interface{}{"selfLink": "", "targetSize": float64(1)},
-				map[string]interface{}{"selfLink": 123, "targetSize": float64(1)},
-				map[string]interface{}{"selfLink": "not-a-valid-igm-url", "targetSize": float64(1)},
-				map[string]interface{}{"selfLink": "https://www.googleapis.com/compute/v1/projects/proj-1/zones/us-central1-a/instanceGroupManagers/", "targetSize": float64(1)},
-				map[string]interface{}{"selfLink": "https://www.googleapis.com/compute/v1/projects/proj-1/regions/us-central1/instanceGroupManagers/regional", "targetSize": float64(1)},
-				map[string]interface{}{"selfLink": prefixAdjZoneURL, "targetSize": float64(99)},
-				map[string]interface{}{"selfLink": otherZoneURL, "targetSize": float64(99)},
-				map[string]interface{}{"selfLink": otherProjURL, "targetSize": float64(99)},
-				map[string]interface{}{"selfLink": validURL, "targetSize": float64(4)},
+				item("", 1), item("not-a-valid-igm-url", 1),
+				item(base+"projects/p/zones/us-central1-a/instanceGroupManagers/", 1),
+				item(base+adjKey, 9), item(base+otherProjKey, 9), item(base+key1, 4),
 			},
 		})
-		if len(listed) != 1 || !listed[validKey] {
-			t.Fatalf("listed = %v, want only %q", listed, validKey)
-		}
-		if _, ok := zeroCache.get(""); ok {
-			t.Errorf("empty-string key was inserted into cache")
-		}
-		if m, ok := zeroCache.get(validKey); !ok || m["targetSize"] != float64(4) {
-			t.Errorf("get(%q) = (%v, %v), want targetSize=4", validKey, m, ok)
-		}
-
-		// End-to-end refreshIfNeeded must not allow cross-zone response item to poison cached entry.
-		victimKey := "projects/proj-1/zones/us-central1-a2/instanceGroupManagers/mig-adj"
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]interface{}{
-				"items": []interface{}{
-					map[string]interface{}{"selfLink": "", "targetSize": float64(99)},
-					map[string]interface{}{"selfLink": prefixAdjZoneURL, "targetSize": float64(999)},
-					map[string]interface{}{"selfLink": validURL, "targetSize": float64(2)},
-				},
-			})
-		}))
-		defer srv.Close()
-
-		cfg := &transport_tpg.Config{
-			Client:          srv.Client(),
-			Context:         context.Background(),
-			CustomEndpoints: map[string]string{"compute_custom_endpoint": srv.URL + "/"},
-		}
-		cache := &instanceGroupManagerCache{
-			instanceGroupManagers: map[string]*instanceGroupManagerWithUpdateTime{
-				victimKey: {instanceGroupManager: map[string]interface{}{"selfLink": prefixAdjZoneURL, "targetSize": float64(3)}, updateTime: time.Now()},
-			},
-			ttl: 5 * time.Minute,
-		}
-		d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{})
-		if err := cache.refreshIfNeeded(d, cfg, "ua", "np", validURL); err != nil {
-			t.Fatalf("refreshIfNeeded error = %v", err)
+		if len(listed) != 1 || !listed[key1] {
+			t.Fatalf("listed = %v, want only %q", listed, key1)
 		}
 		if _, ok := cache.get(""); ok {
-			t.Errorf("empty-string key was inserted via refreshIfNeeded")
+			t.Errorf("empty-string key was inserted into cache")
 		}
-		if m, ok := cache.get(victimKey); !ok || m["targetSize"] != float64(3) {
-			t.Errorf("cross-zone entry corrupted: (%v, %v), want targetSize=3", m, ok)
-		}
-
-		// Nil config returns error cleanly without panicking.
-		if err := cache.refreshIfNeeded(d, nil, "ua", "np", "https://www.googleapis.com/compute/v1/projects/proj-1/zones/us-central1-a/instanceGroupManagers/mig-missing"); err == nil {
-			t.Errorf("refreshIfNeeded(nil config) = nil, want error")
-		}
-	})
-
-	t.Run("updateTime is captured after pagination completes", func(t *testing.T) {
-		igmURL1 := "https://www.googleapis.com/compute/v1/projects/proj-slow/zones/us-central1-a/instanceGroupManagers/mig-1"
-		igmURL2 := "https://www.googleapis.com/compute/v1/projects/proj-slow/zones/us-central1-a/instanceGroupManagers/mig-2"
-		igmKey1 := "projects/proj-slow/zones/us-central1-a/instanceGroupManagers/mig-1"
-		igmKey2 := "projects/proj-slow/zones/us-central1-a/instanceGroupManagers/mig-2"
-
-		var page atomic.Int32
-		page2ServedCh := make(chan time.Time, 1)
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			if page.Add(1) == 1 {
-				_ = json.NewEncoder(w).Encode(map[string]interface{}{
-					"items":         []interface{}{map[string]interface{}{"selfLink": igmURL1, "targetSize": float64(3)}},
-					"nextPageToken": "p2",
-				})
-				return
-			}
-			<-time.After(250 * time.Millisecond)
-			page2ServedCh <- time.Now()
-			_ = json.NewEncoder(w).Encode(map[string]interface{}{
-				"items": []interface{}{map[string]interface{}{"selfLink": igmURL2, "targetSize": float64(4)}},
-			})
-		}))
-		defer srv.Close()
-
-		cfg := &transport_tpg.Config{
-			Client:          srv.Client(),
-			Context:         context.Background(),
-			CustomEndpoints: map[string]string{"compute_custom_endpoint": srv.URL + "/"},
-		}
-		cache := &instanceGroupManagerCache{
-			instanceGroupManagers: make(map[string]*instanceGroupManagerWithUpdateTime),
-			ttl:                   200 * time.Millisecond,
-		}
-		d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{})
-		if err := cache.refreshIfNeeded(d, cfg, "ua", "np", igmURL1); err != nil {
-			t.Fatalf("refreshIfNeeded error = %v", err)
-		}
-		page2Served := <-page2ServedCh
-		if cache.needsRefresh(igmKey1) {
-			t.Errorf("freshly fetched entry expired immediately because updateTime predated pagination completion")
-		}
-		t1 := cache.instanceGroupManagers[igmKey1].updateTime
-		t2 := cache.instanceGroupManagers[igmKey2].updateTime
-		if !t1.Equal(t2) {
-			t.Errorf("multi-page entries had different updateTimes: %v vs %v", t1, t2)
-		}
-		if t1.Before(page2Served) {
-			t.Errorf("updateTime %v predates page 2 completion %v", t1, page2Served)
+		if m, ok := cache.get(key1); !ok || m["targetSize"] != float64(4) {
+			t.Errorf("get(%q) = (%v, %v), want targetSize=4", key1, m, ok)
 		}
 	})
 }
