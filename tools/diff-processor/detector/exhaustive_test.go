@@ -47,66 +47,33 @@ func TestDetectExhaustiveMissingTests_CoreRecursiveLifecycle(t *testing.T) {
 	// Step 4: unset nested.opt_a while nested remains present as an empty block ("{}")
 	// Step 5: unset nested and description
 	tests := []*reader.Test{
-		{
-			Name: "TestAccExample_exhaustive",
-			Steps: []reader.Step{
-				{
-					reader.ResourceBlock: {
-						"google_example_resource": {
-							"primary": {
-								"name":         "\"test-name\"",
-								"description":  "\"desc-1\"",
-								"nested.opt_a": "\"a-1\"",
-								"nested.opt_b": "\"b-1\"",
-							},
-						},
-					},
-				},
-				{
-					reader.ResourceBlock: {
-						"google_example_resource": {
-							"primary": {
-								"name":         "\"test-name\"",
-								"description":  "\"desc-2\"",
-								"nested.opt_a": "\"a-2\"",
-								"nested.opt_b": "\"b-2\"",
-							},
-						},
-					},
-				},
-				{
-					reader.ResourceBlock: {
-						"google_example_resource": {
-							"primary": {
-								"name":         "\"test-name\"",
-								"description":  "\"desc-2\"",
-								"nested.opt_a": "\"a-2\"",
-							},
-						},
-					},
-				},
-				{
-					reader.ResourceBlock: {
-						"google_example_resource": {
-							"primary": {
-								"name":        "\"test-name\"",
-								"description": "\"desc-2\"",
-								"nested":      "{}",
-							},
-						},
-					},
-				},
-				{
-					reader.ResourceBlock: {
-						"google_example_resource": {
-							"primary": {
-								"name": "\"test-name\"",
-							},
-						},
-					},
-				},
+		resourceTest("TestAccExample_exhaustive", "google_example_resource",
+			reader.Block{
+				"name":         "\"test-name\"",
+				"description":  "\"desc-1\"",
+				"nested.opt_a": "\"a-1\"",
+				"nested.opt_b": "\"b-1\"",
 			},
-		},
+			reader.Block{
+				"name":         "\"test-name\"",
+				"description":  "\"desc-2\"",
+				"nested.opt_a": "\"a-2\"",
+				"nested.opt_b": "\"b-2\"",
+			},
+			reader.Block{
+				"name":         "\"test-name\"",
+				"description":  "\"desc-2\"",
+				"nested.opt_a": "\"a-2\"",
+			},
+			reader.Block{
+				"name":        "\"test-name\"",
+				"description": "\"desc-2\"",
+				"nested":      "{}",
+			},
+			reader.Block{
+				"name": "\"test-name\"",
+			},
+		),
 	}
 
 	got, err := DetectExhaustiveMissingTests(schemaDiff, nil, tests, false)
@@ -144,38 +111,17 @@ func TestDetectExhaustiveMissingTests_AntiShortcutMultiChildUnset(t *testing.T) 
 	}
 
 	tests := []*reader.Test{
-		{
-			Name: "TestAccExample_shortcut",
-			Steps: []reader.Step{
-				{
-					reader.ResourceBlock: {
-						"google_example_resource": {
-							"primary": {
-								"nested.opt_a": "\"a-1\"",
-								"nested.opt_b": "\"b-1\"",
-							},
-						},
-					},
-				},
-				{
-					reader.ResourceBlock: {
-						"google_example_resource": {
-							"primary": {
-								"nested.opt_a": "\"a-2\"",
-								"nested.opt_b": "\"b-2\"",
-							},
-						},
-					},
-				},
-				{
-					reader.ResourceBlock: {
-						"google_example_resource": {
-							"primary": {},
-						},
-					},
-				},
+		resourceTest("TestAccExample_shortcut", "google_example_resource",
+			reader.Block{
+				"nested.opt_a": "\"a-1\"",
+				"nested.opt_b": "\"b-1\"",
 			},
-		},
+			reader.Block{
+				"nested.opt_a": "\"a-2\"",
+				"nested.opt_b": "\"b-2\"",
+			},
+			reader.Block{},
+		),
 	}
 
 	got, err := DetectExhaustiveMissingTests(schemaDiff, nil, tests, false)
@@ -284,78 +230,45 @@ func TestDetectExhaustiveMissingTests_SingleOptionalChildParentUnset(t *testing.
 	//   SDKv2 and required to test reverting delimiter to its default before removing text_format;
 	// - timeouts_config has two optional children (connect_timeout and read_timeout), so
 	//   removing timeouts_config without swapping to read_timeout leaves connect_timeout UNSET MISSING.
-	baseSteps := []reader.Step{
+	baseBlocks := []reader.Block{
 		{
-			reader.ResourceBlock: {
-				"google_example_resource": {
-					"primary": {
-						"name":                            "\"test-name\"",
-						"encryption_config.kms_key":       "\"k1\"",
-						"oc_parent.opt_child":             "\"oc1\"",
-						"text_format.delimiter":           "\",\"",
-						"timeouts_config.connect_timeout": "\"10s\"",
-						"timeouts_config.read_timeout":    "\"30s\"",
-						"fn_parent.fn_sole_child":         "\"fn-1\"",
-					},
-				},
-			},
+			"name":                            "\"test-name\"",
+			"encryption_config.kms_key":       "\"k1\"",
+			"oc_parent.opt_child":             "\"oc1\"",
+			"text_format.delimiter":           "\",\"",
+			"timeouts_config.connect_timeout": "\"10s\"",
+			"timeouts_config.read_timeout":    "\"30s\"",
+			"fn_parent.fn_sole_child":         "\"fn-1\"",
 		},
 		{
-			reader.ResourceBlock: {
-				"google_example_resource": {
-					"primary": {
-						"name":                            "\"test-name\"",
-						"encryption_config.kms_key":       "\"k2\"",
-						"oc_parent.opt_child":             "\"oc2\"",
-						"text_format.delimiter":           "\";\"",
-						"timeouts_config.connect_timeout": "\"20s\"",
-						"timeouts_config.read_timeout":    "\"60s\"",
-						"fn_parent.fn_sole_child":         "\"fn-1\"",
-					},
-				},
-			},
+			"name":                            "\"test-name\"",
+			"encryption_config.kms_key":       "\"k2\"",
+			"oc_parent.opt_child":             "\"oc2\"",
+			"text_format.delimiter":           "\";\"",
+			"timeouts_config.connect_timeout": "\"20s\"",
+			"timeouts_config.read_timeout":    "\"60s\"",
+			"fn_parent.fn_sole_child":         "\"fn-1\"",
 		},
 		{
-			reader.ResourceBlock: {
-				"google_example_resource": {
-					"primary": {
-						"name":                            "\"test-name\"",
-						"encryption_config.kms_key":       "\"k2\"",
-						"timeouts_config.connect_timeout": "\"20s\"",
-						"fn_parent.fn_sole_child":         "\"fn-1\"",
-					},
-				},
-			},
+			"name":                            "\"test-name\"",
+			"encryption_config.kms_key":       "\"k2\"",
+			"timeouts_config.connect_timeout": "\"20s\"",
+			"fn_parent.fn_sole_child":         "\"fn-1\"",
 		},
 		{
-			reader.ResourceBlock: {
-				"google_example_resource": {
-					"primary": {
-						"name":                    "\"test-name\"",
-						"fn_parent.fn_sole_child": "\"fn-1\"",
-					},
-				},
-			},
+			"name":                    "\"test-name\"",
+			"fn_parent.fn_sole_child": "\"fn-1\"",
 		},
 	}
 
-	basicTest := &reader.Test{
-		Name: "TestAccExample_basic",
-		Steps: []reader.Step{
-			{
-				reader.ResourceBlock: {
-					"google_example_resource": {
-						"primary": {
-							"name": "\"test-name\"",
-						},
-					},
-				},
-			},
+	basicTest := resourceTest("TestAccExample_basic", "google_example_resource",
+		reader.Block{
+			"name": "\"test-name\"",
 		},
-	}
+	)
 
 	gotWithoutSwap, err := DetectExhaustiveMissingTests(schemaDiff, nil, []*reader.Test{
-		{Name: "TestAccExample_soleChild", Steps: baseSteps},
+		resourceTest("TestAccExample_soleChild", "google_example_resource", baseBlocks...),
 		basicTest,
 	}, false)
 	if err != nil {
@@ -377,39 +290,25 @@ func TestDetectExhaustiveMissingTests_SingleOptionalChildParentUnset(t *testing.
 	// Case 2: Transitioning Step 2 -> Step 3 via `oc_parent {}` and `text_format {}`
 	// (reverting delimiter to its default) and swapping timeouts_config to
 	// `{ read_timeout = "60s" }` before removing the blocks covers all three.
-	stepsWithSwap := []reader.Step{
-		baseSteps[0],
-		baseSteps[1],
-		{
-			reader.ResourceBlock: {
-				"google_example_resource": {
-					"primary": {
-						"name":                            "\"test-name\"",
-						"encryption_config.kms_key":       "\"k2\"",
-						"oc_parent":                       "{}",
-						"text_format":                     "{}",
-						"timeouts_config.connect_timeout": "\"20s\"",
-						"fn_parent.fn_sole_child":         "\"fn-1\"",
-					},
-				},
-			},
-		},
-		{
-			reader.ResourceBlock: {
-				"google_example_resource": {
-					"primary": {
-						"name":                         "\"test-name\"",
-						"timeouts_config.read_timeout": "\"60s\"",
-						"fn_parent.fn_sole_child":      "\"fn-1\"",
-					},
-				},
-			},
-		},
-		baseSteps[3],
-	}
-
 	gotCovered, err := DetectExhaustiveMissingTests(schemaDiff, nil, []*reader.Test{
-		{Name: "TestAccExample_soleChild", Steps: stepsWithSwap},
+		resourceTest("TestAccExample_soleChild", "google_example_resource",
+			baseBlocks[0],
+			baseBlocks[1],
+			reader.Block{
+				"name":                            "\"test-name\"",
+				"encryption_config.kms_key":       "\"k2\"",
+				"oc_parent":                       "{}",
+				"text_format":                     "{}",
+				"timeouts_config.connect_timeout": "\"20s\"",
+				"fn_parent.fn_sole_child":         "\"fn-1\"",
+			},
+			reader.Block{
+				"name":                         "\"test-name\"",
+				"timeouts_config.read_timeout": "\"60s\"",
+				"fn_parent.fn_sole_child":      "\"fn-1\"",
+			},
+			baseBlocks[3],
+		),
 		basicTest,
 	}, false)
 	if err != nil {
@@ -510,34 +409,20 @@ func TestDetectExhaustiveMissingTests_CoreForceNewOmissionUnset(t *testing.T) {
 	}
 
 	// Case 1: Only a _full test exists where optional ForceNew description is always set.
-	fullOnlyTests := []*reader.Test{
+	fullBlocks := []reader.Block{
 		{
-			Name: "TestAccUpdatableWithForcenew_full",
-			Steps: []reader.Step{
-				{
-					reader.ResourceBlock: {
-						"google_updatable_with_forcenew": {
-							"primary": {
-								"name":        "\"n1\"",
-								"labels.env":  "\"dev\"",
-								"description": "\"desc\"",
-							},
-						},
-					},
-				},
-				{
-					reader.ResourceBlock: {
-						"google_updatable_with_forcenew": {
-							"primary": {
-								"name":        "\"n1\"",
-								"labels.env":  "\"prod\"",
-								"description": "\"desc\"",
-							},
-						},
-					},
-				},
-			},
+			"name":        "\"n1\"",
+			"labels.env":  "\"dev\"",
+			"description": "\"desc\"",
 		},
+		{
+			"name":        "\"n1\"",
+			"labels.env":  "\"prod\"",
+			"description": "\"desc\"",
+		},
+	}
+	fullOnlyTests := []*reader.Test{
+		resourceTest("TestAccUpdatableWithForcenew_full", "google_updatable_with_forcenew", fullBlocks...),
 	}
 
 	gotMissing, err := DetectExhaustiveMissingTests(schemaDiff, nil, fullOnlyTests, false)
@@ -557,20 +442,11 @@ func TestDetectExhaustiveMissingTests_CoreForceNewOmissionUnset(t *testing.T) {
 	// Case 2: Add _basic test omitting ForceNew description -> description UNSET becomes COVERED,
 	// while mutable labels still requires an in-place update UNSET step.
 	withBasicNoLabelsUnset := append([]*reader.Test{}, fullOnlyTests...)
-	withBasicNoLabelsUnset = append(withBasicNoLabelsUnset, &reader.Test{
-		Name: "TestAccUpdatableWithForcenew_basic",
-		Steps: []reader.Step{
-			{
-				reader.ResourceBlock: {
-					"google_updatable_with_forcenew": {
-						"primary": {
-							"name": "\"n1\"",
-						},
-					},
-				},
-			},
+	withBasicNoLabelsUnset = append(withBasicNoLabelsUnset, resourceTest("TestAccUpdatableWithForcenew_basic", "google_updatable_with_forcenew",
+		reader.Block{
+			"name": "\"n1\"",
 		},
-	})
+	))
 
 	gotPartial, err := DetectExhaustiveMissingTests(schemaDiff, nil, withBasicNoLabelsUnset, false)
 	if err != nil {
@@ -589,19 +465,14 @@ func TestDetectExhaustiveMissingTests_CoreForceNewOmissionUnset(t *testing.T) {
 
 	// Case 3: Add Step 3 unsetting mutable labels in-place -> 0 incomplete fields!
 	completeTests := []*reader.Test{
-		{
-			Name: "TestAccUpdatableWithForcenew_full",
-			Steps: append(append([]reader.Step{}, fullOnlyTests[0].Steps...), reader.Step{
-				reader.ResourceBlock: {
-					"google_updatable_with_forcenew": {
-						"primary": {
-							"name":        "\"n1\"",
-							"description": "\"desc\"",
-						},
-					},
-				},
-			}),
-		},
+		resourceTest("TestAccUpdatableWithForcenew_full", "google_updatable_with_forcenew",
+			fullBlocks[0],
+			fullBlocks[1],
+			reader.Block{
+				"name":        "\"n1\"",
+				"description": "\"desc\"",
+			},
+		),
 		withBasicNoLabelsUnset[1],
 	}
 
@@ -725,57 +596,30 @@ resource "google_my_widget" "primary" {
 	// Step 1 -> 2 has ExpectEmptyPlan (rejected for labels MODIFY), while Step 2 -> 3
 	// has ResourceActionUpdate (covers description MODIFY + labels UNSET) and Step 3 -> 4
 	// has ExpectNoDelete (covers description UNSET).
-	emptyPlanTest := &reader.Test{
-		Name: "TestAccMyWidget_verifiedUpdate",
-		Steps: []reader.Step{
-			{
-				reader.ResourceBlock: {
-					"google_my_widget": {
-						"primary": {
-							"name":        "\"w1\"",
-							"description": "\"d1\"",
-							"labels.env":  "\"dev\"",
-						},
-					},
-				},
-			},
-			{
-				reader.ResourceBlock: {
-					"google_my_widget": {
-						"primary": {
-							"name":        "\"w1\"",
-							"description": "\"d2\"",
-							"labels.env":  "\"prod\"",
-						},
-					},
-				},
-			},
-			{
-				reader.ResourceBlock: {
-					"google_my_widget": {
-						"primary": {
-							"name":        "\"w1\"",
-							"description": "\"d3\"",
-						},
-					},
-				},
-			},
-			{
-				reader.ResourceBlock: {
-					"google_my_widget": {
-						"primary": {
-							"name": "\"w1\"",
-						},
-					},
-				},
-			},
+	emptyPlanTest := resourceTest("TestAccMyWidget_verifiedUpdate", "google_my_widget",
+		reader.Block{
+			"name":        "\"w1\"",
+			"description": "\"d1\"",
+			"labels.env":  "\"dev\"",
 		},
-		PlanChecks: []reader.StepPlanChecks{
-			{},
-			{ExpectEmptyPlan: true},
-			{ResourceActions: map[string]string{"google_my_widget.primary": "ResourceActionUpdate"}},
-			{ExpectNoDelete: true},
+		reader.Block{
+			"name":        "\"w1\"",
+			"description": "\"d2\"",
+			"labels.env":  "\"prod\"",
 		},
+		reader.Block{
+			"name":        "\"w1\"",
+			"description": "\"d3\"",
+		},
+		reader.Block{
+			"name": "\"w1\"",
+		},
+	)
+	emptyPlanTest.PlanChecks = []reader.StepPlanChecks{
+		{},
+		{ExpectEmptyPlan: true},
+		{ResourceActions: map[string]string{"google_my_widget.primary": "ResourceActionUpdate"}},
+		{ExpectNoDelete: true},
 	}
 
 	gotEmptyPlan, err := DetectExhaustiveMissingTests(schemaDiff, nil, append(append([]*reader.Test{}, parsedTests...), emptyPlanTest), false)
@@ -909,38 +753,20 @@ func TestDetectExhaustiveMissingTests_NoUpdateResource(t *testing.T) {
 	}
 
 	tests := []*reader.Test{
-		{
-			Name: "TestAccImmutable_full",
-			Steps: []reader.Step{
-				{
-					reader.ResourceBlock: {
-						"google_immutable_resource": {
-							"primary": {
-								"name":            "\"n1\"",
-								"opt_computed":    "\"oc1\"",
-								"opt_covered":     "\"c1\"",
-								"opt_never_unset": "\"nu1\"",
-							},
-						},
-					},
-				},
+		resourceTest("TestAccImmutable_full", "google_immutable_resource",
+			reader.Block{
+				"name":            "\"n1\"",
+				"opt_computed":    "\"oc1\"",
+				"opt_covered":     "\"c1\"",
+				"opt_never_unset": "\"nu1\"",
 			},
-		},
-		{
-			Name: "TestAccImmutable_basic",
-			Steps: []reader.Step{
-				{
-					reader.ResourceBlock: {
-						"google_immutable_resource": {
-							"primary": {
-								"name":            "\"n1\"",
-								"opt_never_unset": "\"nu1\"",
-							},
-						},
-					},
-				},
+		),
+		resourceTest("TestAccImmutable_basic", "google_immutable_resource",
+			reader.Block{
+				"name":            "\"n1\"",
+				"opt_never_unset": "\"nu1\"",
 			},
-		},
+		),
 	}
 
 	got, err := DetectExhaustiveMissingTests(schemaDiff, resourceMap, tests, false)
@@ -1057,65 +883,29 @@ func TestDetectExhaustiveMissingTests_OwnResourceTestsPreferred(t *testing.T) {
 				},
 			},
 		},
-		{
-			Name: "TestAccMyWidget_aardvarkLongName",
-			Steps: []reader.Step{
-				{
-					reader.ResourceBlock: {
-						"google_my_widget": {
-							"primary": {
-								"name":   "\"w-aardvark\"",
-								"fn_opt": "\"v-aardvark\"",
-							},
-						},
-					},
-				},
+		resourceTest("TestAccMyWidget_aardvarkLongName", "google_my_widget",
+			reader.Block{
+				"name":   "\"w-aardvark\"",
+				"fn_opt": "\"v-aardvark\"",
 			},
-		},
-		{
-			Name: "TestAccMyWidget_zeta",
-			Steps: []reader.Step{
-				{
-					reader.ResourceBlock: {
-						"google_my_widget": {
-							"primary": {
-								"name":   "\"w-zeta\"",
-								"fn_opt": "\"v-zeta\"",
-							},
-						},
-					},
-				},
+		),
+		resourceTest("TestAccMyWidget_zeta", "google_my_widget",
+			reader.Block{
+				"name":   "\"w-zeta\"",
+				"fn_opt": "\"v-zeta\"",
 			},
-		},
-		{
-			Name: "TestAccMyWidget_full",
-			Steps: []reader.Step{
-				{
-					reader.ResourceBlock: {
-						"google_my_widget": {
-							"primary": {
-								"name":   "\"w1\"",
-								"fn_opt": "\"v1\"",
-							},
-						},
-					},
-				},
+		),
+		resourceTest("TestAccMyWidget_full", "google_my_widget",
+			reader.Block{
+				"name":   "\"w1\"",
+				"fn_opt": "\"v1\"",
 			},
-		},
-		{
-			Name: "TestAccMyWidget_basic",
-			Steps: []reader.Step{
-				{
-					reader.ResourceBlock: {
-						"google_my_widget": {
-							"primary": {
-								"name": "\"w2\"",
-							},
-						},
-					},
-				},
+		),
+		resourceTest("TestAccMyWidget_basic", "google_my_widget",
+			reader.Block{
+				"name": "\"w2\"",
 			},
-		},
+		),
 	}
 
 	got, err := DetectExhaustiveMissingTests(schemaDiff, nil, tests, false)
@@ -1168,59 +958,32 @@ func TestDetectExhaustiveMissingTests_NullLifecycleUnsetSetChangedUnset(t *testi
 	// Step 3: display_name = "v2" (changed)
 	// Step 4: display_name = null (unset via explicit null)
 	tests := []*reader.Test{
-		{
-			Name: "TestAccExample_nullLifecycle",
-			Steps: []reader.Step{
-				{
-					reader.ResourceBlock: {
-						"google_example_resource": {
-							"primary": {
-								"name":               "\"n1\"",
-								"display_name":       "null",
-								"always_null":        "null",
-								"null_then_set_only": "null",
-							},
-						},
-					},
-				},
-				{
-					reader.ResourceBlock: {
-						"google_example_resource": {
-							"primary": {
-								"name":               "\"n1\"",
-								"display_name":       "\"v1\"",
-								"always_null":        "null",
-								"null_then_set_only": "\"x\"",
-							},
-						},
-					},
-				},
-				{
-					reader.ResourceBlock: {
-						"google_example_resource": {
-							"primary": {
-								"name":               "\"n1\"",
-								"display_name":       "\"v2\"",
-								"always_null":        "null",
-								"null_then_set_only": "\"x\"",
-							},
-						},
-					},
-				},
-				{
-					reader.ResourceBlock: {
-						"google_example_resource": {
-							"primary": {
-								"name":               "\"n1\"",
-								"display_name":       "null",
-								"always_null":        "null",
-								"null_then_set_only": "\"x\"",
-							},
-						},
-					},
-				},
+		resourceTest("TestAccExample_nullLifecycle", "google_example_resource",
+			reader.Block{
+				"name":               "\"n1\"",
+				"display_name":       "null",
+				"always_null":        "null",
+				"null_then_set_only": "null",
 			},
-		},
+			reader.Block{
+				"name":               "\"n1\"",
+				"display_name":       "\"v1\"",
+				"always_null":        "null",
+				"null_then_set_only": "\"x\"",
+			},
+			reader.Block{
+				"name":               "\"n1\"",
+				"display_name":       "\"v2\"",
+				"always_null":        "null",
+				"null_then_set_only": "\"x\"",
+			},
+			reader.Block{
+				"name":               "\"n1\"",
+				"display_name":       "null",
+				"always_null":        "null",
+				"null_then_set_only": "\"x\"",
+			},
+		),
 	}
 
 	got, err := DetectExhaustiveMissingTests(schemaDiff, nil, tests, false)
@@ -1354,45 +1117,24 @@ func TestDetectExhaustiveMissingTests_SingleValueEnum(t *testing.T) {
 	// optional 1-value enums (both plain Optional and Optional+Computed), while
 	// NOT satisfying MODIFY on multi-value enums.
 	tests := []*reader.Test{
-		{
-			Name: "TestAccExample_singleValueEnumLifecycle",
-			Steps: []reader.Step{
-				{
-					reader.ResourceBlock: {
-						"google_example_resource": {
-							"primary": {
-								"required_single_enum": "\"ONLY_MODE\"",
-								"default_single_enum":  "\"ONLY_MODE\"",
-								"forcenew_single_enum": "\"ONLY_MODE\"",
-							},
-						},
-					},
-				},
-				{
-					reader.ResourceBlock: {
-						"google_example_resource": {
-							"primary": {
-								"required_single_enum":          "\"ONLY_MODE\"",
-								"optional_single_enum":          "\"ONLY_MODE\"",
-								"optional_computed_single_enum": "\"ONLY_MODE\"",
-								"multi_enum":                    "\"MODE_A\"",
-								"list_of_single_enum":           "[\"ONLY_MODE\"]",
-							},
-						},
-					},
-				},
-				{
-					reader.ResourceBlock: {
-						"google_example_resource": {
-							"primary": {
-								"required_single_enum":          "\"ONLY_MODE\"",
-								"optional_computed_single_enum": "\"ONLY_MODE\"",
-							},
-						},
-					},
-				},
+		resourceTest("TestAccExample_singleValueEnumLifecycle", "google_example_resource",
+			reader.Block{
+				"required_single_enum": "\"ONLY_MODE\"",
+				"default_single_enum":  "\"ONLY_MODE\"",
+				"forcenew_single_enum": "\"ONLY_MODE\"",
 			},
-		},
+			reader.Block{
+				"required_single_enum":          "\"ONLY_MODE\"",
+				"optional_single_enum":          "\"ONLY_MODE\"",
+				"optional_computed_single_enum": "\"ONLY_MODE\"",
+				"multi_enum":                    "\"MODE_A\"",
+				"list_of_single_enum":           "[\"ONLY_MODE\"]",
+			},
+			reader.Block{
+				"required_single_enum":          "\"ONLY_MODE\"",
+				"optional_computed_single_enum": "\"ONLY_MODE\"",
+			},
+		),
 	}
 
 	gotAfter, err := DetectExhaustiveMissingTests(schemaDiff, nil, tests, false)
@@ -1434,36 +1176,15 @@ func TestDetectExhaustiveTests_IncludeCovered(t *testing.T) {
 	}
 
 	tests := []*reader.Test{
-		{
-			Name: "TestAccExampleCovered_update",
-			Steps: []reader.Step{
-				{
-					reader.ResourceBlock: {
-						"google_example_covered": {
-							"primary": {
-								"description": `"initial"`,
-							},
-						},
-					},
-				},
-				{
-					reader.ResourceBlock: {
-						"google_example_covered": {
-							"primary": {
-								"description": `"updated"`,
-							},
-						},
-					},
-				},
-				{
-					reader.ResourceBlock: {
-						"google_example_covered": {
-							"primary": {},
-						},
-					},
-				},
+		resourceTest("TestAccExampleCovered_update", "google_example_covered",
+			reader.Block{
+				"description": `"initial"`,
 			},
-		},
+			reader.Block{
+				"description": `"updated"`,
+			},
+			reader.Block{},
+		),
 	}
 
 	gotDefault, err := DetectExhaustiveMissingTests(schemaDiff, nil, tests, false)
@@ -1799,43 +1520,22 @@ func TestDetectExhaustiveMissingTests_EmptySingleItemBlock(t *testing.T) {
 		}
 
 		tests := []*reader.Test{
-			{
-				Name: "TestAccExample_emptyBlockBoundaries",
-				Steps: []reader.Step{
-					{
-						reader.ResourceBlock: {
-							"google_example_resource": {
-								"primary": {
-									"required_empty_block": "{}",
-								},
-							},
-						},
-					},
-					{
-						reader.ResourceBlock: {
-							"google_example_resource": {
-								"primary": {
-									"required_empty_block":      "{}",
-									"opt_computed_empty_block":  "{}",
-									"computed_only_empty_block": "{}",
-									"unlimited_empty_block":     "{}",
-									"non_empty_block.opt_child": `"v1"`,
-								},
-							},
-						},
-					},
-					{
-						reader.ResourceBlock: {
-							"google_example_resource": {
-								"primary": {
-									"required_empty_block":     "{}",
-									"opt_computed_empty_block": "{}",
-								},
-							},
-						},
-					},
+			resourceTest("TestAccExample_emptyBlockBoundaries", "google_example_resource",
+				reader.Block{
+					"required_empty_block": "{}",
 				},
-			},
+				reader.Block{
+					"required_empty_block":      "{}",
+					"opt_computed_empty_block":  "{}",
+					"computed_only_empty_block": "{}",
+					"unlimited_empty_block":     "{}",
+					"non_empty_block.opt_child": `"v1"`,
+				},
+				reader.Block{
+					"required_empty_block":     "{}",
+					"opt_computed_empty_block": "{}",
+				},
+			),
 		}
 
 		got, err := DetectExhaustiveMissingTests(schemaDiff, nil, tests, false)
@@ -1865,7 +1565,7 @@ func TestDetectExhaustiveMissingTests_EmptySingleItemBlock(t *testing.T) {
 	})
 }
 
-func boolTest(name, res string, steps ...reader.Block) *reader.Test {
+func resourceTest(name, res string, steps ...reader.Block) *reader.Test {
 	out := make([]reader.Step, len(steps))
 	for i, blk := range steps {
 		out[i] = reader.Step{reader.ResourceBlock: {res: {"primary": blk}}}
@@ -1900,7 +1600,7 @@ func TestDetectExhaustiveMissingTests_BoolSetAndModify(t *testing.T) {
 				steps[i]["flag"] = v
 			}
 		}
-		return boolTest(name, res, steps...)
+		return resourceTest(name, res, steps...)
 	}
 	missingBothDirs := TransitionResult{Status: StatusMissing, MissingDetail: "missing true -> false, false -> true"}
 
@@ -2028,7 +1728,7 @@ func TestDetectExhaustiveMissingTests_BoolForceNewAndImmutability(t *testing.T) 
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sd := diff.SchemaDiff{tc.res: {Fields: map[string]diff.FieldDiff{"flag": {New: tc.field}}}}
-			tests := []*reader.Test{boolTest("T_omit", tc.res, reader.Block{}), boolTest("T_first", tc.res, reader.Block{"flag": tc.firstVal})}
+			tests := []*reader.Test{resourceTest("T_omit", tc.res, reader.Block{}), resourceTest("T_first", tc.res, reader.Block{"flag": tc.firstVal})}
 			got, err := DetectExhaustiveMissingTests(sd, tc.rm, tests, false)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
@@ -2038,7 +1738,7 @@ func TestDetectExhaustiveMissingTests_BoolForceNewAndImmutability(t *testing.T) 
 				st.Modify.ExemptCode != tc.wantExempt || st.Unset.Status != StatusCovered {
 				t.Errorf("flag = %+v, want SET(%s), MODIFY exempt(%s), UNSET covered", st, tc.wantMissing, tc.wantExempt)
 			}
-			got, err = DetectExhaustiveMissingTests(sd, tc.rm, append(tests, boolTest("T_second", tc.res, reader.Block{"flag": tc.secondVal})), false)
+			got, err = DetectExhaustiveMissingTests(sd, tc.rm, append(tests, resourceTest("T_second", tc.res, reader.Block{"flag": tc.secondVal})), false)
 			if err != nil || len(got) != 0 {
 				t.Fatalf("with second state: err=%v, incomplete=%s", err, FormatExhaustiveMarkdown(got))
 			}
@@ -2060,9 +1760,9 @@ func TestDetectExhaustiveMissingTests_BoolForceNewAndImmutability(t *testing.T) 
 			Fields: map[string]diff.FieldDiff{"fn_block.flag": {New: child}},
 		}}
 		tests := []*reader.Test{
-			boolTest("T_omit", res, reader.Block{"fn_block.name": `"a"`}),
-			boolTest("T_true", res, reader.Block{"fn_block.name": `"a"`, "fn_block.flag": "true"}),
-			boolTest("T_false", res, reader.Block{"fn_block.name": `"a"`, "fn_block.flag": "false"}),
+			resourceTest("T_omit", res, reader.Block{"fn_block.name": `"a"`}),
+			resourceTest("T_true", res, reader.Block{"fn_block.name": `"a"`, "fn_block.flag": "true"}),
+			resourceTest("T_false", res, reader.Block{"fn_block.name": `"a"`, "fn_block.flag": "false"}),
 		}
 		got, err := DetectExhaustiveMissingTests(sd, nil, tests, false)
 		if err != nil {
