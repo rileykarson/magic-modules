@@ -5,7 +5,7 @@ go 1.26.0
 require (
 	github.com/google/go-github/v68 v68.0.0
 	github.com/spf13/cobra v1.8.1
-	go.yaml.in/yaml/v3 v3.0.6
+	go.yaml.in/yaml/v4 v4.0.0
 	golang.org/x/oauth2 v0.36.0
 )
 

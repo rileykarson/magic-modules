@@ -11,7 +11,7 @@ import (
 	_ "embed"
 
 	"github.com/google/go-github/v68/github"
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 )
 
 var sectionRegexp = regexp.MustCompile(`#+ ((New or )?Affected|Related) Resource\(s\)[^#]+`)
