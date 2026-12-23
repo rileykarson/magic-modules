@@ -11,6 +11,7 @@ func TestExactVersionBetaRule(t *testing.T) {
 		file      ChangedFile
 		wantCount int
 		wantLines []int
+		wantErr   bool
 	}{
 		{
 			name: "flags newly added exact_version beta",
@@ -130,11 +131,53 @@ properties:
 			},
 			wantCount: 0,
 		},
+		{
+			name: "flags exact_version beta across multiple YAML documents",
+			file: ChangedFile{
+				Path: "mmv1/products/example/Multi.yaml",
+				After: []byte(`---
+name: First
+properties:
+  - name: ok
+    type: String
+---
+name: Second
+properties:
+  - name: bad
+    type: String
+    exact_version: beta
+`),
+			},
+			wantCount: 1,
+			wantLines: []int{11},
+		},
+		{
+			name: "ignores comment-only YAML",
+			file: ChangedFile{
+				Path:  "mmv1/products/example/Comments.yaml",
+				After: []byte("# license header only\n"),
+			},
+			wantCount: 0,
+		},
+		{
+			name: "returns error on invalid YAML",
+			file: ChangedFile{
+				Path:  "mmv1/products/example/Broken.yaml",
+				After: []byte("name: [unterminated\n"),
+			},
+			wantErr: true,
+		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			findings, err := checkExactVersionBeta([]ChangedFile{tc.file})
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("checkExactVersionBeta() expected error, got nil (findings: %+v)", findings)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatalf("checkExactVersionBeta() unexpected error: %v", err)
 			}

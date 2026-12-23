@@ -222,6 +222,51 @@ properties:
 			},
 		},
 		{
+			name: "flags anchors and aliases in subsequent YAML documents",
+			files: []ChangedFile{
+				{
+					Path: "mmv1/products/foo/Multi.yaml",
+					After: []byte(`---
+name: First
+---
+name: Second
+properties:
+  - name: a
+    exactly_one_of: &vals
+      - a
+      - b
+  - name: b
+    exactly_one_of: *vals
+`),
+				},
+			},
+			wantFindings: []Finding{
+				{
+					Rule:    "yaml-anchor",
+					File:    "mmv1/products/foo/Multi.yaml",
+					LineNum: 7,
+					Line:    "    exactly_one_of: &vals",
+					Message: "YAML anchor `&vals` is not allowed in MMv1 product YAML; inline the value instead",
+				},
+				{
+					Rule:    "yaml-anchor",
+					File:    "mmv1/products/foo/Multi.yaml",
+					LineNum: 11,
+					Line:    "    exactly_one_of: *vals",
+					Message: "YAML alias `*vals` is not allowed in MMv1 product YAML; inline the value instead",
+				},
+			},
+		},
+		{
+			name: "comment-only YAML passes",
+			files: []ChangedFile{
+				{
+					Path:  "mmv1/products/foo/Comments.yaml",
+					After: []byte("# license header only\n"),
+				},
+			},
+		},
+		{
 			name: "invalid YAML returns an error",
 			files: []ChangedFile{
 				{

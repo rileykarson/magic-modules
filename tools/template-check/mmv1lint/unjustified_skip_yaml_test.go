@@ -301,6 +301,35 @@ samples:
 			},
 		},
 		{
+			name: "checks subsequent documents in multi-document YAML and ignores comment-only YAML",
+			files: []ChangedFile{
+				{
+					Path: "mmv1/products/foo/Multi.yaml",
+					After: []byte(`---
+name: First
+---
+name: Second
+samples:
+  - name: 'bar_second_doc'
+    skip_vcr: true
+`),
+				},
+				{
+					Path:  "mmv1/products/foo/Comments.yaml",
+					After: []byte("# comment only\n"),
+				},
+			},
+			wantFindings: []Finding{
+				{
+					Rule:    "unjustified-skip",
+					File:    "mmv1/products/foo/Multi.yaml",
+					LineNum: 7,
+					Line:    "    skip_vcr: true",
+					Message: "`skip_vcr: true` requires an adjacent `#` comment justifying the API/test constraint",
+				},
+			},
+		},
+		{
 			name: "invalid YAML returns parse error",
 			files: []ChangedFile{
 				{

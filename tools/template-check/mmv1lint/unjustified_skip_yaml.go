@@ -94,12 +94,14 @@ func yamlSkipMessage(flag string) string {
 }
 
 func parseYAMLSkipEntries(data []byte) ([]yamlSkipEntry, error) {
-	var doc yaml.Node
-	if err := yaml.Unmarshal(data, &doc); err != nil {
+	var docs []yaml.Node
+	if err := yaml.Load(data, &docs, yaml.WithAllDocuments()); err != nil {
 		return nil, err
 	}
 	var entries []yamlSkipEntry
-	walkYAMLSkips(&doc, "", nil, &entries)
+	for i := range docs {
+		walkYAMLSkips(&docs[i], "", nil, &entries)
+	}
 	return entries, nil
 }
 

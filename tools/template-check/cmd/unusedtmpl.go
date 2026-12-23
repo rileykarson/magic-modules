@@ -218,7 +218,7 @@ func findTmpls(yamlFiles []string) (map[string]bool, error) {
 				continue
 			}
 			var m map[string]any
-			if err := yaml.Unmarshal(b, &m); err == nil {
+			if err := yaml.Load(b, &m); err == nil {
 				for keyStr, v := range m {
 					if keyStr == "name" {
 						if nameStr, ok := v.(string); ok {
@@ -236,8 +236,8 @@ func findTmpls(yamlFiles []string) (map[string]bool, error) {
 			return nil, err
 		}
 		var m map[string]any
-		if err := yaml.Unmarshal(b, &m); err != nil {
-			return nil, fmt.Errorf("failed to unmarshal yaml file %s: %s", yamlFile, err)
+		if err := yaml.Load(b, &m); err != nil {
+			return nil, fmt.Errorf("failed to load yaml file %s: %w", yamlFile, err)
 		}
 
 		var resName string
@@ -300,8 +300,8 @@ func findExamples(yamlFiles []string) (map[string]bool, error) {
 		}
 
 		var r resourceYaml
-		if err := yaml.Unmarshal(b, &r); err != nil {
-			return nil, fmt.Errorf("failed to unmarshal yaml file for examples%s: %s", yamlFile, err)
+		if err := yaml.Load(b, &r); err != nil {
+			return nil, fmt.Errorf("failed to load yaml file for examples %s: %w", yamlFile, err)
 		}
 		for _, v := range r.Examples {
 			allExamples[v.Name] = true
@@ -321,8 +321,8 @@ func findSamples(yamlFiles []string) (map[string]bool, error) {
 		}
 
 		var r resourceYaml
-		if err := yaml.Unmarshal(b, &r); err != nil {
-			return nil, fmt.Errorf("failed to unmarshal yaml file for samples %s: %s", yamlFile, err)
+		if err := yaml.Load(b, &r); err != nil {
+			return nil, fmt.Errorf("failed to load yaml file for samples %s: %w", yamlFile, err)
 		}
 		packageName := filepath.Base(filepath.Dir(yamlFile))
 		for _, sample := range r.Samples {

@@ -196,6 +196,36 @@ parameters:
 			},
 		},
 		{
+			name: "checks subsequent documents in multi-document YAML and ignores comment-only YAML",
+			files: []ChangedFile{
+				{
+					Path: "mmv1/products/foo/Multi.yaml",
+					After: []byte(`---
+name: First
+---
+name: Second
+properties:
+  - name: state
+    enum_values:
+      - 'STATE_UNSPECIFIED'
+`),
+				},
+				{
+					Path:  "mmv1/products/foo/Comments.yaml",
+					After: []byte("# comment only\n"),
+				},
+			},
+			wantFindings: []Finding{
+				{
+					Rule:    "unspecified-enum",
+					File:    "mmv1/products/foo/Multi.yaml",
+					LineNum: 8,
+					Line:    "      - 'STATE_UNSPECIFIED'",
+					Message: "omit `STATE_UNSPECIFIED` from `enum_values`",
+				},
+			},
+		},
+		{
 			name: "invalid YAML returns an error",
 			files: []ChangedFile{
 				{

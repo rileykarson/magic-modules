@@ -2,9 +2,7 @@ package mmv1lint
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
-	"io"
 	"strings"
 
 	"go.yaml.in/yaml/v4"
@@ -82,18 +80,13 @@ func checkExactVersionBeta(files []ChangedFile) ([]Finding, error) {
 }
 
 func parseExactVersionBeta(data []byte) ([]exactVersionBetaEntry, error) {
-	dec := yaml.NewDecoder(bytes.NewReader(data))
+	var docs []yaml.Node
+	if err := yaml.Load(data, &docs, yaml.WithAllDocuments()); err != nil {
+		return nil, err
+	}
 	var entries []exactVersionBetaEntry
-	for {
-		var doc yaml.Node
-		err := dec.Decode(&doc)
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, err
-		}
-		walkExactVersionBeta(&doc, "", &entries)
+	for i := range docs {
+		walkExactVersionBeta(&docs[i], "", &entries)
 	}
 	return entries, nil
 }

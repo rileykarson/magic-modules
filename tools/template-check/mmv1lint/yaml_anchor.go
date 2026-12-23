@@ -2,9 +2,7 @@ package mmv1lint
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
-	"io"
 	"strings"
 
 	"go.yaml.in/yaml/v4"
@@ -104,18 +102,13 @@ func isProductYAMLPath(path string) bool {
 }
 
 func parseYAMLAnchors(data []byte) ([]yamlAnchorEntry, error) {
-	dec := yaml.NewDecoder(bytes.NewReader(data))
+	var docs []yaml.Node
+	if err := yaml.Load(data, &docs, yaml.WithAllDocuments()); err != nil {
+		return nil, err
+	}
 	var entries []yamlAnchorEntry
-	for {
-		var doc yaml.Node
-		err := dec.Decode(&doc)
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, err
-		}
-		walkYAMLAnchors(&doc, "", &entries)
+	for i := range docs {
+		walkYAMLAnchors(&docs[i], "", &entries)
 	}
 	return entries, nil
 }

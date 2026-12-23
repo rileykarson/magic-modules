@@ -342,6 +342,32 @@ properties:
 			},
 		},
 		{
+			name: "checks subsequent documents in multi-document YAML and ignores comment-only YAML",
+			files: []ChangedFile{
+				{
+					Path: "mmv1/products/foo/Multi.yaml",
+					After: []byte(`---
+name: First
+properties:
+  - name: ok
+    description: "Clean description."
+---
+name: Second
+properties:
+  - name: bad
+    description: "Optional. Redundant in second document."
+`),
+				},
+				{
+					Path:  "mmv1/products/foo/Comments.yaml",
+					After: []byte("# comment only\n"),
+				},
+			},
+			wantFindings: []Finding{
+				{Rule: "redundant-behavior-prefix", File: "mmv1/products/foo/Multi.yaml", LineNum: 10, Line: `    description: "Optional. Redundant in second document."`, Message: wantPrefixMsg("Optional.")},
+			},
+		},
+		{
 			name: "invalid YAML returns an error",
 			files: []ChangedFile{
 				{

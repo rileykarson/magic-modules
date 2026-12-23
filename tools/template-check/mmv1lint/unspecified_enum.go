@@ -86,12 +86,14 @@ func checkUnspecifiedEnum(files []ChangedFile) ([]Finding, error) {
 }
 
 func parseUnspecifiedEnums(data []byte) ([]unspecifiedEnumEntry, error) {
-	var doc yaml.Node
-	if err := yaml.Unmarshal(data, &doc); err != nil {
+	var docs []yaml.Node
+	if err := yaml.Load(data, &docs, yaml.WithAllDocuments()); err != nil {
 		return nil, err
 	}
 	var entries []unspecifiedEnumEntry
-	walkYAMLNode(&doc, "", &entries)
+	for i := range docs {
+		walkYAMLNode(&docs[i], "", &entries)
+	}
 	return entries, nil
 }
 

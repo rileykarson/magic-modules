@@ -110,12 +110,14 @@ func checkRedundantBehaviorPrefix(files []ChangedFile) ([]Finding, error) {
 }
 
 func parseBehaviorPrefixEntries(data []byte, lines []string) ([]behaviorPrefixEntry, error) {
-	var doc yaml.Node
-	if err := yaml.Unmarshal(data, &doc); err != nil {
+	var docs []yaml.Node
+	if err := yaml.Load(data, &docs, yaml.WithAllDocuments()); err != nil {
 		return nil, err
 	}
 	var entries []behaviorPrefixEntry
-	walkFieldDescriptions(&doc, "", false, lines, &entries)
+	for i := range docs {
+		walkFieldDescriptions(&docs[i], "", false, lines, &entries)
+	}
 	return entries, nil
 }
 
