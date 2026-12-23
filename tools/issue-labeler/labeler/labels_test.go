@@ -1,12 +1,15 @@
 package labeler
 
 import (
+	"errors"
 	"reflect"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/go-github/v68/github"
+	"go.yaml.in/yaml/v4"
 )
 
 func TestExtractAffectedResources(t *testing.T) {
@@ -71,10 +74,13 @@ func TestExtractAffectedResources(t *testing.T) {
 
 func TestEnrolledTeamsData(t *testing.T) {
 	// Smoke test to make sure enrolled teams data can be converted to a regex -> label map
-	_, err := BuildRegexLabels(EnrolledTeamsYaml)
+	regexpLabels, err := BuildRegexLabels(EnrolledTeamsYaml)
 	if err != nil {
 		t.Logf("Error converting enrolled_teams.yml to regexpLabels: %s", err)
 		t.FailNow()
+	}
+	if len(regexpLabels) == 0 {
+		t.Fatal("expected non-empty regexpLabels from enrolled_teams.yml")
 	}
 }
 
@@ -137,6 +143,123 @@ service/service1:
 			}
 			if !reflect.DeepEqual(regexpLabels, tc.expectedRegexpLabels) {
 				t.Errorf("want %v; got %v", tc.expectedRegexpLabels, regexpLabels)
+			}
+		})
+	}
+}
+
+func TestBuildRegexLabelsErrors(t *testing.T) {
+	cases := map[string]struct {
+		yaml           []byte
+		wantLoadErrors bool
+		wantLoadError  bool
+		wantErrSubstr  string
+	}{
+		"unknown field rejected": {
+			yaml: []byte(`
+service/service1:
+  team: service1-team
+  unknown_field: typo
+  resources:
+    - google_service1_resource1
+`),
+			wantLoadErrors: true,
+			wantErrSubstr:  "unknown_field",
+		},
+		"duplicate top-level label key rejected": {
+			yaml: []byte(`
+service/service1:
+  resources:
+    - google_service1_resource1
+service/service1:
+  resources:
+    - google_service1_resource2
+`),
+			wantLoadErrors: true,
+			wantErrSubstr:  "already defined",
+		},
+		"duplicate nested field key rejected": {
+			yaml: []byte(`
+service/service1:
+  resources:
+    - google_service1_resource1
+  resources:
+    - google_service1_resource2
+`),
+			wantLoadErrors: true,
+			wantErrSubstr:  "already defined",
+		},
+		"multi-document yaml rejected": {
+			yaml: []byte(`
+service/service1:
+  resources:
+    - google_service1_resource1
+---
+service/service2:
+  resources:
+    - google_service2_resource1
+`),
+			wantLoadErrors: true,
+			wantErrSubstr:  "expected single document",
+		},
+		"yaml alias rejected": {
+			yaml: []byte(`
+service/service1:
+  resources: &shared
+    - google_service1_resource1
+service/service2:
+  resources: *shared
+`),
+			wantLoadError: true,
+			wantErrSubstr: "alias",
+		},
+		"yaml merge key in entry rejected": {
+			yaml: []byte(`
+service/service1:
+  <<:
+    team: service1-team
+  resources:
+    - google_service1_resource1
+`),
+			wantLoadErrors: true,
+			wantErrSubstr:  "field << not found",
+		},
+		"explicit merge tag rejected": {
+			yaml: []byte(`
+!!merge "<<":
+  team: service1-team
+`),
+			wantLoadError: true,
+			wantErrSubstr: "merge-key",
+		},
+		"invalid yaml syntax rejected": {
+			yaml:          []byte("service/service1:\n  resources: [unterminated\n"),
+			wantLoadError: true,
+		},
+	}
+
+	for tn, tc := range cases {
+		tc := tc
+		t.Run(tn, func(t *testing.T) {
+			t.Parallel()
+			_, err := BuildRegexLabels(tc.yaml)
+			if err == nil {
+				t.Fatalf("BuildRegexLabels() expected error, got nil")
+			}
+			if tc.wantLoadErrors {
+				var loadErrs *yaml.LoadErrors
+				if !errors.As(err, &loadErrs) {
+					t.Errorf("expected *yaml.LoadErrors via errors.As, got %T: %v", err, err)
+				}
+			}
+			if tc.wantLoadError {
+				var loadErr *yaml.LoadError
+				if !errors.As(err, &loadErr) {
+					t.Errorf("expected *yaml.LoadError via errors.As, got %T: %v", err, err)
+				}
+			}
+			if tc.wantErrSubstr != "" && !strings.Contains(err.Error(), tc.wantErrSubstr) {
+				t.Errorf("expected error containing %q, got %v", tc.wantErrSubstr, err)
 			}
 		})
 	}

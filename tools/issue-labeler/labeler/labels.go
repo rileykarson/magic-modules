@@ -1,6 +1,7 @@
 package labeler
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"log"
@@ -12,6 +13,8 @@ import (
 
 	"github.com/google/go-github/v68/github"
 	"go.yaml.in/yaml/v4"
+	"go.yaml.in/yaml/v4/plugin/aliasdata"
+	"go.yaml.in/yaml/v4/plugin/mergekey"
 )
 
 var sectionRegexp = regexp.MustCompile(`#+ ((New or )?Affected|Related) Resource\(s\)[^#]+`)
@@ -41,10 +44,26 @@ type LabelChange struct {
 }
 
 func BuildRegexLabels(teamsYaml []byte) ([]RegexpLabel, error) {
-	enrolledTeams := make(map[string]LabelData)
 	regexpLabels := []RegexpLabel{}
-	if err := yaml.Unmarshal(teamsYaml, &enrolledTeams); err != nil {
-		return regexpLabels, fmt.Errorf("unmarshalling enrolled teams yaml: %w", err)
+	if len(bytes.TrimSpace(teamsYaml)) == 0 {
+		return regexpLabels, nil
+	}
+
+	noAliases, err := aliasdata.New(aliasdata.WithDisable(true))
+	if err != nil {
+		return regexpLabels, fmt.Errorf("configuring alias-data plugin: %w", err)
+	}
+	noMerges := mergekey.New(mergekey.WithDisable(true))
+
+	enrolledTeams := make(map[string]LabelData)
+	if err := yaml.Load(
+		teamsYaml,
+		&enrolledTeams,
+		yaml.WithKnownFields(),
+		yaml.WithUniqueKeys(),
+		yaml.WithPlugin(noAliases, noMerges),
+	); err != nil {
+		return regexpLabels, fmt.Errorf("loading enrolled teams yaml: %w", err)
 	}
 
 	for label, data := range enrolledTeams {
