@@ -6,12 +6,15 @@ go_library(
         "custom_errors.go",
         "file_ops.go",
         "loader.go",
+        "schema_versions.go",
     ],
     importpath = "github.com/GoogleCloudPlatform/magic-modules/mmv1/loader",
     visibility = ["//visibility:public"],
     deps = [
         "//mmv1/api",
+        "//mmv1/api/product",
         "//mmv1/api/resource",
+        "//mmv1/api/schemaversion",
         "//mmv1/api/utils",
         "//mmv1/google",
     ],
@@ -19,9 +22,16 @@ go_library(
 
 go_test(
     name = "loader_test",
-    srcs = ["loader_test.go"],
+    srcs = [
+        "loader_test.go",
+        "schema_versions_test.go",
+    ],
     deps = [
         ":loader",
+        "//mmv1/api",
+        "//mmv1/api/product",
+        "//mmv1/api/resource",
+        "//mmv1/api/schemaversion",
         "//mmv1/google",
     ],
 )

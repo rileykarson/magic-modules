@@ -15,18 +15,21 @@ import (
 
 	"github.com/GoogleCloudPlatform/magic-modules/mmv1/api"
 	apiresource "github.com/GoogleCloudPlatform/magic-modules/mmv1/api/resource"
+	"github.com/GoogleCloudPlatform/magic-modules/mmv1/api/schemaversion"
 	"github.com/GoogleCloudPlatform/magic-modules/mmv1/api/utils"
 	"github.com/GoogleCloudPlatform/magic-modules/mmv1/google"
 )
 
 type Loader struct {
 	// baseDirectory points to mmv1 root, if cwd can be empty as relative paths are used
-	baseDirectory     string
-	overrideDirectory string
-	compilerTarget    string
-	Products          map[string]*api.Product
-	version           string
-	sysfs             google.ReadDirReadFileFS
+	baseDirectory       string
+	overrideDirectory   string
+	compilerTarget      string
+	Products            map[string]*api.Product
+	catalogOnlyProducts map[string]*api.Product
+	SchemaCatalog       *schemaversion.Catalog
+	version             string
+	sysfs               google.ReadDirReadFileFS
 }
 
 type Config struct {
@@ -186,11 +189,13 @@ func (l *Loader) batchLoadProducts(productNames []string) map[string]*api.Produc
 
 	// Collect results as they complete
 	loadFailureCount := 0
+	var outOfVersionProducts []string
 	for result := range productChan {
 		if result.err != nil {
 			// Check if the error is the specific "version not found" error
 			var versionErr *ErrProductVersionNotFound
 			if errors.As(result.err, &versionErr) {
+				outOfVersionProducts = append(outOfVersionProducts, result.name)
 				continue
 			}
 
@@ -202,6 +207,15 @@ func (l *Loader) batchLoadProducts(productNames []string) map[string]*api.Produc
 	}
 	if loadFailureCount > 0 {
 		log.Fatalf("Failed to load %d products", loadFailureCount)
+	}
+
+	if len(outOfVersionProducts) > 0 {
+		l.catalogOnlyProducts = make(map[string]*api.Product, len(outOfVersionProducts))
+		for _, name := range outOfVersionProducts {
+			if p, err := l.loadProductMetadataOnly(name); err == nil {
+				l.catalogOnlyProducts[name] = p
+			}
+		}
 	}
 
 	return products

@@ -1,0 +1,91 @@
+name: check-handwritten-beta-manifest
+
+permissions: {}
+
+on:
+  push:
+    branches:
+      - main
+      - 'FEATURE-BRANCH-*'
+    paths:
+      - 'mmv1/api/schemaversion/**'
+      - 'mmv1/products/**'
+      - 'mmv1/third_party/terraform/**'
+      - 'tools/diff-processor/**'
+      - '.github/workflows/check-handwritten-beta-manifest.yml'
+  merge_group:
+    types: [checks_requested]
+  pull_request:
+    paths:
+      - 'mmv1/api/schemaversion/**'
+      - 'mmv1/products/**'
+      - 'mmv1/third_party/terraform/**'
+      - 'tools/diff-processor/**'
+      - '.github/workflows/check-handwritten-beta-manifest.yml'
+
+concurrency:
+  group: >-
+    ${{
+      github.event_name == 'merge_group' && format('hw-beta-manifest-merge-group-{0}', github.event.merge_group.head_ref) ||
+      github.event_name == 'pull_request' && format('hw-beta-manifest-pr-{0}', github.event.pull_request.number) ||
+      format('hw-beta-manifest-push-{0}', github.ref)
+    }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+
+jobs:
+  check-manifest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      RUNNER_IMAGE: ubuntu-24.04
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        id: setup-go
+        uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.26.10'
+          cache: false
+
+      - name: Restore Go module cache
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        if: github.event_name != 'push'
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ env.RUNNER_IMAGE }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-hw-beta-manifest--mod-${{ hashFiles('mmv1/go.sum', 'mmv1/third_party/terraform/go.mod', 'mmv1/third_party/terraform/go.sum', 'tools/diff-processor/go.sum') }}
+          restore-keys: |
+            ${{ env.RUNNER_IMAGE }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-hw-beta-manifest--mod-
+
+      - name: Cache Go module cache on push
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        if: github.event_name == 'push'
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ env.RUNNER_IMAGE }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-hw-beta-manifest--mod-${{ hashFiles('mmv1/go.sum', 'mmv1/third_party/terraform/go.mod', 'mmv1/third_party/terraform/go.sum', 'tools/diff-processor/go.sum') }}
+
+      - name: Generate terraform-provider-google
+        id: generate-ga
+        uses: ./.github/actions/generate-downstream
+        with:
+          repo: 'terraform-provider-google'
+
+      - name: Generate terraform-provider-google-beta
+        id: generate-beta
+        uses: ./.github/actions/generate-downstream
+        with:
+          repo: 'terraform-provider-google-beta'
+
+      - name: Build diff-processor (GA vs Beta) and verify handwritten beta manifest
+        run: |
+          make -C tools/diff-processor build-ga-beta \
+            GA_PATH="${{ steps.generate-ga.outputs.output_path }}" \
+            BETA_PATH="${{ steps.generate-beta.outputs.output_path }}"
+          cd tools/diff-processor
+          ./bin/diff-processor handwritten-beta-manifest --check

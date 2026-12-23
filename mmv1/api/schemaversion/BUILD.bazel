@@ -1,0 +1,29 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "schemaversion",
+    srcs = [
+        "catalog.go",
+        "hcl.go",
+        "manifest.go",
+    ],
+    embedsrcs = ["handwritten_beta_schemas.yaml"],
+    importpath = "github.com/GoogleCloudPlatform/magic-modules/mmv1/api/schemaversion",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//mmv1/api/product",
+        "@com_github_hashicorp_hcl_v2//:hcl",
+        "@com_github_hashicorp_hcl_v2//hclparse",
+        "@com_github_hashicorp_hcl_v2//hclsyntax",
+        "@in_gopkg_yaml_v3//:yaml_v3",
+    ],
+)
+
+go_test(
+    name = "schemaversion_test",
+    srcs = ["schemaversion_test.go"],
+    embed = [":schemaversion"],
+    deps = [
+        "@com_github_google_go_cmp//cmp",
+    ],
+)
