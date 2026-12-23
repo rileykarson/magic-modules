@@ -54,27 +54,64 @@ func (nodePoolCache *nodePoolCache) refreshIfNeeded(d *schema.ResourceData, conf
 	nodePoolCache.mutex.Lock()
 	defer nodePoolCache.mutex.Unlock()
 
+	if nodePoolInfo == nil {
+		return fmt.Errorf("nodePoolInfo cannot be nil")
+	}
+
 	if !nodePoolCache.needsRefresh(nodePoolInfo.fullyQualifiedName(name)) {
 		return nil
 	}
 
+	if config == nil {
+		return fmt.Errorf("Error reading NodePools from cluster %q: config is nil", nodePoolInfo.cluster)
+	}
+
+	client := NewClient(config, userAgent)
+	if client == nil {
+		return fmt.Errorf("Error creating container client for cluster %q", nodePoolInfo.cluster)
+	}
+
 	parent := fmt.Sprintf("projects/%s/locations/%s/clusters/%s", nodePoolInfo.project, nodePoolInfo.location, nodePoolInfo.cluster)
-	clusterNodePoolsListCall := NewClient(config, userAgent).Projects.Locations.Clusters.NodePools.List(parent)
-	if config.UserProjectOverride {
+	clusterNodePoolsListCall := client.Projects.Locations.Clusters.NodePools.List(parent)
+	if config.UserProjectOverride && nodePoolInfo.project != "" {
 		clusterNodePoolsListCall.Header().Add("X-Goog-User-Project", nodePoolInfo.project)
 	}
 	listNodePoolsResponse, err := clusterNodePoolsListCall.Do()
 	if err != nil {
+		if transport_tpg.IsGoogleApiErrorWithCode(err, 404) {
+			// Prune all cached pools for this cluster before returning so
+			// subsequent Exists/Read lookups do not serve stale entries.
+			clusterPrefix := nodePoolInfo.fullyQualifiedName("")
+			for key := range nodePoolCache.nodePools {
+				if strings.HasPrefix(key, clusterPrefix) {
+					delete(nodePoolCache.nodePools, key)
+				}
+			}
+			if d == nil {
+				log.Printf("[WARN] Removing NodePools from cluster %q because it's gone", nodePoolInfo.cluster)
+				return nil
+			}
+		}
 		return transport_tpg.HandleNotFoundError(err, d, fmt.Sprintf("NodePools from cluster %q", nodePoolInfo.cluster))
 	}
 
 	updateTime := time.Now()
-	listed := make(map[string]bool, len(listNodePoolsResponse.NodePools))
-	for _, nodePool := range listNodePoolsResponse.NodePools {
+	var nodePools []*container.NodePool
+	if listNodePoolsResponse != nil {
+		nodePools = listNodePoolsResponse.NodePools
+	}
+	if nodePoolCache.nodePools == nil {
+		nodePoolCache.nodePools = make(map[string]*nodePoolWithUpdateTime, len(nodePools))
+	}
+	listed := make(map[string]bool, len(nodePools))
+	for _, nodePool := range nodePools {
+		if nodePool == nil {
+			continue
+		}
 		key := nodePoolInfo.fullyQualifiedName(nodePool.Name)
 		listed[key] = true
 		nodePoolCache.nodePools[key] = &nodePoolWithUpdateTime{
-			nodePool:  nodePool,
+			nodePool:   nodePool,
 			updateTime: updateTime,
 		}
 	}
