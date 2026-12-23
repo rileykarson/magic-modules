@@ -168,10 +168,8 @@ samples:
           - 'deletion_policy'
   - name: 'vertex_ai_reasoning_engine_context_spec'
     primary_resource_id: 'reasoning_engine'
-    min_version: beta
     steps:
       - name: 'vertex_ai_reasoning_engine_context_spec'
-        min_version: beta
         resource_id_vars:
           name: 're-ctx-spec'
         ignore_read_extra:
@@ -186,10 +184,8 @@ samples:
           - 'deletion_policy'
   - name: 'vertex_ai_reasoning_engine_traffic_config'
     primary_resource_id: 'reasoning_engine'
-    min_version: beta
     steps:
       - name: 'vertex_ai_reasoning_engine_traffic_config'
-        min_version: beta
         resource_id_vars:
           name: 're-traffic-cfg'
         ignore_read_extra:
@@ -262,14 +258,12 @@ samples:
       - name: 'vertex_ai_reasoning_engine_keep_alive_probe_unset'
   - name: 'vertex_ai_reasoning_engine_api_parity'
     primary_resource_id: 'primary'
-    min_version: beta
     exclude_basic_doc: true
     bootstrap_iam:
       - member: "serviceAccount:service-{project_number}@gcp-sa-aiplatform.iam.gserviceaccount.com"
         role: "roles/cloudbuild.workerPoolUser"
     steps:
       - name: 'vertex_ai_reasoning_engine_api_parity'
-        min_version: beta
         exclude_import_test: true # handwritten test omits import due to lifecycle.ignore_changes on agent_card and context_spec
         resource_id_vars:
           pool_name: 'pool'

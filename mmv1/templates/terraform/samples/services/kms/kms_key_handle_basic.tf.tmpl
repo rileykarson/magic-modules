@@ -1,6 +1,5 @@
 # Create Folder in GCP Organization
 resource "google_folder" "autokms_folder" {
-  provider     = google-beta
   display_name = "{{index $.ResourceIdVars "folder_name"}}"
   parent       = "organizations/{{index $.TestEnvVars "org_id"}}"
   deletion_protection = false
@@ -8,7 +7,6 @@ resource "google_folder" "autokms_folder" {
 
 # Create the key project
 resource "google_project" "key_project" {
-  provider        = google-beta
   project_id      = "{{index $.ResourceIdVars "key_project_name"}}"
   name            = "{{index $.ResourceIdVars "key_project_name"}}"
   folder_id       = google_folder.autokms_folder.folder_id
@@ -19,7 +17,6 @@ resource "google_project" "key_project" {
 
 # Create the resource project
 resource "google_project" "resource_project" {
-  provider        = google-beta
   project_id      = "{{index $.ResourceIdVars "resource_project_name"}}"
   name            = "{{index $.ResourceIdVars "resource_project_name"}}"
   folder_id       = google_folder.autokms_folder.folder_id
@@ -30,7 +27,6 @@ resource "google_project" "resource_project" {
 
 # Enable the Cloud KMS API
 resource "google_project_service" "kms_api_service" {
-  provider                   = google-beta
   service                    = "cloudkms.googleapis.com"
   project                    = google_project.key_project.project_id
   disable_dependent_services = true
@@ -45,7 +41,6 @@ resource "time_sleep" "wait_enable_service_api" {
 
 #Create KMS Service Agent
 resource "google_project_service_identity" "kms_service_agent" {
-  provider   = google-beta
   service    = "cloudkms.googleapis.com"
   project    = google_project.key_project.number
   depends_on = [time_sleep.wait_enable_service_api]
@@ -59,7 +54,6 @@ resource "time_sleep" "wait_service_agent" {
 
 #Grant the KMS Service Agent the Cloud KMS Admin role
 resource "google_project_iam_member" "autokey_project_admin" {
-  provider   = google-beta
   project    = google_project.key_project.project_id
   role       = "roles/cloudkms.admin"
   member     = "serviceAccount:service-${google_project.key_project.number}@gcp-sa-cloudkms.iam.gserviceaccount.com"
@@ -73,7 +67,6 @@ resource "time_sleep" "wait_srv_acc_permissions" {
 }
 
 resource "google_kms_autokey_config" "autokey_config" {
-  provider    = google-beta
   folder      = google_folder.autokms_folder.folder_id
   key_project = "projects/${google_project.key_project.project_id}"
   depends_on  = [time_sleep.wait_srv_acc_permissions]
@@ -86,7 +79,6 @@ resource "time_sleep" "wait_autokey_config" {
 }
 
 resource "google_kms_key_handle" "{{$.PrimaryResourceId}}" {
-  provider               = google-beta
   project                = google_project.resource_project.project_id
   name                   = "tf-test-key-handle"
   location               = "global"

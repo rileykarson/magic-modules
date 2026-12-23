@@ -59,12 +59,10 @@ samples:
           - force_destroy
   - name: vertex_ai_featureonlinestore_with_beta_fields_bigtable
     primary_resource_id: featureonlinestore
-    min_version: beta
     # currently failing
     skip_vcr: true
     steps:
       - name: vertex_ai_featureonlinestore_with_beta_fields_bigtable
-        min_version: beta
         resource_id_vars:
           name: example_feature_online_store_beta_bigtable
         ignore_read_extra:

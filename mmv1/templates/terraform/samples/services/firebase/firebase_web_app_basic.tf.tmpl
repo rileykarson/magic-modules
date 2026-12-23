@@ -1,22 +1,18 @@
 resource "google_firebase_web_app" "{{$.PrimaryResourceId}}" {
-	provider = google-beta
 	project = "{{index $.TestEnvVars "project_id"}}"
 	display_name = "{{index $.ResourceIdVars "display_name"}}"
 }
 
 data "google_firebase_web_app_config" "basic" {
-  provider   = google-beta
   web_app_id = google_firebase_web_app.basic.app_id
 }
 
 resource "google_storage_bucket" "default" {
-    provider = google-beta
     name     = "{{index $.ResourceIdVars "bucket_name"}}"
     location = "US"
 }
 
 resource "google_storage_bucket_object" "default" {
-    provider = google-beta
     bucket = google_storage_bucket.default.name
     name = "firebase-config.json"
 

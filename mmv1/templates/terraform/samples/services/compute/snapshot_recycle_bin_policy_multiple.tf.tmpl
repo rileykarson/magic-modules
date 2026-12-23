@@ -1,6 +1,4 @@
 resource "google_compute_snapshot_recycle_bin_policy" "{{$.PrimaryResourceId}}" {
-  provider = google-beta
-
   rules {
     name = "some-project/54653/5476"
     standard_snapshots {

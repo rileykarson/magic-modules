@@ -119,10 +119,10 @@ samples:
           network_name: 'network'
   - name: 'region_network_endpoint_group_portmap'
     primary_resource_id: 'region_network_endpoint_group_portmap'
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: 'beta'
     steps:
       - name: 'region_network_endpoint_group_portmap'
-        min_version: 'beta'
         resource_id_vars:
           network_name: 'network'
           subnetwork_name: 'subnetwork'

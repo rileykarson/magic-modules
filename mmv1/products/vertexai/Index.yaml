@@ -48,11 +48,11 @@ custom_code:
   custom_update: templates/terraform/custom_update/vertex_ai_index.go.tmpl
 samples:
   - name: vertex_ai_index
+    # Uses handwritten beta-only resource google_project_service_identity
     min_version: beta
     primary_resource_id: index
     steps:
       - name: vertex_ai_index
-        min_version: beta
         resource_id_vars:
           display_name: test-index
           bucket_name: vertex-ai-index-test

@@ -50,14 +50,12 @@ custom_code:
   post_create: templates/terraform/post_create/resource_vertexai_model_garden_enable_model.go.tmpl
 samples:
   - name: vertex_ai_model_garden_enable_model_basic
-    min_version: beta
     primary_resource_id: enable
     # Handwritten test required since the resource does not support read,
     # delete, or import.
     exclude_test: true
     steps:
       - name: vertex_ai_model_garden_enable_model_basic
-        min_version: beta
         resource_id_vars:
           publisher_model_name: publishers/google/models/paligemma@paligemma-224-float32
 parameters:

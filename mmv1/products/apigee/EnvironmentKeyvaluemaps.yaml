@@ -70,26 +70,24 @@ samples:
           masked_values: null
   - name: apigee_environment_keyvaluemaps_beta_test
     primary_resource_id: apigee_environment_keyvaluemaps
+    # Uses handwritten beta-only resource google_project_service_identity
     min_version: beta
     exclude_basic_doc: true
     external_providers: [time]
     steps:
       - name: apigee_environment_keyvaluemaps_beta_test
-        min_version: beta
         test_env_vars:
           org_id: ORG_ID
           billing_account: BILLING_ACCT
         vars:
           masked_values: false
       - name: apigee_environment_keyvaluemaps_beta_test
-        min_version: beta
         test_env_vars:
           org_id: ORG_ID
           billing_account: BILLING_ACCT
         vars:
           masked_values: true
       - name: apigee_environment_keyvaluemaps_beta_test
-        min_version: beta
         test_env_vars:
           org_id: ORG_ID
           billing_account: BILLING_ACCT

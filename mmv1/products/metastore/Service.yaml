@@ -128,11 +128,9 @@ samples:
           - deletion_policy
   - name: dataproc_metastore_service_private_service_connect_custom_routes
     primary_resource_id: default
-    min_version: beta
     exclude_test: true
     steps:
       - name: dataproc_metastore_service_private_service_connect_custom_routes
-        min_version: beta
         resource_id_vars:
           metastore_service_name: metastore-srv
           network_name: my-network

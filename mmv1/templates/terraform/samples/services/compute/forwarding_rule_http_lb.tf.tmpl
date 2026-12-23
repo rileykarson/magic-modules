@@ -1,6 +1,5 @@
 // Forwarding rule for Internal Load Balancing
 resource "google_compute_forwarding_rule" "{{$.PrimaryResourceId}}" {
-  provider = google-beta
   depends_on = [google_compute_subnetwork.proxy]
   name   = "{{index $.ResourceIdVars "forwarding_rule_name"}}"
   region = "us-central1"
@@ -15,24 +14,18 @@ resource "google_compute_forwarding_rule" "{{$.PrimaryResourceId}}" {
 }
 
 resource "google_compute_region_target_http_proxy" "default" {
-  provider = google-beta
-
   region  = "us-central1"
   name    = "{{index $.ResourceIdVars "region_target_http_proxy_name"}}"
   url_map = google_compute_region_url_map.default.id
 }
 
 resource "google_compute_region_url_map" "default" {
-  provider = google-beta
-
   region          = "us-central1"
   name            = "{{index $.ResourceIdVars "region_url_map_name"}}"
   default_service = google_compute_region_backend_service.default.id
 }
 
 resource "google_compute_region_backend_service" "default" {
-  provider = google-beta
-
   load_balancing_scheme = "INTERNAL_MANAGED"
 
   backend {
@@ -50,13 +43,11 @@ resource "google_compute_region_backend_service" "default" {
 }
 
 data "google_compute_image" "debian_image" {
-  provider = google-beta
   family   = "debian-13"
   project  = "debian-cloud"
 }
 
 resource "google_compute_region_instance_group_manager" "rigm" {
-  provider = google-beta
   region   = "us-central1"
   name     = "{{index $.ResourceIdVars "rigm_name"}}"
   version {
@@ -68,7 +59,6 @@ resource "google_compute_region_instance_group_manager" "rigm" {
 }
 
 resource "google_compute_instance_template" "instance_template" {
-  provider     = google-beta
   name         = "{{index $.ResourceIdVars "region_backend_service_name"}}-template"
   machine_type = "e2-medium"
 
@@ -88,7 +78,6 @@ resource "google_compute_instance_template" "instance_template" {
 
 resource "google_compute_region_health_check" "default" {
   depends_on = [google_compute_firewall.fw4]
-  provider = google-beta
 
   region = "us-central1"
   name   = "{{index $.ResourceIdVars "region_health_check_name"}}"
@@ -98,7 +87,6 @@ resource "google_compute_region_health_check" "default" {
 }
 
 resource "google_compute_firewall" "fw1" {
-  provider = google-beta
   name = "{{index $.ResourceIdVars "fw_name"}}-1"
   network = google_compute_network.default.id
   source_ranges = ["10.1.2.0/24"]
@@ -116,7 +104,6 @@ resource "google_compute_firewall" "fw1" {
 
 resource "google_compute_firewall" "fw2" {
   depends_on = [google_compute_firewall.fw1]
-  provider = google-beta
   name = "{{index $.ResourceIdVars "fw_name"}}-2"
   network = google_compute_network.default.id
   source_ranges = ["0.0.0.0/0"]
@@ -130,7 +117,6 @@ resource "google_compute_firewall" "fw2" {
 
 resource "google_compute_firewall" "fw3" {
   depends_on = [google_compute_firewall.fw2]
-  provider = google-beta
   name = "{{index $.ResourceIdVars "fw_name"}}-3"
   network = google_compute_network.default.id
   source_ranges = ["130.211.0.0/22", "35.191.0.0/16"]
@@ -143,7 +129,6 @@ resource "google_compute_firewall" "fw3" {
 
 resource "google_compute_firewall" "fw4" {
   depends_on = [google_compute_firewall.fw3]
-  provider = google-beta
   name = "{{index $.ResourceIdVars "fw_name"}}-4"
   network = google_compute_network.default.id
   source_ranges = ["10.129.0.0/26"]
@@ -164,14 +149,12 @@ resource "google_compute_firewall" "fw4" {
 }
 
 resource "google_compute_network" "default" {
-  provider = google-beta
   name                    = "{{index $.ResourceIdVars "network_name"}}"
   auto_create_subnetworks = false
   routing_mode = "REGIONAL"
 }
 
 resource "google_compute_subnetwork" "default" {
-  provider = google-beta
   name          = "{{index $.ResourceIdVars "network_name"}}-default"
   ip_cidr_range = "10.1.2.0/24"
   region        = "us-central1"
@@ -179,7 +162,6 @@ resource "google_compute_subnetwork" "default" {
 }
 
 resource "google_compute_subnetwork" "proxy" {
-  provider = google-beta
   name          = "{{index $.ResourceIdVars "network_name"}}-proxy"
   ip_cidr_range = "10.129.0.0/26"
   region        = "us-central1"

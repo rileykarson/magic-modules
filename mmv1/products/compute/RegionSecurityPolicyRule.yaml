@@ -137,6 +137,7 @@ samples:
       - name: 'region_security_policy_rule_with_rule_expr'
   - name: 'region_security_policy_rule_network_match_update'
     primary_resource_id: 'policy_rule_network_match'
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: 'beta'
     exclude_basic_doc: true
     resource_id_vars:

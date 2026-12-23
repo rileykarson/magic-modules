@@ -1,5 +1,4 @@
 resource "google_dialogflow_cx_agent" "agent" {
-  provider = google-beta
   display_name = "{{index $.ResourceIdVars "agent_name"}}"
   location = "us-central1"
   default_language_code = "en"
@@ -9,7 +8,6 @@ resource "google_dialogflow_cx_agent" "agent" {
 }
 
 resource "google_integration_connectors_connection" "integration_connector" {
-  provider = google-beta
   name     = "terraform-df-cx-tool-connection"
   location = "us-central1"
   connector_version = "projects/${google_dialogflow_cx_agent.agent.project}/locations/global/providers/gcp/connectors/bigquery/versions/1"
@@ -44,7 +42,6 @@ resource "google_integration_connectors_connection" "integration_connector" {
 }
 
 resource "google_bigquery_dataset" "bq_dataset" {
-  provider = google-beta
   dataset_id    = "terraformdatasetdfcxtool"
   friendly_name = "test"
   description   = "This is a test description"
@@ -53,7 +50,6 @@ resource "google_bigquery_dataset" "bq_dataset" {
 }
 
 resource "google_bigquery_table" "bq_table" {
-  provider = google-beta
   deletion_protection = false
   dataset_id = google_bigquery_dataset.bq_dataset.dataset_id
   table_id   = "terraformdatasetdfcxtooltable"
@@ -61,7 +57,6 @@ resource "google_bigquery_table" "bq_table" {
 
 
 resource "google_bigquery_dataset_iam_member" "connector_sa_dataset_perms" {
-  provider   = google-beta
   project    = data.google_project.test_project.project_id
   dataset_id = google_bigquery_dataset.bq_dataset.dataset_id
   role       = "roles/bigquery.dataEditor"
@@ -69,7 +64,6 @@ resource "google_bigquery_dataset_iam_member" "connector_sa_dataset_perms" {
 }
 
 resource "google_dialogflow_cx_tool" "{{$.PrimaryResourceId}}" {
-  provider = google-beta
   parent       = google_dialogflow_cx_agent.agent.id
   display_name = "Example Connector Tool"
   description  = "Example Description"
@@ -92,5 +86,4 @@ resource "google_dialogflow_cx_tool" "{{$.PrimaryResourceId}}" {
 }
 
 data "google_project" "test_project" {
-  provider = google-beta
 }

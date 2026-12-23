@@ -1,11 +1,9 @@
 resource "google_firebase_hosting_site" "default" {
-  provider = google-beta
   project  = "{{index $.TestEnvVars "project_id"}}"
   site_id  = "{{index $.ResourceIdVars "site_id"}}"
 }
 
 resource "google_storage_bucket" "bucket" {
-  provider = google-beta
   project  = "{{index $.TestEnvVars "project_id"}}"
   name     = "{{index $.ResourceIdVars "site_id"}}-function-source"  # Every bucket name must be globally unique
   location = "US"
@@ -13,14 +11,12 @@ resource "google_storage_bucket" "bucket" {
 }
 
 resource "google_storage_bucket_object" "object" {
-  provider = google-beta
   name   = "function-source.zip"
   bucket = google_storage_bucket.bucket.name
   source = "../../test-fixtures/function-source.zip"  # Add path to the zipped function source code
 }
 
 resource "google_cloudfunctions2_function" "function" {
-  provider = google-beta
   project  = "{{index $.TestEnvVars "project_id"}}"
 
   name        = "{{index $.ResourceIdVars "cloud_function_id"}}"
@@ -46,7 +42,6 @@ resource "google_cloudfunctions2_function" "function" {
 }
 
 resource "google_firebase_hosting_version" "default" {
-  provider = google-beta
   site_id  = google_firebase_hosting_site.default.site_id
   config {
     rewrites {
@@ -57,7 +52,6 @@ resource "google_firebase_hosting_version" "default" {
 }
 
 resource "google_firebase_hosting_release" "default" {
-  provider     = google-beta
   site_id      = google_firebase_hosting_site.default.site_id
   version_name = google_firebase_hosting_version.default.name
   message      = "Cloud Functions Integration"

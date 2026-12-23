@@ -12,7 +12,6 @@ resource "google_dataproc_metastore_service" "{{$.PrimaryResourceId}}" {
 }
 
 resource "google_kms_crypto_key" "crypto_key" {
-  provider = google-beta
   name     = "{{index $.ResourceIdVars "key_name"}}"
   key_ring = google_kms_key_ring.key_ring.id
 
@@ -20,7 +19,6 @@ resource "google_kms_crypto_key" "crypto_key" {
 }
 
 resource "google_kms_key_ring" "key_ring" {
-  provider = google-beta
   name     = "{{index $.ResourceIdVars "keyring_name"}}"
   location = "us-central1"
 }

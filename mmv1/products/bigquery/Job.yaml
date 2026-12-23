@@ -66,7 +66,6 @@ samples:
   - name: 'bigquery_job_query_continuous'
     exclude_basic_doc: true
     primary_resource_id: 'job'
-    min_version: beta
     steps:
       - name: 'bigquery_job_query_continuous'
         resource_id_vars:
@@ -74,7 +73,6 @@ samples:
         ignore_read_extra:
           - 'etag'
           - 'status.0.state'
-        min_version: beta
   - name: 'bigquery_job_query_table_reference'
     primary_resource_id: 'job'
     steps:
@@ -185,14 +183,12 @@ samples:
           - 'status.0.state'
   - name: 'bigquery_job_query_reservation'
     exclude_basic_doc: true
-    min_version: beta
     primary_resource_id: 'job'
     steps:
       - name: 'bigquery_job_query_reservation'
         ignore_read_extra:
           - 'etag'
           - 'status.0.state'
-        min_version: beta
         resource_id_vars:
           job_id: 'job_query_reservation'
           reservation_name: 'my-reservation'

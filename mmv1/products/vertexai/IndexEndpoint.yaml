@@ -49,6 +49,7 @@ samples:
   - name: vertex_ai_index_endpoint_test
     primary_resource_id: index_endpoint
     exclude_basic_doc: true
+    # Uses handwritten beta-only resource google_project_service_identity
     min_version: beta
     steps:
       - name: vertex_ai_index_endpoint_test
@@ -59,7 +60,6 @@ samples:
         test_vars_overrides:
           network_name: servicenetworking.BootstrapSharedServiceNetworkingConnection(t, "vpc-network-1")
           kms_key_name: kms.BootstrapKMSKeyInLocation(t, "us-central1").CryptoKey.Name
-        min_version: beta
   - name: vertex_ai_index_endpoint_with_psc
     primary_resource_id: index_endpoint
     steps:

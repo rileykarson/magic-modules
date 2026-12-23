@@ -73,12 +73,10 @@ samples:
           reservation_name: 'gce-reservation'
   - name: 'reservation_basic_beta'
     primary_resource_id: 'gce_reservation'
-    min_version: 'beta'
     steps:
       - name: 'reservation_basic_beta'
         resource_id_vars:
           reservation_name: 'gce-reservation'
-        min_version: 'beta'
         ignore_read_extra:
           - enable_emergent_maintenance
   - name: 'reservation_source_instance_template'
@@ -118,7 +116,6 @@ samples:
   - name: 'shared_reservation_beta'
     primary_resource_id: 'gce_reservation'
     exclude_basic_doc: true
-    min_version: 'beta'
     external_providers: ["time"]
     steps:
       - name: 'shared_reservation_beta'
@@ -127,7 +124,6 @@ samples:
         test_env_vars:
           org_id: 'ORG_ID'
           billing_account: 'BILLING_ACCT'
-        min_version: 'beta'
         ignore_read_extra:
           - share_settings.0.projects
   - name: 'reservation_update'

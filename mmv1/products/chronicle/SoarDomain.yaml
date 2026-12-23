@@ -33,7 +33,6 @@ autogen_status: U29hckRvbWFpbg==
 samples:
   - name: chronicle_soardomain_update
     primary_resource_id: example
-    min_version: beta
     steps:
       - name: "chronicle_soardomain_basic"
         vars:

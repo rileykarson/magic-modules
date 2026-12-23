@@ -41,12 +41,12 @@ samples:
     resource_id_vars:
       resource_name: sac-realm-name
   - name: sac_realm_symantec_cloud_swg
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: beta
     exclude_test: true
     primary_resource_id: default
     steps:
       - name: sac_realm_symantec_cloud_swg
-        min_version: beta
         resource_id_vars:
           resource_name: sac-realm-name
           secret_path: secret-path

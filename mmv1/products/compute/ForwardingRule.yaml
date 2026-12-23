@@ -65,10 +65,10 @@ sweeper:
 samples:
   - name: 'internal_http_lb_with_mig_backend'
     primary_resource_id: 'google_compute_forwarding_rule'
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: 'beta'
     steps:
       - name: 'internal_http_lb_with_mig_backend'
-        min_version: 'beta'
         resource_id_vars:
           ilb_network_name: 'l7-ilb-network'
           proxy_subnet_name: 'l7-ilb-proxy-subnet'
@@ -88,10 +88,10 @@ samples:
           - 'target'
   - name: 'internal_tcp_udp_lb_with_mig_backend'
     primary_resource_id: 'google_compute_forwarding_rule'
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: 'beta'
     steps:
       - name: 'internal_tcp_udp_lb_with_mig_backend'
-        min_version: 'beta'
         resource_id_vars:
           ilb_network_name: 'l4-ilb-network'
           backend_subnet_name: 'l4-ilb-subnet'
@@ -106,10 +106,10 @@ samples:
           vm_test_name: 'l4-ilb-test-vm'
   - name: 'forwarding_rule_externallb'
     primary_resource_id: 'default'
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: 'beta'
     steps:
       - name: 'forwarding_rule_externallb'
-        min_version: 'beta'
         resource_id_vars:
           forwarding_rule_name: 'website-forwarding-rule'
           backend_name: 'website-backend'
@@ -149,10 +149,10 @@ samples:
           - 'target'
   - name: 'forwarding_rule_l3_default'
     primary_resource_id: 'fwd_rule'
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: 'beta'
     steps:
       - name: 'forwarding_rule_l3_default'
-        min_version: 'beta'
         resource_id_vars:
           forwarding_rule_name: 'l3-forwarding-rule'
           service_name: 'service'
@@ -170,10 +170,10 @@ samples:
           - 'target'
   - name: 'forwarding_rule_http_lb'
     primary_resource_id: 'default'
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: 'beta'
     steps:
       - name: 'forwarding_rule_http_lb'
-        min_version: 'beta'
         resource_id_vars:
           forwarding_rule_name: 'website-forwarding-rule'
           region_target_http_proxy_name: 'website-proxy'
@@ -188,10 +188,10 @@ samples:
           - 'target'
   - name: 'forwarding_rule_regional_http_xlb'
     primary_resource_id: 'default'
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: 'beta'
     steps:
       - name: 'forwarding_rule_regional_http_xlb'
-        min_version: 'beta'
         resource_id_vars:
           forwarding_rule_name: 'website-forwarding-rule'
           region_target_http_proxy_name: 'website-proxy'

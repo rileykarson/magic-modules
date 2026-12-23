@@ -113,14 +113,12 @@ samples:
           src_ip_range: '172.16.1.0/24'
           target: 'https://www.example.com/new-blocked'
   - name: 'organization_security_policy_rule_firewall'
-    min_version: 'beta'
     primary_resource_id: 'policy'
     # FIREWALL type on organizationSecurityPolicies is deprecated and disabled
     # on the API in favor of firewallPolicies (google_compute_firewall_policy).
     exclude_test: true
     steps:
       - name: 'organization_security_policy_rule_firewall'
-        min_version: 'beta'
         test_env_vars:
           org_id: 'ORG_ID'
 parameters:

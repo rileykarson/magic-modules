@@ -1,6 +1,4 @@
 resource "google_project" "project" {
-  provider = google-beta
-
   project_id      = "tf-test%{random_suffix}"
   name            = "tf-test%{random_suffix}"
   org_id          = "{{index $.TestEnvVars "org_id"}}"
@@ -14,24 +12,18 @@ resource "time_sleep" "wait_60_seconds" {
 }
 
 resource "google_project_service" "apigee" {
-  provider = google-beta
-
   project = google_project.project.project_id
   service = "apigee.googleapis.com"
   depends_on = [time_sleep.wait_60_seconds]
 }
 
 resource "google_project_service" "compute" {
-  provider = google-beta
-
   project = google_project.project.project_id
   service = "compute.googleapis.com"
   depends_on = [google_project_service.apigee]
 }
 
 resource "google_project_service" "kms" {
-  provider = google-beta
-
   project = google_project.project.project_id
   service = "cloudkms.googleapis.com"
   depends_on = [google_project_service.compute]
@@ -43,8 +35,6 @@ resource "time_sleep" "wait_for_services" {
 }
 
 resource "google_kms_key_ring" "apigee_keyring" {
-  provider = google-beta
-
   name       = "apigee-keyring"
   location   = "us-central1"
   project    = google_project.project.project_id
@@ -52,22 +42,16 @@ resource "google_kms_key_ring" "apigee_keyring" {
 }
 
 resource "google_kms_crypto_key" "apigee_key" {
-  provider = google-beta
-
   name            = "apigee-key"
   key_ring        = google_kms_key_ring.apigee_keyring.id
 }
 
 resource "google_project_service_identity" "apigee_sa" {
-  provider = google-beta
-
   project = google_project.project.project_id
   service = google_project_service.apigee.service
 }
 
 resource "google_kms_crypto_key_iam_member" "apigee_sa_keyuser" {
-  provider = google-beta
-
   crypto_key_id = google_kms_crypto_key.apigee_key.id
   role          = "roles/cloudkms.cryptoKeyEncrypterDecrypter"
 
@@ -84,8 +68,6 @@ resource "time_sleep" "wait_after_destroy" {
 }
 
 resource "google_apigee_organization" "{{$.PrimaryResourceId}}" {
-  provider = google-beta
-
   display_name                         = "apigee-org"
   description                          = "Terraform-provisioned Apigee Org without VPC Peering."
   analytics_region                     = "us-central1"

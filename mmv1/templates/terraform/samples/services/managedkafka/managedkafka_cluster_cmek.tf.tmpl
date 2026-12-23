@@ -14,16 +14,13 @@ resource "google_managed_kafka_cluster" "{{$.PrimaryResourceId}}" {
     kms_key = "{{index $.ResourceIdVars "key_name"}}"
   }
 
-  provider = google-beta
 }
 
 resource "google_project_service_identity" "kafka_service_identity" {
   project  = data.google_project.project.project_id
   service  = "managedkafka.googleapis.com"
 
-  provider = google-beta
 }
 
 data "google_project" "project" {
-  provider = google-beta
 }

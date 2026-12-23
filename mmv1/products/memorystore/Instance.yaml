@@ -157,10 +157,8 @@ samples:
           deletion_protection_enabled: "false"
   - name: memorystore_instance_auto_created_endpoints_ipv6
     primary_resource_id: instance-ipv6
-    min_version: beta
     steps:
       - name: memorystore_instance_auto_created_endpoints_ipv6
-        min_version: beta
         resource_id_vars:
           instance_name: ipv6-instance
           policy_name: my-policy

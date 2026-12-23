@@ -135,6 +135,8 @@ samples:
           peering_cidr_range: null
           ip_range: '${google_compute_global_address.apigee_range.address}/22'
   - name: 'apigee_instance_full'
+    # Uses handwritten beta-only resource google_project_service_identity
+    min_version: 'beta'
     exclude_test: true
     steps:
       - name: 'apigee_instance_full'
@@ -144,6 +146,7 @@ samples:
   # the resources needed for the acceptance test.
   - name: 'apigee_instance_full_test'
     primary_resource_id: 'apigee_instance'
+    # Uses handwritten beta-only resource google_project_service_identity
     min_version: 'beta'
     exclude_basic_doc: true
     # Resource creation race
@@ -151,7 +154,6 @@ samples:
     external_providers: ["time"]
     steps:
       - name: 'apigee_instance_full_test'
-        min_version: 'beta'
         test_env_vars:
           org_id: 'ORG_ID'
           billing_account: 'BILLING_ACCT'

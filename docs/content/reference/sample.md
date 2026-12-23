@@ -19,7 +19,7 @@ These attributes are defined once for an entire sample.
 * `primary_resource_id`: The ID of the main resource under test for the entire sample. Tests use this to run additional checks automatically.
 * `primary_resource_type`: Optional resource type override of the primary resource. Used for import assertion validations.
 * `bootstrap_iam`: Specify member/role pairs that should exist before the test runs. This avoids race conditions on global IAM permissions. `{project_number}` and `{organization_id}` are replaced automatically.
-* `min_version`: Sets a minimum provider version for the entire sample (for example, `beta`). When set on the resource or sample, MMv1 uses `ProtoV5ProviderBetaFactories` and every Google resource/data block in the template must set `provider = google-beta` (or `google-nightly`). Can be narrowed by `min_version` on an individual step.
+* `min_version`: Optional escape hatch to set a minimum provider version for the entire sample (for example, `beta`). MMv1 automatically infers sample/step provider versions from the MMv1 resource, data source, list resource, and field schemas referenced in the sample HCL and automatically injects `provider = google-<version>` into generated documentation and OiCS configs. Do **not** set `provider = google-beta` in `.tf.tmpl` files or add redundant `min_version` on samples/steps; only specify explicit `min_version` (with an adjacent `#` comment) when non-schema API behavior (such as a beta-only enum value on a GA `String` field) or a handwritten beta-only dependency (such as `google_project_service_identity`) requires gating.
 * `exclude_test`: If `true`, no tests are generated for this entire sample.
 * `exclude_basic_doc`: If `true`, excludes the first step of this sample from generated documentation and Open in Cloud Shell (OiCS) configs. By default, only the first step is included in docs and OiCS.
 * `skip_vcr`: If `true`, skips VCR testing for the entire sample.
@@ -67,7 +67,7 @@ A sample optionally contains a list of `steps` (omit `steps` for single-step sam
 * `test_env_vars`: Key/value pairs that map variable names to environment variables for tests (for example, `PROJECT_NAME`, `REGION`, `ORG_ID`).
 * `test_vars_overrides`: Key/value pairs to override variables with literal Go expressions or helper calls specifically for tests. For net-new resources, declare parent Terraform resources directly in HCL rather than stubbing fake placeholder parent IDs via `test_vars_overrides` (unless the parent has no Terraform resource and cannot be created).
 * `oics_vars_overrides`: Key/value pairs to override variables with literal values specifically for Open in Cloud Shell (OiCS) tutorial generation.
-* `min_version`: Sets a minimum provider version for this specific step (for example, `beta`). **Note:** When used on a step inside a GA sample, MMv1 still generates `ProtoV5ProviderFactories` (backed by the beta provider in `google-beta` builds), so do **not** add `provider = google-beta` to that step's template.
+* `min_version`: Optional escape hatch to set a minimum provider version for this specific step (for example, `beta`). Normally inferred automatically from the step's HCL schema references; only specify explicit `min_version` (with an adjacent `#` comment) when non-schema API behavior requires gating. Do **not** add `provider = google-beta` to sample `.tf.tmpl` files.
 * `ignore_read_extra`: A list of properties to ignore during the import test for this step, typically for write-only fields or fields the API genuinely omits, normalizes, or augments on read. Include an adjacent comment explaining the verified API behavior, and ignore only the affected subfield(s) rather than blanket-ignoring an entire nested block.
 * `exclude_import_test`: If `true`, no import test is generated for this specific step.
 * `include_step_doc`: If `true`, forces this specific step to be included in generated documentation and OiCS configs. By default, only the first step of a sample is included in docs and OiCS (undocumented steps are skipped in both). This overrides a top-level `exclude_basic_doc` setting if applied to the first step.
@@ -90,6 +90,7 @@ samples:
         role: "roles/bigquery.dataEditor"
       - member: "serviceAccount:service-org-{organization_id}@gcp-sa-osconfig.iam.gserviceaccount.com"
         role: "roles/osconfig.serviceAgent"
+    # Only set explicit min_version when non-schema API behavior requires it
     min_version: "beta"
     skip_vcr: true
     external_providers:

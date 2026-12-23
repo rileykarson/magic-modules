@@ -43,20 +43,16 @@ custom_code:
 samples:
   - name: firebase_database_instance_basic
     primary_resource_id: basic
-    min_version: beta
     steps:
       - name: firebase_database_instance_basic
-        min_version: beta
         resource_id_vars:
           instance_id: active-db
         test_env_vars:
           project_id: PROJECT_NAME
   - name: firebase_database_instance_full
     primary_resource_id: full
-    min_version: beta
     steps:
       - name: firebase_database_instance_full
-        min_version: beta
         resource_id_vars:
           instance_id: disabled-db
         test_env_vars:
@@ -65,12 +61,10 @@ samples:
           - desired_state
   - name: firebase_database_instance_default_database
     primary_resource_id: default
-    min_version: beta
     # Wait for IAM propagation
     external_providers: [time]
     steps:
       - name: firebase_database_instance_default_database
-        min_version: beta
         resource_id_vars:
           project_id: rtdb-project
         test_env_vars:

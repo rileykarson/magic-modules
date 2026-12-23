@@ -72,7 +72,6 @@ samples:
     external_providers: ["time"]
     steps:
       - name: "bigquery_analyticshub_querytemplate_cmek"
-        min_version: "beta"
         resource_id_vars:
           data_exchange_id: "my_data_exchange"
           query_template_id: "my_query_template"

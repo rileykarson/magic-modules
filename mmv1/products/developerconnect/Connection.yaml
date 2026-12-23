@@ -47,6 +47,8 @@ include_in_tgc_next: true
 samples:
   - name: developer_connect_connection_new
     primary_resource_id: my-connection
+    # Uses handwritten beta-only resource google_project_service_identity
+    min_version: beta
     exclude_test: true
     steps:
       - name: developer_connect_connection_new

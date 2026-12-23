@@ -59,7 +59,6 @@ samples:
           tool_name: function-tool
   - name: dialogflowcx_tool_version_connector
     primary_resource_id: connector_tool_version
-    min_version: beta
     steps:
       - name: dialogflowcx_tool_version_connector
         resource_id_vars:
@@ -68,7 +67,6 @@ samples:
           dataset_id: example_dataset
           table_id: example_table
           tool_name: connector-tool
-        min_version: beta
 parameters:
   - name: parent
     type: String

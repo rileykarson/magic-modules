@@ -36,6 +36,7 @@ custom_code:
 samples:
   - name: dialogflow_encryption_spec_basic
     primary_resource_id: my-encryption-spec
+    # Uses handwritten beta-only resource google_project_service_identity
     min_version: beta
     # The test resulted in an increasing number of CMEK DBs
     # which we don't have ways to handle db deletion for deleted cmek projects.
@@ -44,7 +45,6 @@ samples:
       - time
     steps:
       - name: dialogflow_encryption_spec_basic
-        min_version: beta
         exclude_import_test: true
         resource_id_vars:
           project_id: my-proj

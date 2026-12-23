@@ -51,11 +51,11 @@ custom_code:
 samples:
   - name: kms_autokey_config_project
     primary_resource_id: example-autokeyconfig-project
+    # Uses handwritten beta-only resource google_project_service_identity
     min_version: beta
     external_providers: [random, time]
     steps:
       - name: kms_autokey_config_project
-        min_version: beta
         test_env_vars:
           org_id: ORG_ID
           billing_account: BILLING_ACCT

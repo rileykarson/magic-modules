@@ -60,12 +60,10 @@ samples:
           agent_name: dialogflowcx-agent-fucntion
   - name: dialogflowcx_tool_connector
     primary_resource_id: connector_tool
-    min_version: beta
     steps:
       - name: dialogflowcx_tool_connector
         resource_id_vars:
           agent_name: dialogflowcx-agent-connector
-        min_version: beta
 parameters:
   - name: parent
     type: String

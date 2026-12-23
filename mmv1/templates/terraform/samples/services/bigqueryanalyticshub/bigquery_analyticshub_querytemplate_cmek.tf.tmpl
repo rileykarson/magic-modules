@@ -1,9 +1,7 @@
 data "google_client_openid_userinfo" "me" {
-  provider = google-beta
 }
 
 resource "google_project_service_identity" "analyticshub_sa" {
-  provider = google-beta
   service  = "analyticshub.googleapis.com"
 }
 
@@ -13,7 +11,6 @@ resource "time_sleep" "wait_for_sa" {
 }
 
 resource "google_kms_crypto_key_iam_member" "crypto_key" {
-  provider      = google-beta
   crypto_key_id = "{{index $.ResourceIdVars "kms_key_name"}}"
   role          = "roles/cloudkms.cryptoKeyEncrypterDecrypter"
   member        = google_project_service_identity.analyticshub_sa.member
@@ -26,7 +23,6 @@ resource "time_sleep" "wait_for_iam" {
 }
 
 resource "google_bigquery_analytics_hub_data_exchange" "{{$.PrimaryResourceId}}" {
-  provider         = google-beta
   display_name     = "My Audience Data Exchange"
   data_exchange_id = "{{index $.ResourceIdVars "data_exchange_id"}}"
   description      = "example of query template with cmek"
@@ -37,7 +33,6 @@ resource "google_bigquery_analytics_hub_data_exchange" "{{$.PrimaryResourceId}}"
 }
 
 resource "google_bigquery_analytics_hub_query_template" "{{$.PrimaryResourceId}}" {
-  provider          = google-beta
   location          = "us"
   data_exchange_id  = google_bigquery_analytics_hub_data_exchange.{{$.PrimaryResourceId}}.data_exchange_id
   query_template_id = "{{index $.ResourceIdVars "query_template_id"}}"

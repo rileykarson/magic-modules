@@ -48,7 +48,7 @@ description: |-
 {{- end }}
 
 Retrieves the current IAM policy data for {{ lower $.Name }}
-{{- if or (eq $.MinVersionObj.Name "beta") (eq $.IamPolicy.MinVersion "beta") }}
+{{- if eq $.IamDocMinVersion "beta" }}
 ~> **Warning:** This datasource is in beta, and should be used with the terraform-provider-google-beta provider.
 See [Provider Versions](../guides/provider_versions.html.markdown) for more details on beta resources.
 {{- end }}
@@ -59,8 +59,8 @@ See [Provider Versions](../guides/provider_versions.html.markdown) for more deta
 
 ```hcl
 data "{{ $.IamTerraformName }}_policy" "policy" {
-{{- if eq $.MinVersionObj.Name "beta" }}
-  provider = google-beta
+{{- if ne $.IamDocMinVersion "ga" }}
+  provider = {{ $.IamDocProviderName }}
 {{- end }}
 {{- if $.IamPolicy.ExampleConfigBody}}
 {{ customTemplate $ $.IamPolicy.ExampleConfigBody false }}

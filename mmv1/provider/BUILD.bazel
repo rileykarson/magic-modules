@@ -18,6 +18,7 @@ go_library(
         "//mmv1/api/metadata",
         "//mmv1/api/product",
         "//mmv1/api/resource",
+        "//mmv1/api/schemaversion",
         "//mmv1/google",
         "@in_gopkg_yaml_v3//:yaml_v3",
     ],

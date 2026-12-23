@@ -93,6 +93,7 @@ samples:
           billing_account: 'BILLING_ACCT'
   - name: 'apigee_environment_patch_update_test'
     primary_resource_id: 'apigee_environment'
+    # Uses handwritten beta-only resource google_project_service_identity
     min_version: 'beta'
     exclude_basic_doc: true
     # Resource creation race
@@ -100,7 +101,6 @@ samples:
     external_providers: ["time"]
     steps:
       - name: 'apigee_environment_patch_update_test'
-        min_version: 'beta'
         test_env_vars:
           org_id: 'ORG_ID'
           billing_account: 'BILLING_ACCT'

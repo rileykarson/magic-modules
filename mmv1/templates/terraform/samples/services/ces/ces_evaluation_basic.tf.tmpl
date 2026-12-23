@@ -1,5 +1,4 @@
 resource "google_ces_app" "app" {
-  provider = google-beta
   app_id = "{{index $.ResourceIdVars "app_id"}}"
   location = "us"
   display_name = "{{index $.ResourceIdVars "app_display_name"}}"
@@ -13,7 +12,6 @@ resource "google_ces_app" "app" {
 }
 
 resource "google_ces_evaluation" "ces_evaluation_basic" {
-  provider = google-beta
   evaluation_id = "{{index $.ResourceIdVars "evaluation_id"}}"
   display_name = "my-evaluation-basic"
   location     = "us"

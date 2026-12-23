@@ -56,7 +56,6 @@ samples:
           pubsub_topic: dicom-notifications
   - name: healthcare_dicom_store_bq_stream
     primary_resource_id: default
-    min_version: beta
     bootstrap_iam:
       - member: serviceAccount:service-{project_number}@gcp-sa-healthcare.iam.gserviceaccount.com
         role: roles/bigquery.dataEditor
@@ -64,7 +63,6 @@ samples:
         role: roles/bigquery.jobUser
     steps:
       - name: healthcare_dicom_store_bq_stream
-        min_version: beta
         resource_id_vars:
           dataset_name: example-dataset
           dicom_store_name: example-dicom-store

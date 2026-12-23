@@ -1,19 +1,16 @@
 resource "google_folder" "folder" {
-  provider = google-beta
   display_name        = "{{index $.ResourceIdVars "folder"}}"
   parent              = "organizations/{{index $.TestEnvVars "org_id"}}"
   deletion_protection = false
 }
 
 resource "google_compute_firewall_policy" "default" {
-  provider = google-beta
   parent      = google_folder.folder.id
   short_name  = "{{index $.ResourceIdVars "fw_policy"}}"
   description = "Firewall policy"
 }
 
 resource "google_compute_firewall_policy_rule" "{{$.PrimaryResourceId}}" {
-  provider = google-beta
   firewall_policy = google_compute_firewall_policy.default.name
   description     = "Firewall policy rule with network scope"
   priority        = 9000
@@ -39,7 +36,6 @@ resource "google_compute_firewall_policy_rule" "{{$.PrimaryResourceId}}" {
 }
 
 resource "google_compute_network" "network" {
-  provider = google-beta
   name                    = "{{index $.ResourceIdVars "network"}}"
   auto_create_subnetworks = false
 }

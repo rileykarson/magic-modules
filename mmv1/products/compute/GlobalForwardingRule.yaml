@@ -89,10 +89,10 @@ samples:
           - 'ip_address'
   - name: 'external_tcp_proxy_lb_mig_backend'
     primary_resource_id: 'default'
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: 'beta'
     steps:
       - name: 'external_tcp_proxy_lb_mig_backend'
-        min_version: 'beta'
         resource_id_vars:
           tcp_proxy_xlb_network: 'tcp-proxy-xlb-network'
           tcp_proxy_xlb_subnet: 'tcp-proxy-xlb-subnet'
@@ -110,10 +110,10 @@ samples:
           - 'ip_address'
   - name: 'external_http_lb_mig_backend_custom_header'
     primary_resource_id: 'default'
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: 'beta'
     steps:
       - name: 'external_http_lb_mig_backend_custom_header'
-        min_version: 'beta'
         resource_id_vars:
           xlb_network_name: 'l7-xlb-network'
           backend_subnet_name: 'l7-xlb-subnet'
@@ -143,10 +143,10 @@ samples:
           - 'target'
   - name: 'global_forwarding_rule_internal'
     primary_resource_id: 'default'
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: 'beta'
     steps:
       - name: 'global_forwarding_rule_internal'
-        min_version: 'beta'
         resource_id_vars:
           forwarding_rule_name: 'global-rule'
           http_proxy_name: 'target-proxy'
@@ -187,10 +187,10 @@ samples:
           - 'target'
   - name: 'global_internal_http_lb_with_mig_backend'
     primary_resource_id: 'google_compute_forwarding_rule'
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: 'beta'
     steps:
       - name: 'global_internal_http_lb_with_mig_backend'
-        min_version: 'beta'
         resource_id_vars:
           gilb_network_name: 'l7-gilb-network'
           proxy_subnet_name: 'l7-gilb-proxy-subnet'
@@ -210,10 +210,10 @@ samples:
           - 'target'
   - name: 'private_service_connect_google_apis'
     primary_resource_id: 'default'
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: 'beta'
     steps:
       - name: 'private_service_connect_google_apis'
-        min_version: 'beta'
         resource_id_vars:
           network_name: 'my-network'
           subnetwork_name: 'my-subnetwork'
@@ -230,10 +230,10 @@ samples:
           - 'ip_address'
   - name: 'private_service_connect_google_apis_no_automate_dns'
     primary_resource_id: 'default'
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: 'beta'
     steps:
       - name: 'private_service_connect_google_apis_no_automate_dns'
-        min_version: 'beta'
         resource_id_vars:
           network_name: 'my-network'
           subnetwork_name: 'my-subnetwork'

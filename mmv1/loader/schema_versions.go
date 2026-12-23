@@ -14,8 +14,11 @@
 package loader
 
 import (
+	"fmt"
+
 	"github.com/GoogleCloudPlatform/magic-modules/mmv1/api"
 	"github.com/GoogleCloudPlatform/magic-modules/mmv1/api/product"
+	apiresource "github.com/GoogleCloudPlatform/magic-modules/mmv1/api/resource"
 	"github.com/GoogleCloudPlatform/magic-modules/mmv1/api/schemaversion"
 	"github.com/GoogleCloudPlatform/magic-modules/mmv1/google"
 )
@@ -129,9 +132,10 @@ func recordPropertiesInCatalog(c *schemaversion.Catalog, kind schemaversion.Bloc
 }
 
 // ResolveSampleVersions builds the MMv1 schema version catalog (including
-// out-of-version products) and infers minimum provider versions for every
-// loaded sample step. In Phase 1 (shadow mode), inferred versions are recorded
-// on each Step without changing filtering or rewriting HCL.
+// out-of-version products), infers minimum provider versions for every loaded
+// sample step, annotates non-GA documentation HCL with `provider = google-<ver>`,
+// validates redundant explicit sample/step `min_version` annotations, and
+// recomputes active test config funcs and slugs.
 func (l *Loader) ResolveSampleVersions() {
 	if l.SchemaCatalog == nil {
 		allProducts := make(map[string]*api.Product, len(l.Products)+len(l.catalogOnlyProducts))
@@ -145,12 +149,16 @@ func (l *Loader) ResolveSampleVersions() {
 	}
 
 	for _, p := range l.Products {
+		prodLowest := productLowestVersionName(p)
 		for _, r := range p.Objects {
+			resMinVer := resourceEffectiveMinVersion(r, prodLowest)
 			for _, sample := range r.Samples {
+				sample.ResetMinVersionErrors()
 				for _, step := range sample.Steps {
 					if step.TestHCLText != "" {
 						if v, err := schemaversion.AnalyzeHCL(step.TestHCLText, step.ConfigPath, l.SchemaCatalog); err != nil {
 							step.HCLParseErr = err
+							google.LogVerbose("HCL parse error in test config %s: %v", step.ConfigPath, err)
 						} else {
 							step.InferredTestMinVersion = v
 						}
@@ -160,12 +168,82 @@ func (l *Loader) ResolveSampleVersions() {
 							if step.HCLParseErr == nil {
 								step.HCLParseErr = err
 							}
+							google.LogVerbose("HCL parse error in doc config %s: %v", step.ConfigPath, err)
 						} else {
 							step.InferredDocMinVersion = v
+							step.InferredTestMinVersion = schemaversion.MaxVersion(step.InferredTestMinVersion, v)
+						}
+					}
+
+					effDocVer := schemaversion.MaxVersion(resMinVer, sample.MinVersion, step.MinVersion, step.InferredDocMinVersion)
+					step.ResolvedDocMinVersion = effDocVer
+					if step.DocumentationHCLText != "" && schemaversion.VersionIndex(effDocVer) > schemaversion.VersionIndex("ga") {
+						if annotated, err := schemaversion.AnnotateProvider(step.DocumentationHCLText, step.ConfigPath, effDocVer); err != nil {
+							google.LogVerbose("Skipping provider annotation for %s due to HCL parse error: %v", step.ConfigPath, err)
+						} else {
+							step.DocumentationHCLText = annotated
 						}
 					}
 				}
+				checkRedundantSampleMinVersion(r.Name, resMinVer, sample)
 			}
+			r.FinalizeSampleSetUp(l.sysfs)
+		}
+	}
+}
+
+func checkRedundantSampleMinVersion(resourceName, resMinVer string, sample *apiresource.Sample) {
+	if sample.MinVersion != "" {
+		redundant := schemaversion.VersionAtLeast(resMinVer, sample.MinVersion)
+		if !redundant && len(sample.Steps) > 0 {
+			allCovered := true
+			for idx, st := range sample.Steps {
+				if st.HCLParseErr != nil || st.InferredTestMinVersion == "" {
+					allCovered = false
+					break
+				}
+				if !schemaversion.VersionAtLeast(schemaversion.MaxVersion(resMinVer, st.InferredTestMinVersion), sample.MinVersion) {
+					allCovered = false
+					break
+				}
+				if st.ShouldGenerateDoc(idx, sample) {
+					if st.InferredDocMinVersion == "" ||
+						!schemaversion.VersionAtLeast(schemaversion.MaxVersion(resMinVer, st.InferredDocMinVersion), sample.MinVersion) {
+						allCovered = false
+						break
+					}
+				}
+			}
+			if allCovered {
+				redundant = true
+			}
+		}
+		if redundant {
+			sample.AddMinVersionError(fmt.Errorf(
+				"redundant `min_version: %s` on sample %q of resource %q; omit `min_version` when the resource or referenced MMv1 HCL schemas already require %s or higher",
+				sample.MinVersion, sample.Name, resourceName, sample.MinVersion,
+			))
+		}
+	}
+
+	for idx, st := range sample.Steps {
+		if st.MinVersion == "" {
+			continue
+		}
+		redundant := schemaversion.VersionAtLeast(schemaversion.MaxVersion(resMinVer, sample.MinVersion), st.MinVersion)
+		if !redundant && st.HCLParseErr == nil && st.InferredTestMinVersion != "" {
+			effTest := schemaversion.MaxVersion(resMinVer, sample.MinVersion, st.InferredTestMinVersion)
+			docOK := !st.ShouldGenerateDoc(idx, sample) || (st.InferredDocMinVersion != "" &&
+				schemaversion.VersionAtLeast(schemaversion.MaxVersion(resMinVer, sample.MinVersion, st.InferredDocMinVersion), st.MinVersion))
+			if schemaversion.VersionAtLeast(effTest, st.MinVersion) && docOK {
+				redundant = true
+			}
+		}
+		if redundant {
+			sample.AddMinVersionError(fmt.Errorf(
+				"redundant `min_version: %s` on step %q of sample %q in resource %q; omit `min_version` when the resource, parent sample, or referenced MMv1 HCL schemas already require %s or higher",
+				st.MinVersion, st.Name, sample.Name, resourceName, st.MinVersion,
+			))
 		}
 	}
 }

@@ -105,7 +105,8 @@ When an acceptance test needs PEM certificates, public keys, or private keys (or
      - name: "pubsub_topic_update"
        # primary_resource_id will be used for the Terraform resource id in the configuration file.
        primary_resource_id: "default"
-       # min_version can be set at the top level if it applies to all steps.
+       # Only set explicit min_version (with a comment) when non-schema API behavior requires it.
+       # Samples referencing beta-only resources/fields are version-gated and annotated automatically.
        min_version: beta
        steps:
          # The first step defines the initial create configuration.
@@ -187,12 +188,9 @@ When an acceptance test needs PEM certificates, public keys, or private keys (or
    ```
 
 4. For beta-only resources or features:
-   - If the resource or the whole test is beta-only
-      - Add `provider = google-beta` to every resource in the file.
-      - Add `min_version: beta` at the top sample level
-   - If only a single test step is beta-only
-      - Add `min_version: beta` at the individual step level
-   - If a GA resource depends on a beta-only Terraform resource in tests, keep the resource schema ungated in GA, gate only the sample with `min_version: beta` (matching sibling conventions), and verify it against `google-beta` rather than gating the schema or adding a raw HTTP bootstrapper.
+   - Do **not** add `provider = google-beta` to sample `.tf.tmpl` files, and do **not** add redundant `min_version: beta` to samples or steps. MMv1 automatically infers the required provider version from referenced MMv1 resource, data source, and field schemas, excludes beta-only tests from GA builds, and injects `provider = google-beta` into generated documentation and OiCS configs.
+   - Only add explicit `min_version: beta` (with an adjacent `#` comment) on a sample or step when gating depends on non-schema API behavior (such as a beta-only enum value on a GA `String` field) or a handwritten beta-only dependency (such as `google_project_service_identity`).
+   - If a GA resource depends on a beta-only Terraform resource in tests, keep the resource schema ungated in GA—for MMv1 dependencies, MMv1 gates the sample automatically; for handwritten beta-only dependencies, add explicit `min_version: beta` with a comment on the sample.
 
 {{< /tab >}}
 {{< tab "Handwritten" >}}

@@ -36,8 +36,8 @@ the [API]({{$.References.Api}}).
 {{- if $.Samples }}
 {{- $sample := index $.Samples 0 }}
 data "{{$.TerraformName}}" "default" {
-{{- if eq $.MinVersionObj.Name "beta" }}
-  provider = google-beta
+{{- if ne $.DocMinVersion "ga" }}
+  provider = {{ $.DocProviderName }}
 {{- end }}
 {{- range $fieldName := $.DatasourceRequiredFields }}
   {{ $fieldName }} = {{ $sample.ResourceType $.TerraformName }}.{{ $sample.PrimaryResourceId }}.{{ $fieldName }}

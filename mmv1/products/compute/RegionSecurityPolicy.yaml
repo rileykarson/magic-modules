@@ -211,6 +211,7 @@ samples:
       - name: 'region_security_policy_rule_ordering_with_multiple_rules_update'
   - name: 'region_security_policy_with_rules_network_match'
     primary_resource_id: 'policy'
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: 'beta'
     exclude_basic_doc: true
     external_providers:

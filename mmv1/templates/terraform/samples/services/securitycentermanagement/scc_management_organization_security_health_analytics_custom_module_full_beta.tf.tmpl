@@ -1,5 +1,4 @@
 resource "google_scc_management_organization_security_health_analytics_custom_module" "{{$.PrimaryResourceId}}" {
-  provider         = google-beta
   organization     = "{{index $.TestEnvVars "org_id"}}"
   location         = "global"
   display_name     = "{{index $.ResourceIdVars "display_name"}}"

@@ -77,11 +77,11 @@ samples:
         test_env_vars:
           org_id: 'ORG_ID'
   - name: 'network_security_security_profile_intercept'
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: 'beta'
     primary_resource_id: 'default'
     steps:
       - name: 'network_security_security_profile_intercept'
-        min_version: 'beta'
         resource_id_vars:
           resource_name: 'my-security-profile'
           network_name: 'my-network'

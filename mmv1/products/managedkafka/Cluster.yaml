@@ -55,6 +55,7 @@ samples:
           ca_pool_id: 'my-ca-pool'
   - name: 'managedkafka_cluster_cmek'
     primary_resource_id: 'example'
+    # Uses handwritten beta-only resource google_project_service_identity
     min_version: 'beta'
     bootstrap_iam:
       - member: "serviceAccount:service-{project_number}@gcp-sa-managedkafka.iam.gserviceaccount.com"
@@ -62,7 +63,6 @@ samples:
     external_providers: ["time"]
     steps:
       - name: 'managedkafka_cluster_cmek'
-        min_version: 'beta'
         resource_id_vars:
           cluster_id: 'my-cluster'
           key_name: 'example-key'

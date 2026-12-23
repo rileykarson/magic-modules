@@ -150,6 +150,7 @@ samples:
           cloud_run_service_name: 'cloudrun-srv-rp'
   - name: 'cloud_run_service_multicontainer'
     primary_resource_id: 'default'
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: 'beta'
     steps:
       - name: 'cloud_run_service_multicontainer'

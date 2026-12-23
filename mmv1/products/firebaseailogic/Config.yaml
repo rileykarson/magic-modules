@@ -38,13 +38,11 @@ custom_code:
   test_check_destroy: templates/terraform/custom_check_destroy/skip_delete_during_test.go.tmpl
 samples:
   - name: firebaseailogic_config_basic
-    min_version: beta
     primary_resource_id: default
     # Need the time_sleep resource
     external_providers: [time]
     steps:
       - name: firebaseailogic_config_basic
-        min_version: beta
         resource_id_vars:
           project_id: basic
         test_vars_overrides:
@@ -54,13 +52,11 @@ samples:
           org_id: ORG_ID
           billing_account: BILLING_ACCT
   - name: firebaseailogic_config_full
-    min_version: beta
     primary_resource_id: default
     # Need the time_sleep resource
     external_providers: [time]
     steps:
       - name: firebaseailogic_config_full
-        min_version: beta
         resource_id_vars:
           project_id: full
         test_vars_overrides:

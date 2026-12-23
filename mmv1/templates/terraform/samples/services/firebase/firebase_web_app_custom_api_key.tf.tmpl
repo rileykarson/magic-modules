@@ -1,5 +1,4 @@
 resource "google_firebase_web_app" "{{$.PrimaryResourceId}}" {
-	provider = google-beta
 	project = "{{index $.TestEnvVars "project_id"}}"
 	display_name = "{{index $.ResourceIdVars "display_name"}}"
 	api_key_id = google_apikeys_key.web.uid
@@ -7,7 +6,6 @@ resource "google_firebase_web_app" "{{$.PrimaryResourceId}}" {
 }
 
 resource "google_apikeys_key" "web" {
-	provider = google-beta
 	project  = "{{index $.TestEnvVars "project_id"}}"
 	name         = "{{index $.ResourceIdVars "api_key_name"}}"
 	display_name = "{{index $.ResourceIdVars "display_name"}}"

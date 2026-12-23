@@ -55,7 +55,6 @@ samples:
       - name: privileged_access_manager_settings_basic
   - name: privileged_access_manager_settings_empty
     primary_resource_id: settings
-    min_version: beta
     exclude_basic_doc: true
     external_providers:
       - time

@@ -59,10 +59,8 @@ autogen_status: TW9kZWxEZXZlbG9wbWVudENsdXN0ZXJBdXRvZ2VuVjJBZ2VudA==
 samples:
   - name: vertex_ai_model_development_cluster_basic
     primary_resource_id: default
-    min_version: beta
     steps:
       - name: vertex_ai_model_development_cluster_basic
-        min_version: beta
         resource_id_vars:
           model_development_cluster_id: tftest
           network_name: mdc-net
@@ -77,7 +75,6 @@ samples:
           - cluster_status
           - update_time
       - name: vertex_ai_model_development_cluster_update
-        min_version: beta
         resource_id_vars:
           model_development_cluster_id: tftest
           network_name: mdc-net
@@ -95,7 +92,6 @@ samples:
           - cluster_status
           - update_time
       - name: vertex_ai_model_development_cluster_update
-        min_version: beta
         resource_id_vars:
           model_development_cluster_id: tftest
           network_name: mdc-net
@@ -114,7 +110,6 @@ samples:
           - update_time
           - update_mode
       - name: vertex_ai_model_development_cluster_basic
-        min_version: beta
         resource_id_vars:
           model_development_cluster_id: tftest
           network_name: mdc-net
@@ -130,7 +125,6 @@ samples:
           - update_time
   - name: vertex_ai_model_development_cluster_gke
     primary_resource_id: default
-    min_version: beta
     bootstrap_iam:
       - member: "serviceAccount:service-{project_number}@gcp-sa-vertex-vtc.iam.gserviceaccount.com"
         role: "roles/resourcemanager.projectIamAdmin"
@@ -144,7 +138,6 @@ samples:
         role: "roles/hypercomputecluster.editor"
     steps:
       - name: vertex_ai_model_development_cluster_gke
-        min_version: beta
         resource_id_vars:
           model_development_cluster_id: tftest-gke
           network_name: mdc-gke-net
@@ -153,7 +146,6 @@ samples:
         test_vars_overrides:
           model_development_cluster_id: '"tfgen" + randomSuffix[:5]'
       - name: vertex_ai_model_development_cluster_gke_update
-        min_version: beta
         resource_id_vars:
           model_development_cluster_id: tftest-gke
           network_name: mdc-gke-net
@@ -163,7 +155,6 @@ samples:
           model_development_cluster_id: '"tfgen" + randomSuffix[:5]'
   - name: vertex_ai_model_development_cluster_gke_full
     primary_resource_id: default
-    min_version: beta
     bootstrap_iam:
       - member: "serviceAccount:service-{project_number}@gcp-sa-vertex-vtc.iam.gserviceaccount.com"
         role: "roles/resourcemanager.projectIamAdmin"
@@ -177,7 +168,6 @@ samples:
         role: "roles/hypercomputecluster.editor"
     steps:
       - name: vertex_ai_model_development_cluster_gke_full
-        min_version: beta
         resource_id_vars:
           model_development_cluster_id: tftest-gkf
           network_name: mdc-gkef-net

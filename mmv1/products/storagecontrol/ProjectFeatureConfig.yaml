@@ -39,14 +39,12 @@ datasource_experimental:
 samples:
   - name: storage_control_project_feature_config_basic
     primary_resource_id: example
-    min_version: beta
     steps:
       - name: storage_control_project_feature_config_basic
         resource_id_vars:
           feature_config_id: feature-config
   - name: storage_control_project_feature_config_full
     primary_resource_id: example
-    min_version: beta
     steps:
       - name: storage_control_project_feature_config_full
         resource_id_vars:

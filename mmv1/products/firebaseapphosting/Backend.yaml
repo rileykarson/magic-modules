@@ -74,6 +74,8 @@ samples:
           backend_id: '"full" + randomSuffix'
   - name: firebase_app_hosting_backend_github
     primary_resource_id: example
+    # Uses handwritten beta-only resource google_project_service_identity
+    min_version: beta
     exclude_test: true # Can't establish a Github connection in automated tests.
     steps:
       - name: firebase_app_hosting_backend_github

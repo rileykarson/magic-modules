@@ -28,7 +28,6 @@ resource "google_compute_subnetwork" "default" {
 # Reserved internal address
 resource "google_compute_address" "default" {
   name         = "{{index $.ResourceIdVars "l7_ilb_ip"}}"
-  provider     = google-beta
   subnetwork   = google_compute_subnetwork.default.id
   address_type = "INTERNAL"
   address      = "10.0.1.5"

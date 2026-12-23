@@ -71,7 +71,6 @@ samples:
           service_acct: 'SERVICE_ACCT'
   - name: 'region_network_firewall_policy_rule_network_scope_egress'
     primary_resource_id: 'primary'
-    min_version: beta
     steps:
       - name: 'region_network_firewall_policy_rule_network_scope_egress'
         resource_id_vars:
@@ -79,10 +78,8 @@ samples:
         test_env_vars:
           project_name: 'PROJECT_NAME'
           region: 'REGION'
-        min_version: beta
   - name: 'region_network_firewall_policy_rule_network_scope_ingress'
     primary_resource_id: 'primary'
-    min_version: beta
     steps:
       - name: 'region_network_firewall_policy_rule_network_scope_ingress'
         resource_id_vars:
@@ -91,7 +88,6 @@ samples:
         test_env_vars:
           project_name: 'PROJECT_NAME'
           region: 'REGION'
-        min_version: beta
   - name: 'region_network_firewall_policy_rule_network_context_egress'
     primary_resource_id: 'primary'
     steps:
@@ -112,10 +108,10 @@ samples:
           region: 'REGION'
   - name: 'firewall_policy_rule_target_type_internal_managed_lb_instance_regional'
     primary_resource_id: 'internal_managed_lb_rule'
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: "beta"
     steps:
       - name: 'firewall_policy_rule_target_type_internal_managed_lb_instance_regional'
-        min_version: "beta"
         resource_id_vars:
           network_name: 'fw-policy-net'
           fw_policy_name: 'simple-fw-policy'

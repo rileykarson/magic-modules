@@ -35,10 +35,8 @@ custom_code:
 samples:
   - name: runtimeconfig_config_basic
     primary_resource_id: config
-    min_version: beta
     steps:
       - name: runtimeconfig_config_basic
-        min_version: beta
         resource_id_vars:
           config_name: my-config
 parameters:

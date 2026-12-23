@@ -41,11 +41,9 @@ custom_code:
 samples:
   - name: firebase_app_check_debug_token_basic
     primary_resource_id: default
-    min_version: beta
     external_providers: [random, time]
     steps:
       - name: firebase_app_check_debug_token_basic
-        min_version: beta
         resource_id_vars:
           display_name: Debug Token
           token: 00000000-AAAA-BBBB-CCCC-000000000000

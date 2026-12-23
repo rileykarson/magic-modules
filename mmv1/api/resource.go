@@ -27,6 +27,7 @@ import (
 
 	"github.com/GoogleCloudPlatform/magic-modules/mmv1/api/product"
 	"github.com/GoogleCloudPlatform/magic-modules/mmv1/api/resource"
+	"github.com/GoogleCloudPlatform/magic-modules/mmv1/api/schemaversion"
 	"github.com/GoogleCloudPlatform/magic-modules/mmv1/api/utils"
 	"github.com/GoogleCloudPlatform/magic-modules/mmv1/google"
 )
@@ -2159,15 +2160,13 @@ func (r Resource) IamAttributes() []string {
 // Use the first valid config to create datasource and IAM resource test
 func (r Resource) FirstTestConfig() TestConfig {
 	for _, sample := range r.Samples {
-		if sample.ExcludeTest || (r.ProductMetadata.VersionObjOrClosest(r.TargetVersionName).CompareTo(r.ProductMetadata.VersionObjOrClosest(sample.MinVersion)) < 0) {
+		if sample.ExcludeTest || !schemaversion.VersionAtLeast(r.TargetVersionName, sample.MinVersion) {
 			continue
 		}
-		for _, step := range sample.Steps {
-			if r.ProductMetadata.VersionObjOrClosest(r.TargetVersionName).CompareTo(r.ProductMetadata.VersionObjOrClosest(step.MinVersion)) >= 0 {
-				return TestConfig{
-					Sample: sample,
-					Step:   step,
-				}
+		if steps := sample.TestSteps(); len(steps) > 0 {
+			return TestConfig{
+				Sample: sample,
+				Step:   steps[0],
 			}
 		}
 	}
@@ -2178,15 +2177,13 @@ func (r Resource) FirstTestConfig() TestConfig {
 // use this so they do not apply a skipped sample as setup.
 func (r Resource) FirstRunnableTestConfig() TestConfig {
 	for _, sample := range r.Samples {
-		if sample.ExcludeTest || sample.SkipTest != "" || (r.ProductMetadata.VersionObjOrClosest(r.TargetVersionName).CompareTo(r.ProductMetadata.VersionObjOrClosest(sample.MinVersion)) < 0) {
+		if sample.ExcludeTest || sample.SkipTest != "" || !schemaversion.VersionAtLeast(r.TargetVersionName, sample.MinVersion) {
 			continue
 		}
-		for _, step := range sample.Steps {
-			if r.ProductMetadata.VersionObjOrClosest(r.TargetVersionName).CompareTo(r.ProductMetadata.VersionObjOrClosest(step.MinVersion)) >= 0 {
-				return TestConfig{
-					Sample: sample,
-					Step:   step,
-				}
+		if steps := sample.TestSteps(); len(steps) > 0 {
+			return TestConfig{
+				Sample: sample,
+				Step:   steps[0],
 			}
 		}
 	}
@@ -2194,16 +2191,22 @@ func (r Resource) FirstRunnableTestConfig() TestConfig {
 }
 
 func (r Resource) SamplePrimaryResourceId() string {
+	sampleEligible := func(s *resource.Sample) bool {
+		if !schemaversion.VersionAtLeast(r.TargetVersionName, s.MinVersion) {
+			return false
+		}
+		if len(s.Steps) == 0 {
+			return true
+		}
+		return len(s.TestSteps()) > 0
+	}
 	samples := google.Reject(r.Samples, func(s *resource.Sample) bool {
-		return s.ExcludeTest
-	})
-	samples = google.Reject(samples, func(s *resource.Sample) bool {
-		return (r.ProductMetadata.VersionObjOrClosest(r.TargetVersionName).CompareTo(r.ProductMetadata.VersionObjOrClosest(s.MinVersion)) < 0)
+		return s.ExcludeTest || !sampleEligible(s)
 	})
 
 	if len(samples) == 0 {
 		samples = google.Reject(r.Samples, func(s *resource.Sample) bool {
-			return (r.ProductMetadata.VersionObjOrClosest(r.TargetVersionName).CompareTo(r.ProductMetadata.VersionObjOrClosest(s.MinVersion)) < 0)
+			return !sampleEligible(s)
 		})
 	}
 	if len(samples) == 0 {
@@ -2477,7 +2480,7 @@ func (r Resource) TestSamples() []*resource.Sample {
 		if s.ExcludeTest {
 			return true
 		}
-		if s.MinVersion != "" && slices.Index(product.ORDER, r.TargetVersionName) < slices.Index(product.ORDER, s.MinVersion) {
+		if !schemaversion.VersionAtLeast(r.TargetVersionName, s.MinVersion) {
 			return true
 		}
 		return len(s.TestSteps()) == 0
@@ -2569,6 +2572,96 @@ func (r Resource) TestSampleSetUp(sysfs fs.FS) {
 			}
 		}
 	}
+}
+
+// FinalizeSampleSetUp recomputes IAM config attachment, inherited variable
+// pruning, step slugs, and NewConfigFuncs using schema-inferred step versions
+// after loader.ResolveSampleVersions has run.
+func (r Resource) FinalizeSampleSetUp(sysfs fs.FS) {
+	var firstStep *resource.Step
+	var iamSampleBody string
+	if sysfs != nil && r.IamPolicy != nil && !r.IamPolicy.Exclude && r.IamPolicy.SampleConfigBody != "" {
+		if b, err := fs.ReadFile(sysfs, r.IamPolicy.SampleConfigBody); err == nil {
+			firstStep = r.FirstTestConfig().Step
+			iamSampleBody = string(b)
+		}
+	}
+	seenHCLByCamelSlug := make(map[string]string)
+	slugByBaseAndHCL := make(map[string]string)
+	for _, sample := range r.Samples {
+		sample.NewConfigFuncs = nil
+		if !schemaversion.VersionAtLeast(r.TargetVersionName, sample.MinVersion) {
+			continue
+		}
+		activeIdx := 0
+		for _, step := range sample.Steps {
+			if !schemaversion.VersionAtLeast(r.TargetVersionName, step.EffectiveTestMinVersion()) {
+				step.IamHCLText = ""
+				continue
+			}
+			if step == firstStep {
+				step.IamHCLText = iamSampleBody
+			} else {
+				step.IamHCLText = ""
+			}
+			step.ResetTestContextVars()
+			step.PruneUnusedInheritedVars()
+			if !sample.ExcludeTest {
+				camelBase := google.Camelize(step.Name, "lower")
+				dedupKey := camelBase + "\x00" + step.TestHCLText
+				if existingSlug, ok := slugByBaseAndHCL[dedupKey]; ok {
+					step.StepSlug = existingSlug
+				} else {
+					slug := step.Name
+					if _, taken := seenHCLByCamelSlug[google.Camelize(slug, "lower")]; taken {
+						slug = disambiguateStepSlug(sample.Name, step.Name, activeIdx, seenHCLByCamelSlug)
+					}
+					step.StepSlug = slug
+					seenHCLByCamelSlug[google.Camelize(slug, "lower")] = step.TestHCLText
+					slugByBaseAndHCL[dedupKey] = slug
+					sample.NewConfigFuncs = append(sample.NewConfigFuncs, step)
+				}
+				activeIdx++
+			}
+		}
+	}
+}
+
+// DocMinVersion returns the normalized minimum provider version for this
+// resource (combining product lowest version and resource min_version).
+func (r Resource) DocMinVersion() string {
+	if r.ProductMetadata != nil {
+		return schemaversion.NormalizeVersion(r.MinVersionObj().Name)
+	}
+	return schemaversion.NormalizeVersion(r.MinVersion)
+}
+
+// IamDocMinVersion returns the normalized minimum provider version for this
+// resource's IAM resources and data sources.
+func (r Resource) IamDocMinVersion() string {
+	v := r.DocMinVersion()
+	if r.IamPolicy != nil && r.IamPolicy.MinVersion != "" {
+		v = schemaversion.MaxVersion(v, r.IamPolicy.MinVersion)
+	}
+	return v
+}
+
+// DocProviderName returns the Terraform provider name for this resource's
+// documentation examples ("google" for GA, "google-<version>" otherwise).
+func (r Resource) DocProviderName() string {
+	if v := r.DocMinVersion(); v != "ga" {
+		return "google-" + v
+	}
+	return "google"
+}
+
+// IamDocProviderName returns the Terraform provider name for this resource's
+// IAM documentation examples ("google" for GA, "google-<version>" otherwise).
+func (r Resource) IamDocProviderName() string {
+	if v := r.IamDocMinVersion(); v != "ga" {
+		return "google-" + v
+	}
+	return "google"
 }
 
 // TestDependencies returns a map of service names to import aliases that are required

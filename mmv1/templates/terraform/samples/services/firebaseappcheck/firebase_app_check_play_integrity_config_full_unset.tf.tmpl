@@ -1,14 +1,10 @@
 # Enables the Play Integrity API
 resource "google_project_service" "play_integrity" {
-  provider = google-beta
-
   project = "{{index $.TestEnvVars "project_id"}}"
   service = "playintegrity.googleapis.com"
 }
 
 resource "google_firebase_android_app" "default" {
-  provider = google-beta
-
   project       = "{{index $.TestEnvVars "project_id"}}"
   display_name  = "Play Integrity app"
   package_name  = "{{index $.ResourceIdVars "package_name"}}"
@@ -24,8 +20,6 @@ resource "time_sleep" "wait_30s" {
 }
 
 resource "google_firebase_app_check_play_integrity_config" "{{$.PrimaryResourceId}}" {
-  provider = google-beta
-
   project   = "{{index $.TestEnvVars "project_id"}}"
   app_id    = google_firebase_android_app.default.app_id
   token_ttl = "7200s"

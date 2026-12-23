@@ -1,14 +1,10 @@
 data "google_tpu_v2_runtime_versions" "available" {
-  provider = google-beta
 }
 
 data "google_tpu_v2_accelerator_types" "available" {
-  provider = google-beta
 }
 
 resource "google_tpu_v2_vm" "{{$.PrimaryResourceId}}" {
-  provider = google-beta
-
   name = "{{index $.ResourceIdVars "vm_name"}}"
   zone = "us-central1-c"
   description = "Text description of the TPU."
@@ -65,8 +61,6 @@ resource "google_tpu_v2_vm" "{{$.PrimaryResourceId}}" {
 }
 
 resource "google_compute_subnetwork" "subnet" {
-  provider = google-beta
-
   name          = "{{index $.ResourceIdVars "subnet_name"}}"
   ip_cidr_range = "10.0.0.0/16"
   region        = "us-central1"
@@ -74,22 +68,16 @@ resource "google_compute_subnetwork" "subnet" {
 }
 
 resource "google_compute_network" "network" {
-  provider = google-beta
-
   name                    = "{{index $.ResourceIdVars "network_name"}}"
   auto_create_subnetworks = false
 }
 
 resource "google_service_account" "sa" {
-  provider = google-beta
-
   account_id   = "{{index $.ResourceIdVars "sa_id"}}"
   display_name = "Test TPU VM"
 }
 
 resource "google_compute_disk" "disk" {
-  provider = google-beta
-
   name  = "{{index $.ResourceIdVars "disk_name"}}"
   image = "debian-cloud/debian-13"
   size  = 10

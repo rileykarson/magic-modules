@@ -71,7 +71,7 @@ A data source can be used to retrieve policy data in advent you do not need crea
 
 ~> **Note:** `{{ $.IamTerraformName }}_binding` resources **can be** used in conjunction with `{{ $.IamTerraformName }}_member` resources **only if** they do not grant privilege to the same role.
 {{- end }}
-{{ if or (eq $.MinVersionObj.Name "beta") (eq $.IamPolicy.MinVersion "beta") }}
+{{ if eq $.IamDocMinVersion "beta" }}
 ~> **Warning:** This resource is in beta, and should be used with the terraform-provider-google-beta provider.
 See [Provider Versions](../guides/provider_versions.html.markdown) for more details on beta resources.
 {{- end }}
@@ -80,8 +80,8 @@ See [Provider Versions](../guides/provider_versions.html.markdown) for more deta
 
 ```hcl
 data "google_iam_policy" "admin" {
-{{- if eq $.MinVersionObj.Name "beta" }}
-  provider = google-beta
+{{- if ne $.IamDocMinVersion "ga" }}
+  provider = {{ $.IamDocProviderName }}
 {{- end }}
   binding {
     role = "{{if $.IamPolicy.AdminIamRole}}{{$.IamPolicy.AdminIamRole }}{{else}}{{$.IamPolicy.AllowedIamRole}}{{end}}"
@@ -92,8 +92,8 @@ data "google_iam_policy" "admin" {
 }
 
 resource "{{ $.IamTerraformName }}_policy" "policy" {
-{{- if eq $.MinVersionObj.Name "beta" }}
-  provider = google-beta
+{{- if ne $.IamDocMinVersion "ga" }}
+  provider = {{ $.IamDocProviderName }}
 {{- end }}
 {{- if $.IamPolicy.ExampleConfigBody}}
 {{ customTemplate $ $.IamPolicy.ExampleConfigBody false }}
@@ -110,8 +110,8 @@ With IAM Conditions:
 
 ```hcl
 data "google_iam_policy" "admin" {
-{{- if eq $.MinVersionObj.Name "beta" }}
-  provider = google-beta
+{{- if ne $.IamDocMinVersion "ga" }}
+  provider = {{ $.IamDocProviderName }}
 {{- end }}
   binding {
     role = "{{if $.IamPolicy.AdminIamRole}}{{$.IamPolicy.AdminIamRole }}{{else}}{{$.IamPolicy.AllowedIamRole}}{{end}}"
@@ -128,8 +128,8 @@ data "google_iam_policy" "admin" {
 }
 
 resource "{{ $.IamTerraformName }}_policy" "policy" {
-{{- if eq $.MinVersionObj.Name "beta" }}
-  provider = google-beta
+{{- if ne $.IamDocMinVersion "ga" }}
+  provider = {{ $.IamDocProviderName }}
 {{- end }}
 {{- if $.IamPolicy.ExampleConfigBody}}
 {{ customTemplate $ $.IamPolicy.ExampleConfigBody false }}
@@ -146,8 +146,8 @@ resource "{{ $.IamTerraformName }}_policy" "policy" {
 
 ```hcl
 resource "{{ $.IamTerraformName }}_binding" "binding" {
-{{- if eq $.MinVersionObj.Name "beta" }}
-  provider = google-beta
+{{- if ne $.IamDocMinVersion "ga" }}
+  provider = {{ $.IamDocProviderName }}
 {{- end }}
 {{- if $.IamPolicy.ExampleConfigBody}}
 {{ customTemplate $ $.IamPolicy.ExampleConfigBody false }}
@@ -167,8 +167,8 @@ With IAM Conditions:
 
 ```hcl
 resource "{{ $.IamTerraformName }}_binding" "binding" {
-{{- if eq $.MinVersionObj.Name "beta" }}
-  provider = google-beta
+{{- if ne $.IamDocMinVersion "ga" }}
+  provider = {{ $.IamDocProviderName }}
 {{- end }}
 {{- if $.IamPolicy.ExampleConfigBody}}
 {{ customTemplate $ $.IamPolicy.ExampleConfigBody false }}
@@ -194,8 +194,8 @@ resource "{{ $.IamTerraformName }}_binding" "binding" {
 
 ```hcl
 resource "{{ $.IamTerraformName }}_member" "member" {
-{{- if eq $.MinVersionObj.Name "beta" }}
-  provider = google-beta
+{{- if ne $.IamDocMinVersion "ga" }}
+  provider = {{ $.IamDocProviderName }}
 {{- end }}
 {{- if $.IamPolicy.ExampleConfigBody}}
 {{ customTemplate $ $.IamPolicy.ExampleConfigBody false }}
@@ -213,8 +213,8 @@ With IAM Conditions:
 
 ```hcl
 resource "{{ $.IamTerraformName }}_member" "member" {
-{{- if eq $.MinVersionObj.Name "beta" }}
-  provider = google-beta
+{{- if ne $.IamDocMinVersion "ga" }}
+  provider = {{ $.IamDocProviderName }}
 {{- end }}
 {{- if $.IamPolicy.ExampleConfigBody}}
 {{ customTemplate $ $.IamPolicy.ExampleConfigBody false }}

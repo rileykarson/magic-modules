@@ -69,10 +69,10 @@ samples:
           resource_name: my-grpc-route
   - name: network_services_grpc_route_location
     primary_resource_id: default
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: beta
     steps:
       - name: network_services_grpc_route_location
-        min_version: beta
         resource_id_vars:
           resource_name: my-grpc-route
 parameters:

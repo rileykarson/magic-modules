@@ -52,11 +52,7 @@ func TestAcc{{ $.ResourceName }}IamBindingGenerated(t *testing.T) {
 
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
-{{- if eq $.MinVersionObj.Name "beta" }}
-		ProtoV5ProviderFactories: acctest.ProtoV5ProviderBetaFactories(t),
-{{-  else }}
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
-{{-  end }}
 {{- if $sample.ExternalProviders }}
 		ExternalProviders: map[string]resource.ExternalProvider{
 	{{- range $provider := $sample.ExternalProviders }}
@@ -108,11 +104,7 @@ func TestAcc{{ $.ResourceName }}IamMemberGenerated(t *testing.T) {
 		},
 {{-  end }}
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
-{{- if eq $.MinVersionObj.Name "beta" }}
-		ProtoV5ProviderFactories: acctest.ProtoV5ProviderBetaFactories(t),
-{{-  else }}
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
-{{-  end }}
 {{- if $sample.ExternalProviders }}
 	    ExternalProviders: map[string]resource.ExternalProvider{
 	{{- range $provider := $sample.ExternalProviders }}
@@ -153,11 +145,7 @@ func TestAcc{{ $.ResourceName }}IamPolicyGenerated(t *testing.T) {
 
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
-{{- if eq $.MinVersionObj.Name "beta" }}
-		ProtoV5ProviderFactories: acctest.ProtoV5ProviderBetaFactories(t),
-{{-  else }}
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
-{{-  end }}
 {{- if $sample.ExternalProviders }}
 	    ExternalProviders: map[string]resource.ExternalProvider{
 	{{- range $provider := $sample.ExternalProviders }}
@@ -204,11 +192,7 @@ func TestAcc{{ $.ResourceName }}IamBindingGenerated_withCondition(t *testing.T) 
 
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
-{{- if eq $.MinVersionObj.Name "beta" }}
-		ProtoV5ProviderFactories: acctest.ProtoV5ProviderBetaFactories(t),
-{{-  else }}
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
-{{-  end }}
 {{- if $sample.ExternalProviders }}
 	    ExternalProviders: map[string]resource.ExternalProvider{
 	{{- range $provider := $sample.ExternalProviders }}
@@ -240,11 +224,7 @@ func TestAcc{{ $.ResourceName }}IamBindingGenerated_withAndWithoutCondition(t *t
 
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
-{{- if eq $.MinVersionObj.Name "beta" }}
-		ProtoV5ProviderFactories: acctest.ProtoV5ProviderBetaFactories(t),
-{{-  else }}
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
-{{-  end }}
 {{- if $sample.ExternalProviders }}
 	    ExternalProviders: map[string]resource.ExternalProvider{
 	{{- range $provider := $sample.ExternalProviders }}
@@ -287,11 +267,7 @@ func TestAcc{{ $.ResourceName }}IamMemberGenerated_withCondition(t *testing.T) {
 
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
-{{- if eq $.MinVersionObj.Name "beta" }}
-	ProtoV5ProviderFactories: acctest.ProtoV5ProviderBetaFactories(t),
-{{-  else }}
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
-{{-  end }}
 {{- if $sample.ExternalProviders }}
 	    ExternalProviders: map[string]resource.ExternalProvider{
 	{{- range $provider := $sample.ExternalProviders }}
@@ -323,11 +299,7 @@ func TestAcc{{ $.ResourceName }}IamMemberGenerated_withAndWithoutCondition(t *te
 
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
-{{- if eq $.MinVersionObj.Name "beta" }}
-		ProtoV5ProviderFactories: acctest.ProtoV5ProviderBetaFactories(t),
-{{-  else }}
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
-{{-  end }}
 {{- if $sample.ExternalProviders }}
 	    ExternalProviders: map[string]resource.ExternalProvider{
 	{{- range $provider := $sample.ExternalProviders }}
@@ -384,11 +356,7 @@ func TestAcc{{ $.ResourceName }}IamPolicyGenerated_withCondition(t *testing.T) {
 
 	acctest.VcrTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
-{{- if eq $.MinVersionObj.Name "beta" }}
-		ProtoV5ProviderFactories: acctest.ProtoV5ProviderBetaFactories(t),
-{{-  else }}
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
-{{-  end }}
 {{- if $sample.ExternalProviders }}
 	    ExternalProviders: map[string]resource.ExternalProvider{
 	{{- range $provider := $sample.ExternalProviders }}
@@ -423,9 +391,6 @@ func testAcc{{ $.ResourceName }}IamMember_basicGenerated(context map[string]inte
 	return acctest.Nprintf(`
 {{ $step.TestHCLText }}
 resource "{{ $.IamTerraformName }}_member" "foo" {
-{{- if eq $.MinVersionObj.Name "beta" }}
-  provider = google-beta
-{{-  end }}
 {{ customTemplate $ $.IamPolicy.SampleConfigBody false }}
   role = "%{role}"
   member = "user:admin@hashicorptest.com"
@@ -437,9 +402,6 @@ func testAcc{{ $.ResourceName }}IamPolicy_basicGenerated(context map[string]inte
 	return acctest.Nprintf(`
 {{ $step.TestHCLText }}
 data "google_iam_policy" "foo" {
-{{- if eq $.MinVersionObj.Name "beta" }}
-  provider = google-beta
-{{-  end }}
   binding {
     role = "%{role}"
     members = ["user:admin@hashicorptest.com"]
@@ -453,17 +415,11 @@ data "google_iam_policy" "foo" {
 }
 
 resource "{{ $.IamTerraformName }}_policy" "foo" {
-{{- if eq $.MinVersionObj.Name "beta" }}
-  provider = google-beta
-{{-  end }}
 {{ customTemplate $ $.IamPolicy.SampleConfigBody false }}
   policy_data = data.google_iam_policy.foo.policy_data
 }
 
 data "{{ $.IamTerraformName }}_policy" "foo" {
-{{- if eq $.MinVersionObj.Name "beta" }}
-  provider = google-beta
-{{-  end }}
 {{ customTemplate $ $.IamPolicy.SampleConfigBody false }}
   depends_on = [
     {{ $.IamTerraformName }}_policy.foo
@@ -476,15 +432,9 @@ func testAcc{{ $.ResourceName }}IamPolicy_emptyBinding(context map[string]interf
 	return acctest.Nprintf(`
 {{ $step.TestHCLText }}
 data "google_iam_policy" "empty" {
-{{- if eq $.MinVersionObj.Name "beta" }}
-  provider = google-beta
-{{-  end }}
 }
 
 resource "{{ $.IamTerraformName }}_policy" "foo" {
-{{- if eq $.MinVersionObj.Name "beta" }}
-  provider = google-beta
-{{-  end }}
 {{ customTemplate $ $.IamPolicy.SampleConfigBody false }}
   policy_data = data.google_iam_policy.empty.policy_data
 }
@@ -495,9 +445,6 @@ func testAcc{{ $.ResourceName }}IamBinding_basicGenerated(context map[string]int
 	return acctest.Nprintf(`
 {{ $step.TestHCLText }}
 resource "{{ $.IamTerraformName }}_binding" "foo" {
-{{- if eq $.MinVersionObj.Name "beta" }}
-  provider = google-beta
-{{-  end }}
 {{ customTemplate $ $.IamPolicy.SampleConfigBody false }}
   role = "%{role}"
   members = ["user:admin@hashicorptest.com"]
@@ -509,9 +456,6 @@ func testAcc{{ $.ResourceName }}IamBinding_updateGenerated(context map[string]in
 	return acctest.Nprintf(`
 {{ $step.TestHCLText }}
 resource "{{ $.IamTerraformName }}_binding" "foo" {
-{{- if eq $.MinVersionObj.Name "beta" }}
-  provider = google-beta
-{{-  end }}
 {{ customTemplate $ $.IamPolicy.SampleConfigBody false }}
   role = "%{role}"
   members = ["user:admin@hashicorptest.com", "user:gterraformtest1@gmail.com"]
@@ -523,9 +467,6 @@ func testAcc{{ $.ResourceName }}IamBinding_withConditionGenerated(context map[st
 	return acctest.Nprintf(`
 {{ $step.TestHCLText }}
 resource "{{ $.IamTerraformName }}_binding" "foo" {
-{{- if eq $.MinVersionObj.Name "beta" }}
-  provider = google-beta
-{{-  end }}
 {{ customTemplate $ $.IamPolicy.SampleConfigBody false }}
   role = "%{role}"
   members = ["user:admin@hashicorptest.com"]
@@ -542,18 +483,12 @@ func testAcc{{ $.ResourceName }}IamBinding_withAndWithoutConditionGenerated(cont
 	return acctest.Nprintf(`
 {{ $step.TestHCLText }}
 resource "{{ $.IamTerraformName }}_binding" "foo" {
-{{- if eq $.MinVersionObj.Name "beta" }}
-  provider = google-beta
-{{-  end }}
 {{ customTemplate $ $.IamPolicy.SampleConfigBody false }}
   role = "%{role}"
   members = ["user:admin@hashicorptest.com"]
 }
 
 resource "{{ $.IamTerraformName }}_binding" "foo2" {
-{{- if eq $.MinVersionObj.Name "beta" }}
-  provider = google-beta
-{{-  end }}
 {{ customTemplate $ $.IamPolicy.SampleConfigBody false }}
   role = "%{role}"
   members = ["user:admin@hashicorptest.com"]
@@ -565,9 +500,6 @@ resource "{{ $.IamTerraformName }}_binding" "foo2" {
 }
 
 resource "{{ $.IamTerraformName }}_binding" "foo3" {
-{{- if eq $.MinVersionObj.Name "beta" }}
-  provider = google-beta
-{{-  end }}
 {{ customTemplate $ $.IamPolicy.SampleConfigBody false }}
   role = "%{role}"
   members = ["user:admin@hashicorptest.com"]
@@ -585,9 +517,6 @@ func testAcc{{ $.ResourceName }}IamMember_withConditionGenerated(context map[str
 	return acctest.Nprintf(`
 {{ $step.TestHCLText }}
 resource "{{ $.IamTerraformName }}_member" "foo" {
-{{- if eq $.MinVersionObj.Name "beta" }}
-  provider = google-beta
-{{-  end }}
 {{ customTemplate $ $.IamPolicy.SampleConfigBody false }}
   role = "%{role}"
   member = "user:admin@hashicorptest.com"
@@ -604,18 +533,12 @@ func testAcc{{ $.ResourceName }}IamMember_withAndWithoutConditionGenerated(conte
 	return acctest.Nprintf(`
 {{ $step.TestHCLText }}
 resource "{{ $.IamTerraformName }}_member" "foo" {
-{{- if eq $.MinVersionObj.Name "beta" }}
-  provider = google-beta
-{{-  end }}
 {{ customTemplate $ $.IamPolicy.SampleConfigBody false }}
   role = "%{role}"
   member = "user:admin@hashicorptest.com"
 }
 
 resource "{{ $.IamTerraformName }}_member" "foo2" {
-{{- if eq $.MinVersionObj.Name "beta" }}
-  provider = google-beta
-{{-  end }}
 {{ customTemplate $ $.IamPolicy.SampleConfigBody false }}
   role = "%{role}"
   member = "user:admin@hashicorptest.com"
@@ -627,9 +550,6 @@ resource "{{ $.IamTerraformName }}_member" "foo2" {
 }
 
 resource "{{ $.IamTerraformName }}_member" "foo3" {
-{{- if eq $.MinVersionObj.Name "beta" }}
-  provider = google-beta
-{{-  end }}
 {{ customTemplate $ $.IamPolicy.SampleConfigBody false }}
   role = "%{role}"
   member = "user:admin@hashicorptest.com"
@@ -647,9 +567,6 @@ func testAcc{{ $.ResourceName }}IamPolicy_withConditionGenerated(context map[str
 	return acctest.Nprintf(`
 {{ $step.TestHCLText }}
 data "google_iam_policy" "foo" {
-{{- if eq $.MinVersionObj.Name "beta" }}
-  provider = google-beta
-{{-  end }}
   binding {
     role = "%{role}"
     members = ["user:admin@hashicorptest.com"]
@@ -678,9 +595,6 @@ data "google_iam_policy" "foo" {
 }
 
 resource "{{ $.IamTerraformName }}_policy" "foo" {
-{{- if eq $.MinVersionObj.Name "beta" }}
-  provider = google-beta
-{{-  end }}
 {{ customTemplate $ $.IamPolicy.SampleConfigBody false }}
   policy_data = data.google_iam_policy.foo.policy_data
 }

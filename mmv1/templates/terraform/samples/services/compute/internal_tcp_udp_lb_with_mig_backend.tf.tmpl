@@ -3,14 +3,12 @@
 # VPC
 resource "google_compute_network" "ilb_network" {
   name                    = "{{index $.ResourceIdVars "ilb_network_name"}}"
-  provider                = google-beta
   auto_create_subnetworks = false
 }
 
 # backed subnet
 resource "google_compute_subnetwork" "ilb_subnet" {
   name          = "{{index $.ResourceIdVars "backend_subnet_name"}}"
-  provider      = google-beta
   ip_cidr_range = "10.0.1.0/24"
   region        = "europe-west1"
   network       = google_compute_network.ilb_network.id
@@ -20,7 +18,6 @@ resource "google_compute_subnetwork" "ilb_subnet" {
 resource "google_compute_forwarding_rule" "{{$.PrimaryResourceId}}" {
   name                  = "{{index $.ResourceIdVars "forwarding_rule_name"}}"
   backend_service       = google_compute_region_backend_service.default.id
-  provider              = google-beta
   region                = "europe-west1"
   ip_protocol           = "TCP"
   load_balancing_scheme = "INTERNAL"
@@ -33,7 +30,6 @@ resource "google_compute_forwarding_rule" "{{$.PrimaryResourceId}}" {
 # backend service
 resource "google_compute_region_backend_service" "default" {
   name                  = "{{index $.ResourceIdVars "backend_service_name"}}"
-  provider              = google-beta
   region                = "europe-west1"
   protocol              = "TCP"
   load_balancing_scheme = "INTERNAL"
@@ -47,7 +43,6 @@ resource "google_compute_region_backend_service" "default" {
 # instance template
 resource "google_compute_instance_template" "instance_template" {
   name         = "{{index $.ResourceIdVars "mig_template_name"}}"
-  provider     = google-beta
   machine_type = "e2-small"
   tags         = ["allow-ssh","allow-health-check"]
 
@@ -95,7 +90,6 @@ resource "google_compute_instance_template" "instance_template" {
 # health check
 resource "google_compute_region_health_check" "default" {
   name     = "{{index $.ResourceIdVars "hc_name"}}"
-  provider = google-beta
   region   = "europe-west1"
   http_health_check {
     port = "80"
@@ -105,7 +99,6 @@ resource "google_compute_region_health_check" "default" {
 # MIG
 resource "google_compute_region_instance_group_manager" "mig" {
   name     = "{{index $.ResourceIdVars "mig_name"}}"
-  provider = google-beta
   region   = "europe-west1"
   version {
     instance_template = google_compute_instance_template.instance_template.id
@@ -118,7 +111,6 @@ resource "google_compute_region_instance_group_manager" "mig" {
 # allow all access from health check ranges
 resource "google_compute_firewall" "fw_hc" {
   name          = "{{index $.ResourceIdVars "fw_allow_hc_name"}}"
-  provider      = google-beta
   direction     = "INGRESS"
   network       = google_compute_network.ilb_network.id
   source_ranges = ["130.211.0.0/22", "35.191.0.0/16", "35.235.240.0/20"]
@@ -131,7 +123,6 @@ resource "google_compute_firewall" "fw_hc" {
 # allow communication within the subnet 
 resource "google_compute_firewall" "fw_ilb_to_backends" {
   name          = "{{index $.ResourceIdVars "fw_allow_ilb_to_backends_name"}}"
-  provider      = google-beta
   direction     = "INGRESS"
   network       = google_compute_network.ilb_network.id
   source_ranges = ["10.0.1.0/24"]
@@ -149,7 +140,6 @@ resource "google_compute_firewall" "fw_ilb_to_backends" {
 # allow SSH
 resource "google_compute_firewall" "fw_ilb_ssh" {
   name          = "{{index $.ResourceIdVars "fw_allow_ilb_ssh_name"}}"
-  provider      = google-beta
   direction     = "INGRESS"
   network       = google_compute_network.ilb_network.id
   allow {
@@ -163,7 +153,6 @@ resource "google_compute_firewall" "fw_ilb_ssh" {
 # test instance
 resource "google_compute_instance" "vm_test" {
   name         = "{{index $.ResourceIdVars "vm_test_name"}}"
-  provider     = google-beta
   zone         = "europe-west1-b"
   machine_type = "e2-small"
   network_interface {

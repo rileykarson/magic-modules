@@ -62,10 +62,10 @@ samples:
           - force_destroy
   - name: vertex_ai_featurestore_with_beta_fields
     primary_resource_id: featurestore
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: beta
     steps:
       - name: vertex_ai_featurestore_with_beta_fields
-        min_version: beta
         resource_id_vars:
           name: terraform_featurestore_2
           kms_key_name: kms-name

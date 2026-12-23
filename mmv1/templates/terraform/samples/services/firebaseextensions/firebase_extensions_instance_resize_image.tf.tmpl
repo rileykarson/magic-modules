@@ -1,5 +1,4 @@
 resource "google_storage_bucket" "images" {
-  provider                    = google-beta
   project                     = "{{index $.TestEnvVars "project_id"}}"
   name                        = "{{index $.ResourceIdVars "bucket_id"}}"
   location                    = "US"
@@ -10,7 +9,6 @@ resource "google_storage_bucket" "images" {
 }
 
 resource "google_firebase_extensions_instance" "resize_image" {
-  provider = google-beta
   project  = "{{index $.TestEnvVars "project_id"}}"
   instance_id = "{{index $.ResourceIdVars "instance-id"}}"
   config {

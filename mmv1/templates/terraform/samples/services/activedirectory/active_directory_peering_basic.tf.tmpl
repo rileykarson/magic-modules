@@ -1,5 +1,4 @@
 resource "google_active_directory_peering" "ad-domain-peering" {
-    provider           = google-beta
     domain_resource    = google_active_directory_domain.ad-domain.name
     peering_id         = "ad-domain-peering"
     authorized_network = google_compute_network.peered-network.id
@@ -10,7 +9,6 @@ resource "google_active_directory_peering" "ad-domain-peering" {
 }
 
 resource "google_active_directory_domain" "ad-domain" {
-    provider            = google-beta
     domain_name         = "{{index $.ResourceIdVars "domain_name"}}"
     locations           = ["us-central1"]
     reserved_ip_range   = "192.168.255.0/24"
@@ -19,24 +17,20 @@ resource "google_active_directory_domain" "ad-domain" {
 }
 
 resource "google_compute_network" "peered-network" {
-    provider = google-beta
     project  = google_project_service.compute.project
     name     = "ad-peered-network"
 }
 
 resource "google_compute_network" "source-network" {
-    provider = google-beta
     name     = "ad-network"
 }
 
 resource "google_project_service" "compute" {
-    provider = google-beta
     project  = google_project.peered-project.project_id
     service  = "compute.googleapis.com"
 }
 
 resource "google_project" "peered-project" {
-    provider        = google-beta
     name            = "{{index $.ResourceIdVars "project_id"}}"
     project_id      = "{{index $.ResourceIdVars "project_id"}}"
     org_id          = "{{index $.TestEnvVars "org_id"}}"

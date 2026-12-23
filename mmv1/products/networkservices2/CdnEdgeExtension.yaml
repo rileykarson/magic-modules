@@ -45,7 +45,6 @@ sweeper:
 samples:
   - name: 'network_services_cdn_edge_extension_basic'
     primary_resource_id: 'default'
-    min_version: 'beta'
     # Excluded from generated tests because WasmPlugin requires uploading a compiled .wasm
     # artifact to Artifact Registry in a pre-apply step; covered by the handwritten test in
     # mmv1/third_party/terraform/services/networkservices2/resource_network_services_cdn_edge_extension_test.go.tmpl.

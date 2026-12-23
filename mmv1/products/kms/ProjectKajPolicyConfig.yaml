@@ -53,11 +53,9 @@ custom_code:
 samples:
   - name: kms_project_kaj_policy_config_basic
     primary_resource_id: example
-    min_version: beta
     external_providers: [time]
     steps:
       - name: kms_project_kaj_policy_config_basic
-        min_version: beta
         resource_id_vars:
           project_id: my-project
         test_env_vars:

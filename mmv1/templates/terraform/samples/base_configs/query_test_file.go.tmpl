@@ -104,9 +104,6 @@ func TestAcc{{ $.ResourceName }}ListQuery_generated(t *testing.T) {
 			tfversion.SkipBelow(tfversion.Version1_14_0),
 		},
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
-{{- if $.VersionedProvider $sample.MinVersion }}
-		ProtoV5ProviderFactories: acctest.ProtoV5ProviderBetaFactories(t),
-{{- else }}
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
 	{{- if $sample.ExternalProviders }}
 		ExternalProviders: map[string]resource.ExternalProvider{
@@ -115,7 +112,6 @@ func TestAcc{{ $.ResourceName }}ListQuery_generated(t *testing.T) {
 		{{- end }}
 		},
 	{{- end }}
-{{- end }}
 {{- if not $.ExcludeDelete }}
 		CheckDestroy: testAccCheck{{ $.ResourceName }}DestroyProducer(t),
 {{- end }}
@@ -167,7 +163,7 @@ variable "{{ $n }}" { type = string }
 	{{- end }}
 {{- end }}
 list "{{ $sample.ResourceType $.TerraformName }}" "list_query" {
-    provider = {{ if $.VersionedProvider $sample.MinVersion }}google-beta{{ else }}google{{ end }}
+    provider = google
 	limit = 10000
     config {
 {{- range $scope := $.ListScopeProperties }}

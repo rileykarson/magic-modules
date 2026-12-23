@@ -20,6 +20,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//mmv1/api/product",
+        "//mmv1/api/schemaversion",
         "//mmv1/api/utils",
         "//mmv1/google",
         "@in_gopkg_yaml_v3//:yaml_v3",

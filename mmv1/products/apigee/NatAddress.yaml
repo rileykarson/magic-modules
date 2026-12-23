@@ -52,6 +52,8 @@ error_retry_predicates:
   - 'transport_tpg.IsApigeeRetryableError'
 samples:
   - name: apigee_nat_address_basic
+    # Uses handwritten beta-only resource google_project_service_identity
+    min_version: beta
     exclude_test: true
     steps:
       - name: apigee_nat_address_basic
@@ -71,6 +73,8 @@ samples:
           org_id: ORG_ID
           billing_account: BILLING_ACCT
   - name: apigee_nat_address_with_activate
+    # Uses handwritten beta-only resource google_project_service_identity
+    min_version: beta
     exclude_test: true
     steps:
       - name: apigee_nat_address_with_activate

@@ -48,19 +48,19 @@ samples:
           pubsub_topic: hl7-v2-notifications
   - name: healthcare_hl7_v2_store_parser_config
     primary_resource_id: store
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: beta
     steps:
       - name: healthcare_hl7_v2_store_parser_config
-        min_version: beta
         resource_id_vars:
           dataset_name: example-dataset
           hl7_v2_store_name: example-hl7-v2-store
   - name: healthcare_hl7_v2_store_unschematized
     primary_resource_id: store
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: beta
     steps:
       - name: healthcare_hl7_v2_store_unschematized
-        min_version: beta
         resource_id_vars:
           dataset_name: example-dataset
           hl7_v2_store_name: example-hl7-v2-store

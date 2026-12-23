@@ -40,7 +40,7 @@ managed resources.
 
 ```hcl
 list "{{$.TerraformName}}_iam_member" "all" {
-  provider = {{ if eq $.MinVersion "beta" }}google-beta{{ else }}google{{ end }}
+  provider = {{ $.IamDocProviderName }}
 
   config {
     {{ underscore $.IamParentResourceName }} = "my-{{ underscore $.IamParentResourceName }}"

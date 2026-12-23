@@ -1,13 +1,11 @@
 # VPC network
 resource "google_compute_network" "default" {
-  provider                = google-beta
   name                    = "{{index $.Vars "vpc_network"}}"
   auto_create_subnetworks = false
 }
 
 # Subnet
 resource "google_compute_subnetwork" "default" {
-  provider      = google-beta
   name          = "{{index $.Vars "vpc_subnet"}}"
   ip_cidr_range = "10.0.1.0/24"
   region        = "europe-west1"
@@ -15,7 +13,6 @@ resource "google_compute_subnetwork" "default" {
 }
 
 resource "google_compute_instance" "{{$.PrimaryResourceId}}" {
-  provider = google-beta
   name     = "{{index $.Vars "sqlserver_vm"}}"
   boot_disk {
     auto_delete = true
@@ -40,7 +37,6 @@ resource "google_compute_instance" "{{$.PrimaryResourceId}}" {
 }
 
 resource "google_compute_firewall" "sql_server_1433" {
-  provider      = google-beta
   name          = "{{index $.Vars "sql_server_1433_3"}}"
   allow {
     ports    = ["1433"]

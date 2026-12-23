@@ -133,10 +133,8 @@ samples:
           pubsub_topic: fhir-notifications
   - name: healthcare_fhir_store_consent_config
     primary_resource_id: default
-    min_version: beta
     steps:
       - name: healthcare_fhir_store_consent_config
-        min_version: beta
         resource_id_vars:
           dataset_name: example-dataset
           fhir_store_name: example-fhir-store

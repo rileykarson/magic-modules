@@ -1,9 +1,7 @@
 data "google_project" "project" {
-  provider = google-beta
 }
 
 resource "google_storage_bucket" "bucket" {
-  provider                    = google-beta
   name                        = "{{index $.ResourceIdVars "storage_bucket"}}"
   location                    = "us-central1"
   uniform_bucket_level_access = true
@@ -11,7 +9,6 @@ resource "google_storage_bucket" "bucket" {
 }
 
 resource "google_vertex_ai_pipeline_job" "{{$.PrimaryResourceId}}" {
-  provider        = google-beta
   display_name    = "{{index $.ResourceIdVars "pipeline_job_id"}}"
   pipeline_job_id = "{{index $.ResourceIdVars "pipeline_job_id"}}"
   region          = "us-central1"

@@ -92,10 +92,10 @@ samples:
           route_name: 'route-ilb'
   - name: 'route_ilb_vip'
     primary_resource_id: 'route-ilb'
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: 'beta'
     steps:
       - name: 'route_ilb_vip'
-        min_version: 'beta'
         resource_id_vars:
           producer_name: 'producer'
           consumer_name: 'consumer'

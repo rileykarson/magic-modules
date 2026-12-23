@@ -98,10 +98,10 @@ samples:
           subnetwork_name: log-test-subnetwork
   - name: subnetwork_internal_l7lb
     primary_resource_id: network-for-l7lb
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: beta
     steps:
       - name: subnetwork_internal_l7lb
-        min_version: beta
         resource_id_vars:
           network_name: l7lb-test-network
           subnetwork_name: l7lb-test-subnetwork
@@ -121,19 +121,19 @@ samples:
           subnetwork_name: internal-ipv6-test-subnetwork
   - name: subnetwork_purpose_private_nat
     primary_resource_id: subnetwork-purpose-private-nat
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: beta
     steps:
       - name: subnetwork_purpose_private_nat
-        min_version: beta
         resource_id_vars:
           network_name: subnet-purpose-test-network
           subnetwork_name: subnet-purpose-test-subnetwork
   - name: subnetwork_purpose_custom_hardware_link
     primary_resource_id: subnetwork-purpose-custom-hardware-link
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: beta
     steps:
       - name: subnetwork_purpose_custom_hardware_link
-        min_version: beta
         resource_id_vars:
           network_name: subnet-purpose-chl-test-network
           subnetwork_name: subnet-purpose-chl-test-subnetwork
@@ -153,20 +153,20 @@ samples:
           subnetwork_name: subnet-cidr-overlap
   - name: subnetwork_reserved_internal_range
     primary_resource_id: subnetwork-reserved-internal-range
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: beta
     steps:
       - name: subnetwork_reserved_internal_range
-        min_version: beta
         resource_id_vars:
           network_name: network-reserved-internal-range
           subnetwork_name: subnetwork-reserved-internal-range
           internal_range_name: reserved
   - name: subnetwork_reserved_secondary_range
     primary_resource_id: subnetwork-reserved-secondary-range
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: beta
     steps:
       - name: subnetwork_reserved_secondary_range
-        min_version: beta
         resource_id_vars:
           network_name: network-reserved-secondary-range
           primary_range_name: reserved-primary
@@ -242,7 +242,6 @@ samples:
           enable_ula_internal_ipv6: null
   - name: subnetwork_with_secondary_ipv6_range
     primary_resource_id: subnetwork_with_secondary_ipv6_range
-    min_version: 'beta'
     steps:
       - name: subnetwork_with_secondary_ipv6_range
         resource_id_vars:
@@ -253,7 +252,6 @@ samples:
         test_vars_overrides:
           ip_collection_url: '"projects/tf-static-byoip/regions/us-central1/publicDelegatedPrefixes/terraform-v6-internal-sub-pdp"'
           secondary_ipv6_cidr: fmt.Sprintf("2600:1904:9:%x::/64", acctest.RandIntRange(t, 96, 175))
-        min_version: 'beta'
 virtual_fields:
   - name: send_secondary_ip_range_if_empty
     type: Boolean

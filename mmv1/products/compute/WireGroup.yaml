@@ -56,7 +56,6 @@ samples:
           description: '"Example Wire Group" + randomSuffix'
   - name: 'compute_wire_group_basic_beta'
     primary_resource_id: 'example-test-wire-group-beta'
-    min_version: 'beta'
     steps:
       - name: 'compute_wire_group_basic_beta'
         resource_id_vars:
@@ -66,7 +65,6 @@ samples:
         test_vars_overrides:
           # for backward compatible
           description: '"Example Wire Group Beta" + randomSuffix'
-        min_version: 'beta'
 parameters:
   - name: 'crossSiteNetwork'
     type: ResourceRef

@@ -11,6 +11,8 @@ Change-scoped lint checks for Magic Modules conventions. Invoked via `tools/temp
 
 - `unspecified-enum` (`unspecified_enum.go`) — disallows adding `*_UNSPECIFIED` values under `enum_values` in `mmv1/products/*.yaml`.
 - `unjustified-skip` (`unjustified_skip_yaml.go`) — requires a justification comment for `skip_vcr: true` / `exclude_test: true` / `skip_func` in `mmv1/products/*.yaml`.
+- `unjustified-sample-min-version` (`unjustified_sample_min_version.go`) — requires a justification comment when adding explicit `min_version` under `samples:` / `steps:` in `mmv1/products/*.yaml` (normally inferred automatically from schemas).
+- `sample-provider-version` (`sample_provider_version.go`) — disallows manual `provider = google-<version>` and `provider "google-<version>"` blocks in `mmv1/templates/terraform/samples/*.tf.tmpl` and `examples/*.tf.tmpl` (MMv1 injects provider versions automatically in generated docs/OiCS).
 - `yaml-anchor` (`yaml_anchor.go`) — disallows adding YAML anchors (`&...`) and aliases (`*...`) in `mmv1/products/*.yaml` / `*.yml`.
 - `exact-version-beta` (`exact_version_beta.go`) — disallows adding `exact_version: beta` in `mmv1/products/*.yaml` / `*.yml` (silently excludes the field from nightly/private/internal providers; use `min_version: beta` instead).
 - `redundant-behavior-prefix` (`redundant_behavior_prefix.go`) — disallows redundant leading API/proto field-behavior prefixes (`Optional.`, `Required.`, `Output only.`, `Input only.`, `Immutable.`, `Non-empty default.`, `Unordered list.`, `Deprecated.`, `Response only.`, and bracketed/colon variants; `Identifier.` is allowed) in field `description` values in `mmv1/products/*.yaml`.

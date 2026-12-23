@@ -1,17 +1,14 @@
 resource "google_bigquery_dataset" "test" {
-  provider   = google-beta
   dataset_id = "{{index $.ResourceIdVars "dataset_id"}}"
 }
 
 resource "google_bigquery_connection" "test" {
-  provider      = google-beta
   connection_id = "{{index $.ResourceIdVars "connection_id"}}"
   location      = "US"
   cloud_resource {}
 }
 
 resource "google_storage_bucket" "test" {
-  provider                    = google-beta
   name                        = "{{index $.ResourceIdVars "bucket_name"}}"
   location                    = "US"
   force_destroy               = true
@@ -25,14 +22,12 @@ resource "time_sleep" "wait_60_seconds" {
 
 resource "google_storage_bucket_iam_member" "test" {
   depends_on = [time_sleep.wait_60_seconds]
-  provider   = google-beta
   bucket     = google_storage_bucket.test.name
   role       = "roles/storage.objectViewer"
   member     = "serviceAccount:${google_bigquery_connection.test.cloud_resource[0].service_account_id}"
 }
 
 resource "google_bigquery_routine" "{{$.PrimaryResourceId}}" {
-  provider     = google-beta
   dataset_id   = google_bigquery_dataset.test.dataset_id
   routine_id   = "{{index $.ResourceIdVars "routine_id"}}"
   routine_type = "SCALAR_FUNCTION"

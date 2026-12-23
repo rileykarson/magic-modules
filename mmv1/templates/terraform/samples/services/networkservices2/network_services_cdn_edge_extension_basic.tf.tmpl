@@ -1,12 +1,10 @@
 resource "google_storage_bucket" "dest" {
-  provider      = google-beta
   name          = "{{index $.ResourceIdVars "bucket_name"}}"
   location      = "US"
   force_destroy = true
 }
 
 resource "google_network_services_edge_cache_origin" "default" {
-  provider       = google-beta
   name           = "{{index $.ResourceIdVars "origin_name"}}"
   origin_address = google_storage_bucket.dest.url
   description    = "The default bucket for media edge test"
@@ -17,7 +15,6 @@ resource "google_network_services_edge_cache_origin" "default" {
 }
 
 resource "google_network_services_edge_cache_service" "default" {
-  provider    = google-beta
   name        = "{{index $.ResourceIdVars "service_name"}}"
   description = "my edge cache service"
   routing {
@@ -53,7 +50,6 @@ resource "google_network_services_edge_cache_service" "default" {
 }
 
 resource "google_network_services_cdn_edge_extension" "{{$.PrimaryResourceId}}" {
-  provider    = google-beta
   name        = "{{index $.ResourceIdVars "cdn_edge_extension_name"}}"
   description = "my cdn edge extension"
   location    = "global"
@@ -85,7 +81,6 @@ resource "google_network_services_cdn_edge_extension" "{{$.PrimaryResourceId}}" 
 }
 
 resource "google_network_services_wasm_plugin" "wasm-plugin" {
-  provider    = google-beta
   name        = "{{index $.ResourceIdVars "wasm_plugin_name"}}"
   description = "my wasm plugin"
 

@@ -57,10 +57,10 @@ samples:
           billing_account: 'BILLING_ACCT'
   - name: 'network_attachment_instance_usage'
     primary_resource_id: 'default'
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: 'beta'
     steps:
       - name: 'network_attachment_instance_usage'
-        min_version: 'beta'
         resource_id_vars:
           resource_name: 'basic-network-attachment'
           network_name: 'basic-network'
