@@ -3,111 +3,108 @@ package backupdr
 import (
 	"reflect"
 	"testing"
+
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	transport_tpg "github.com/hashicorp/terraform-provider-google/google/transport"
 )
 
 func TestBackupDRAutoProtectionSummaryZeroCountFlatteners(t *testing.T) {
-	t.Run("policy_evaluation_summary converts omitted and empty counts to 0", func(t *testing.T) {
-		got := flattenBackupDRAutoProtectionPolicyPolicyEvaluationSummary(map[string]interface{}{
-			"matchingResourceCount":  "5",
-			"protectedResourceCount": "",
-		}, nil, nil)
+	evalAllZero := []interface{}{
+		map[string]interface{}{
+			"matching_resource_count":  "0",
+			"protected_resource_count": "0",
+			"failed_resource_count":    "0",
+		},
+	}
+	bindingZero := []interface{}{
+		map[string]interface{}{"project_count": "0"},
+	}
 
-		want := []interface{}{
-			map[string]interface{}{
-				"matching_resource_count":  "5",
-				"protected_resource_count": "0",
-				"failed_resource_count":    "0",
+	cases := []struct {
+		name  string
+		fn    func(interface{}, *schema.ResourceData, *transport_tpg.Config) interface{}
+		input interface{}
+		want  interface{}
+	}{
+		{
+			name:  "policy_evaluation_summary converts omitted and empty counts to 0",
+			fn:    flattenBackupDRAutoProtectionPolicyPolicyEvaluationSummary,
+			input: map[string]interface{}{"matchingResourceCount": "5", "protectedResourceCount": ""},
+			want: []interface{}{
+				map[string]interface{}{
+					"matching_resource_count":  "5",
+					"protected_resource_count": "0",
+					"failed_resource_count":    "0",
+				},
 			},
-		}
-		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("got %#v, want %#v", got, want)
-		}
-	})
-
-	t.Run("policy_evaluation_summary flattens empty object to zero counts and preserves nil", func(t *testing.T) {
-		if got := flattenBackupDRAutoProtectionPolicyPolicyEvaluationSummary(nil, nil, nil); got != nil {
-			t.Fatalf("nil input: got %#v, want nil", got)
-		}
-
-		got := flattenBackupDRAutoProtectionPolicyPolicyEvaluationSummary(map[string]interface{}{}, nil, nil)
-		want := []interface{}{
-			map[string]interface{}{
-				"matching_resource_count":  "0",
-				"protected_resource_count": "0",
-				"failed_resource_count":    "0",
+		},
+		{
+			name:  "policy_evaluation_summary flattens empty object to zero counts",
+			fn:    flattenBackupDRAutoProtectionPolicyPolicyEvaluationSummary,
+			input: map[string]interface{}{},
+			want:  evalAllZero,
+		},
+		{
+			name:  "policy_evaluation_summary preserves nil",
+			fn:    flattenBackupDRAutoProtectionPolicyPolicyEvaluationSummary,
+			input: nil,
+			want:  nil,
+		},
+		{
+			name:  "binding_summary flattens empty object to zero count",
+			fn:    flattenBackupDRAutoProtectionPolicyBindingSummary,
+			input: map[string]interface{}{},
+			want:  bindingZero,
+		},
+		{
+			name:  "binding_summary flattens empty count string to zero",
+			fn:    flattenBackupDRAutoProtectionPolicyBindingSummary,
+			input: map[string]interface{}{"projectCount": ""},
+			want:  bindingZero,
+		},
+		{
+			name:  "binding_summary preserves non-zero count",
+			fn:    flattenBackupDRAutoProtectionPolicyBindingSummary,
+			input: map[string]interface{}{"projectCount": "3"},
+			want:  []interface{}{map[string]interface{}{"project_count": "3"}},
+		},
+		{
+			name:  "binding_summary preserves nil",
+			fn:    flattenBackupDRAutoProtectionPolicyBindingSummary,
+			input: nil,
+			want:  nil,
+		},
+		{
+			name:  "binding_evaluation_summary converts omitted and empty counts to 0",
+			fn:    flattenBackupDRAutoProtectionPolicyBindingBindingEvaluationSummary,
+			input: map[string]interface{}{"matchingResourceCount": "2", "failedResourceCount": ""},
+			want: []interface{}{
+				map[string]interface{}{
+					"matching_resource_count":  "2",
+					"protected_resource_count": "0",
+					"failed_resource_count":    "0",
+				},
 			},
-		}
-		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("empty object input: got %#v, want %#v", got, want)
-		}
-	})
+		},
+		{
+			name:  "binding_evaluation_summary flattens empty object to zero counts",
+			fn:    flattenBackupDRAutoProtectionPolicyBindingBindingEvaluationSummary,
+			input: map[string]interface{}{},
+			want:  evalAllZero,
+		},
+		{
+			name:  "binding_evaluation_summary preserves nil",
+			fn:    flattenBackupDRAutoProtectionPolicyBindingBindingEvaluationSummary,
+			input: nil,
+			want:  nil,
+		},
+	}
 
-	t.Run("binding_summary flattens empty object and empty count to 0 and preserves nil", func(t *testing.T) {
-		gotEmptyObj := flattenBackupDRAutoProtectionPolicyBindingSummary(map[string]interface{}{}, nil, nil)
-		wantZero := []interface{}{
-			map[string]interface{}{
-				"project_count": "0",
-			},
-		}
-		if !reflect.DeepEqual(gotEmptyObj, wantZero) {
-			t.Fatalf("empty object input: got %#v, want %#v", gotEmptyObj, wantZero)
-		}
-
-		gotEmptyStr := flattenBackupDRAutoProtectionPolicyBindingSummary(map[string]interface{}{
-			"projectCount": "",
-		}, nil, nil)
-		if !reflect.DeepEqual(gotEmptyStr, wantZero) {
-			t.Fatalf("empty string input: got %#v, want %#v", gotEmptyStr, wantZero)
-		}
-
-		gotNonZero := flattenBackupDRAutoProtectionPolicyBindingSummary(map[string]interface{}{
-			"projectCount": "3",
-		}, nil, nil)
-		wantNonZero := []interface{}{
-			map[string]interface{}{
-				"project_count": "3",
-			},
-		}
-		if !reflect.DeepEqual(gotNonZero, wantNonZero) {
-			t.Fatalf("non-zero input: got %#v, want %#v", gotNonZero, wantNonZero)
-		}
-
-		if got := flattenBackupDRAutoProtectionPolicyBindingSummary(nil, nil, nil); got != nil {
-			t.Fatalf("nil input: got %#v, want nil", got)
-		}
-	})
-
-	t.Run("binding_evaluation_summary flattens partial and empty objects to zero counts and preserves nil", func(t *testing.T) {
-		got := flattenBackupDRAutoProtectionPolicyBindingBindingEvaluationSummary(map[string]interface{}{
-			"matchingResourceCount": "2",
-			"failedResourceCount":   "",
-		}, nil, nil)
-
-		want := []interface{}{
-			map[string]interface{}{
-				"matching_resource_count":  "2",
-				"protected_resource_count": "0",
-				"failed_resource_count":    "0",
-			},
-		}
-		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("partial input: got %#v, want %#v", got, want)
-		}
-
-		gotEmptyObj := flattenBackupDRAutoProtectionPolicyBindingBindingEvaluationSummary(map[string]interface{}{}, nil, nil)
-		wantAllZero := []interface{}{
-			map[string]interface{}{
-				"matching_resource_count":  "0",
-				"protected_resource_count": "0",
-				"failed_resource_count":    "0",
-			},
-		}
-		if !reflect.DeepEqual(gotEmptyObj, wantAllZero) {
-			t.Fatalf("empty object input: got %#v, want %#v", gotEmptyObj, wantAllZero)
-		}
-
-		if got := flattenBackupDRAutoProtectionPolicyBindingBindingEvaluationSummary(nil, nil, nil); got != nil {
-			t.Fatalf("nil input: got %#v, want nil", got)
-		}
-	})
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.fn(tc.input, nil, nil); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("got %#v, want %#v", got, tc.want)
+			}
+		})
+	}
 }
