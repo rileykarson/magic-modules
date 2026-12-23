@@ -90,11 +90,14 @@ func (nodePoolCache *nodePoolCache) refreshIfNeeded(d *schema.ResourceData, conf
 }
 
 func (nodePoolCache *nodePoolCache) needsRefresh(nodePool string) bool {
-	np, ok := nodePoolCache.nodePools[nodePool]
-	if !ok {
+	if nodePoolCache.ttl <= 0 {
 		return true
 	}
-	return time.Since(np.updateTime) > nodePoolCache.ttl
+	np, ok := nodePoolCache.nodePools[nodePool]
+	if !ok || np == nil {
+		return true
+	}
+	return time.Since(np.updateTime) >= nodePoolCache.ttl
 }
 
 func (nodePoolCache *nodePoolCache) remove(nodePool string) {
@@ -197,11 +200,14 @@ func (instanceGroupManagerCache *instanceGroupManagerCache) processList(updateTi
 }
 
 func (instanceGroupManagerCache *instanceGroupManagerCache) needsRefresh(fullyQualifiedName string) bool {
-	igm, ok := instanceGroupManagerCache.instanceGroupManagers[fullyQualifiedName]
-	if !ok {
+	if instanceGroupManagerCache.ttl <= 0 {
 		return true
 	}
-	return time.Since(igm.updateTime) > instanceGroupManagerCache.ttl
+	igm, ok := instanceGroupManagerCache.instanceGroupManagers[fullyQualifiedName]
+	if !ok || igm == nil {
+		return true
+	}
+	return time.Since(igm.updateTime) >= instanceGroupManagerCache.ttl
 }
 
 // invalidateItem removes a specific Instance Group Manager from the cache by its URL.

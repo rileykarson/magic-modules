@@ -953,3 +953,127 @@ func TestLinuxNodeConfigLruGenDiffSuppressPlanUnknowns(t *testing.T) {
 		}
 	})
 }
+
+func TestUnitCacheNeedsRefresh(t *testing.T) {
+	t.Parallel()
+
+	t.Run("nodePoolCache", func(t *testing.T) {
+		now := time.Now()
+		cache := &nodePoolCache{
+			nodePools: map[string]*nodePoolWithUpdateTime{
+				"fresh":     {nodePool: &container.NodePool{Name: "fresh"}, updateTime: now},
+				"expired":   {nodePool: &container.NodePool{Name: "expired"}, updateTime: now.Add(-10 * time.Minute)},
+				"boundary":  {nodePool: &container.NodePool{Name: "boundary"}, updateTime: now.Add(-5 * time.Minute)},
+				"nil-entry": nil,
+			},
+			ttl: 5 * time.Minute,
+		}
+		if !cache.needsRefresh("missing") {
+			t.Errorf("needsRefresh(missing) = false, want true")
+		}
+		if !cache.needsRefresh("nil-entry") {
+			t.Errorf("needsRefresh(nil-entry) = false, want true")
+		}
+		if cache.needsRefresh("fresh") {
+			t.Errorf("needsRefresh(fresh) = true, want false")
+		}
+		if !cache.needsRefresh("expired") {
+			t.Errorf("needsRefresh(expired) = false, want true")
+		}
+		if !cache.needsRefresh("boundary") {
+			t.Errorf("needsRefresh(boundary) = false, want true")
+		}
+
+		for _, ttl := range []time.Duration{0, -time.Second} {
+			for _, tc := range []struct {
+				name       string
+				updateTime time.Time
+			}{
+				{name: "now", updateTime: time.Now()},
+				{name: "future", updateTime: time.Now().Add(time.Second)},
+			} {
+				bypassCache := &nodePoolCache{
+					nodePools: map[string]*nodePoolWithUpdateTime{
+						"k": {nodePool: &container.NodePool{Name: "k"}, updateTime: tc.updateTime},
+					},
+					ttl: ttl,
+				}
+				if !bypassCache.needsRefresh("k") {
+					t.Errorf("needsRefresh(k) with ttl=%v updateTime=%s = false, want true", ttl, tc.name)
+				}
+			}
+		}
+	})
+
+	t.Run("instanceGroupManagerCache", func(t *testing.T) {
+		now := time.Now()
+		cache := &instanceGroupManagerCache{
+			instanceGroupManagers: map[string]*instanceGroupManagerWithUpdateTime{
+				"fresh":     {instanceGroupManager: map[string]interface{}{}, updateTime: now},
+				"expired":   {instanceGroupManager: map[string]interface{}{}, updateTime: now.Add(-10 * time.Minute)},
+				"boundary":  {instanceGroupManager: map[string]interface{}{}, updateTime: now.Add(-5 * time.Minute)},
+				"nil-entry": nil,
+			},
+			ttl: 5 * time.Minute,
+		}
+		if !cache.needsRefresh("missing") {
+			t.Errorf("needsRefresh(missing) = false, want true")
+		}
+		if !cache.needsRefresh("nil-entry") {
+			t.Errorf("needsRefresh(nil-entry) = false, want true")
+		}
+		if cache.needsRefresh("fresh") {
+			t.Errorf("needsRefresh(fresh) = true, want false")
+		}
+		if !cache.needsRefresh("expired") {
+			t.Errorf("needsRefresh(expired) = false, want true")
+		}
+		if !cache.needsRefresh("boundary") {
+			t.Errorf("needsRefresh(boundary) = false, want true")
+		}
+
+		for _, ttl := range []time.Duration{0, -time.Second} {
+			for _, tc := range []struct {
+				name       string
+				updateTime time.Time
+			}{
+				{name: "now", updateTime: time.Now()},
+				{name: "future", updateTime: time.Now().Add(time.Second)},
+			} {
+				bypassCache := &instanceGroupManagerCache{
+					instanceGroupManagers: map[string]*instanceGroupManagerWithUpdateTime{
+						"k": {instanceGroupManager: map[string]interface{}{}, updateTime: tc.updateTime},
+					},
+					ttl: ttl,
+				}
+				if !bypassCache.needsRefresh("k") {
+					t.Errorf("needsRefresh(k) with ttl=%v updateTime=%s = false, want true", ttl, tc.name)
+				}
+			}
+		}
+	})
+}
+
+func TestUnitGetCacheTTL(t *testing.T) {
+	cases := []struct {
+		name    string
+		vcrPath string
+		vcrMode string
+		want    time.Duration
+	}{
+		{name: "both unset", vcrPath: "", vcrMode: "", want: 5 * time.Minute},
+		{name: "only VCR_PATH set", vcrPath: "/tmp/vcr", vcrMode: "", want: 5 * time.Minute},
+		{name: "only VCR_MODE set", vcrPath: "", vcrMode: "RECORDING", want: 5 * time.Minute},
+		{name: "both VCR_PATH and VCR_MODE set", vcrPath: "/tmp/vcr", vcrMode: "RECORDING", want: 0},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("VCR_PATH", tc.vcrPath)
+			t.Setenv("VCR_MODE", tc.vcrMode)
+			if got := getCacheTTL(); got != tc.want {
+				t.Errorf("getCacheTTL() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
