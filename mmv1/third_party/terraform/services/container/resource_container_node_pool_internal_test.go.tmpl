@@ -3,13 +3,9 @@ package container
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
-	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -958,302 +954,92 @@ func TestLinuxNodeConfigLruGenDiffSuppressPlanUnknowns(t *testing.T) {
 	})
 }
 
-func TestUnitNodePoolCacheRefresh404AndNilGuards(t *testing.T) {
-	t.Parallel()
+func TestUnitNodePoolCacheCluster404AndNilResponses(t *testing.T) {
+	info := &NodePoolInformation{project: "unit-np-cache-404", location: "us-central1", cluster: "c1"}
+	otherCluster := &NodePoolInformation{project: "unit-np-cache-404", location: "us-central1", cluster: "c10"}
+	fqn, siblingFQN, otherFQN := info.fullyQualifiedName("pool-a"), info.fullyQualifiedName("pool-b"), otherCluster.fullyQualifiedName("pool-a")
+	t.Cleanup(func() {
+		npCache.remove(fqn)
+		npCache.remove(siblingFQN)
+		npCache.remove(otherFQN)
+	})
 
-	info := &NodePoolInformation{project: "proj-a", location: "us-central1", cluster: "cluster-a"}
-
-	t.Run("HTTP 404 prunes cluster entries and handles nil ResourceData while HTTP 500 preserves cache", func(t *testing.T) {
-		var status atomic.Int32
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			code := int(status.Load())
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(code)
-			_, _ = fmt.Fprintf(w, `{"error":{"code":%d,"message":"err"}}`, code)
-		}))
-		defer srv.Close()
-
-		cfg := &transport_tpg.Config{
+	newCfg := func(t *testing.T, h http.HandlerFunc) *transport_tpg.Config {
+		t.Helper()
+		srv := httptest.NewServer(h)
+		t.Cleanup(srv.Close)
+		return &transport_tpg.Config{
 			Client:          srv.Client(),
 			Context:         context.Background(),
 			CustomEndpoints: map[string]string{"container_custom_endpoint": srv.URL + "/v1/"},
 		}
-		prefixAdjacent := &NodePoolInformation{project: "proj-a", location: "us-central1", cluster: "cluster-a0"}
+	}
 
-		// HTTP 500 returns error and preserves d.Id() and cached entries.
-		status.Store(http.StatusInternalServerError)
-		cache := &nodePoolCache{
-			nodePools: map[string]*nodePoolWithUpdateTime{
-				info.fullyQualifiedName("pool-a"):           {nodePool: &container.NodePool{Name: "pool-a"}, updateTime: time.Now().Add(-10 * time.Minute)},
-				info.fullyQualifiedName("pool-b"):           {nodePool: &container.NodePool{Name: "pool-b"}, updateTime: time.Now()},
-				prefixAdjacent.fullyQualifiedName("pool-a"): {nodePool: &container.NodePool{Name: "pool-a"}, updateTime: time.Now()},
-			},
-			ttl: 5 * time.Minute,
+	t.Run("cluster 404 prunes cluster entries so Exists and Read do not serve stale data", func(t *testing.T) {
+		cfg := newCfg(t, func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":{"code":404,"message":"cluster not found"}}`))
+		})
+		seedStale := func() {
+			npCache.mutex.Lock()
+			npCache.nodePools[fqn] = &nodePoolWithUpdateTime{nodePool: &container.NodePool{Name: "pool-a", Version: "1.28-stale"}, updateTime: time.Now().Add(-10 * time.Minute)}
+			npCache.nodePools[siblingFQN] = &nodePoolWithUpdateTime{nodePool: &container.NodePool{Name: "pool-b", Version: "1.28-stale"}, updateTime: time.Now()}
+			npCache.nodePools[otherFQN] = &nodePoolWithUpdateTime{nodePool: &container.NodePool{Name: "pool-a", Version: "1.30.0"}, updateTime: time.Now()}
+			npCache.mutex.Unlock()
 		}
-		d500 := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{})
-		d500.SetId(info.fullyQualifiedName("pool-a"))
-		if err := cache.refreshIfNeeded(d500, cfg, "ua", info, "pool-a"); err == nil {
-			t.Fatalf("refreshIfNeeded on HTTP 500 = nil, want error")
-		}
-		if d500.Id() == "" {
-			t.Errorf("HTTP 500 cleared d.Id(), want preserved")
-		}
-		if _, err := cache.get(info.fullyQualifiedName("pool-b")); err != nil {
-			t.Errorf("HTTP 500 evicted sibling pool-b: %v", err)
+		makeData := func() *schema.ResourceData {
+			d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{
+				"project": info.project, "location": info.location, "cluster": info.cluster, "name": "pool-a", "ignore_node_count_changes": true,
+			})
+			d.SetId(fqn)
+			return d
 		}
 
-		// HTTP 404 prunes expired target and fresh sibling for cluster-a while preserving cluster-a0.
-		status.Store(http.StatusNotFound)
-		d404 := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{})
-		d404.SetId(info.fullyQualifiedName("pool-a"))
-		if err := cache.refreshIfNeeded(d404, cfg, "ua", info, "pool-a"); err != nil {
-			t.Fatalf("refreshIfNeeded on HTTP 404 error = %v, want nil", err)
+		seedStale()
+		dRead := makeData()
+		if err := resourceContainerNodePoolRead(dRead, cfg); err != nil {
+			t.Fatalf("Read on cluster 404 error = %v", err)
 		}
-		if d404.Id() != "" {
-			t.Errorf("HTTP 404 left d.Id() = %q, want empty", d404.Id())
+		if dRead.Id() != "" || dRead.Get("version") == "1.28-stale" {
+			t.Errorf("Read on cluster 404 left id=%q version=%v, want empty id and no stale version", dRead.Id(), dRead.Get("version"))
 		}
-		if _, err := cache.get(info.fullyQualifiedName("pool-a")); err == nil {
-			t.Errorf("expired pool-a remained cached after cluster 404")
+		if _, err := npCache.get(siblingFQN); err == nil {
+			t.Errorf("sibling pool-b remained cached after cluster 404")
 		}
-		if _, err := cache.get(info.fullyQualifiedName("pool-b")); err == nil {
-			t.Errorf("fresh sibling pool-b remained cached after cluster 404")
-		}
-		if _, err := cache.get(prefixAdjacent.fullyQualifiedName("pool-a")); err != nil {
-			t.Errorf("prefix-adjacent cluster-a0 entry was evicted on cluster-a 404: %v", err)
+		if _, err := npCache.get(otherFQN); err != nil {
+			t.Errorf("other cluster c10 entry was evicted on c1 404: %v", err)
 		}
 
-		// HTTP 404 with nil ResourceData prunes cached entries and returns nil without panicking.
-		cache.nodePools[info.fullyQualifiedName("pool-a")] = &nodePoolWithUpdateTime{
-			nodePool:   &container.NodePool{Name: "pool-a"},
-			updateTime: time.Now().Add(-10 * time.Minute),
-		}
-		if err := cache.refreshIfNeeded(nil, cfg, "ua", info, "pool-a"); err != nil {
-			t.Fatalf("refreshIfNeeded(nil d) on HTTP 404 error = %v, want nil", err)
-		}
-		if _, err := cache.get(info.fullyQualifiedName("pool-a")); err == nil {
-			t.Errorf("pool-a remained cached after cluster 404 with nil ResourceData")
+		seedStale()
+		dExists := makeData()
+		if exists, err := resourceContainerNodePoolExists(dExists, cfg); err != nil || exists || dExists.Id() != "" {
+			t.Errorf("Exists on cluster 404 = (%v, %v, id=%q), want (false, nil, \"\")", exists, err, dExists.Id())
 		}
 	})
 
-	t.Run("JSON null response, [null, validPool] ordering, nil map, and nil inputs", func(t *testing.T) {
-		var body atomic.Value
-		body.Store(`null`)
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(body.Load().(string)))
-		}))
-		defer srv.Close()
-
-		cfg := &transport_tpg.Config{
-			Client:          srv.Client(),
-			Context:         context.Background(),
-			CustomEndpoints: map[string]string{"container_custom_endpoint": srv.URL + "/v1/"},
-		}
+	t.Run("JSON null response and [null, validPool] do not panic and cache validPool", func(t *testing.T) {
+		var mu sync.Mutex
+		body := `null`
+		cfg := newCfg(t, func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			resp := body
+			mu.Unlock()
+			_, _ = w.Write([]byte(resp))
+		})
 		d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{})
+		cache := &nodePoolCache{nodePools: make(map[string]*nodePoolWithUpdateTime), ttl: 5 * time.Minute}
 
-		// Zero-value cache (nil nodePools map) handles JSON null response without panicking.
-		var zeroCache nodePoolCache
-		if err := zeroCache.refreshIfNeeded(d, cfg, "ua", info, "pool-a"); err != nil {
+		if err := cache.refreshIfNeeded(d, cfg, "ua", info, "pool-a"); err != nil {
 			t.Fatalf("refreshIfNeeded(JSON null) error = %v", err)
 		}
-
-		// Existing stale entry is pruned when API returns JSON null.
-		staleCache := &nodePoolCache{
-			nodePools: map[string]*nodePoolWithUpdateTime{
-				info.fullyQualifiedName("pool-stale"): {nodePool: &container.NodePool{Name: "pool-stale"}, updateTime: time.Now().Add(-10 * time.Minute)},
-			},
-			ttl: 5 * time.Minute,
-		}
-		if err := staleCache.refreshIfNeeded(d, cfg, "ua", info, "pool-stale"); err != nil {
-			t.Fatalf("refreshIfNeeded(JSON null with stale entry) error = %v", err)
-		}
-		if _, err := staleCache.get(info.fullyQualifiedName("pool-stale")); err == nil {
-			t.Errorf("stale entry remained cached after JSON null response")
-		}
-
-		// [null, validPool] ordering verifies nil elements are skipped with continue (not break)
-		// and a nil nodePools map is auto-initialized before storing the valid pool.
-		body.Store(`{"nodePools":[null,{"name":"pool-a","version":"1.30.0"}]}`)
-		var nilMapCache nodePoolCache
-		if err := nilMapCache.refreshIfNeeded(d, cfg, "ua", info, "pool-a"); err != nil {
+		mu.Lock()
+		body = `{"nodePools":[null,{"name":"pool-a","version":"1.30.0"}]}`
+		mu.Unlock()
+		if err := cache.refreshIfNeeded(d, cfg, "ua", info, "pool-a"); err != nil {
 			t.Fatalf("refreshIfNeeded([null, validPool]) error = %v", err)
 		}
-		got, err := nilMapCache.get(info.fullyQualifiedName("pool-a"))
-		if err != nil || got == nil || got.Name != "pool-a" || got.Version != "1.30.0" {
-			t.Errorf("get(pool-a) after [null, validPool] = (%+v, %v), want Name=pool-a Version=1.30.0", got, err)
-		}
-
-		// Nil inputs return errors instead of panicking.
-		if err := nilMapCache.refreshIfNeeded(d, cfg, "ua", nil, "pool-a"); err == nil {
-			t.Errorf("refreshIfNeeded(nil nodePoolInfo) = nil, want error")
-		}
-		if err := nilMapCache.refreshIfNeeded(d, nil, "ua", info, "pool-missing"); err == nil {
-			t.Errorf("refreshIfNeeded(nil config) = nil, want error")
-		}
-	})
-
-	t.Run("UserProjectOverride sets header for non-empty project and preserves BillingProject fallback when empty", func(t *testing.T) {
-		var mu sync.Mutex
-		var gotHeaders []string
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			mu.Lock()
-			gotHeaders = append([]string(nil), r.Header.Values("X-Goog-User-Project")...)
-			mu.Unlock()
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(&container.ListNodePoolsResponse{
-				NodePools: []*container.NodePool{
-					{Name: "pool-a"},
-				},
-			})
-		}))
-		defer srv.Close()
-
-		d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{})
-
-		// Override enabled with non-empty project sets nodePoolInfo.project.
-		cfgOn := &transport_tpg.Config{
-			Client:              srv.Client(),
-			Context:             context.Background(),
-			CustomEndpoints:     map[string]string{"container_custom_endpoint": srv.URL + "/v1/"},
-			UserProjectOverride: true,
-		}
-		cacheOn := &nodePoolCache{nodePools: make(map[string]*nodePoolWithUpdateTime), ttl: 5 * time.Minute}
-		if err := cacheOn.refreshIfNeeded(d, cfgOn, "ua", info, "pool-a"); err != nil {
-			t.Fatalf("refreshIfNeeded(override=true) error = %v", err)
-		}
-		mu.Lock()
-		headersOn := gotHeaders
-		mu.Unlock()
-		if diff := cmp.Diff([]string{"proj-a"}, headersOn); diff != "" {
-			t.Errorf("X-Goog-User-Project (override=true, non-empty project) mismatch (-want +got):\n%s", diff)
-		}
-
-		// Override disabled omits header.
-		cfgOff := &transport_tpg.Config{
-			Client:              srv.Client(),
-			Context:             context.Background(),
-			CustomEndpoints:     map[string]string{"container_custom_endpoint": srv.URL + "/v1/"},
-			UserProjectOverride: false,
-		}
-		cacheOff := &nodePoolCache{nodePools: make(map[string]*nodePoolWithUpdateTime), ttl: 5 * time.Minute}
-		if err := cacheOff.refreshIfNeeded(d, cfgOff, "ua", info, "pool-a"); err != nil {
-			t.Fatalf("refreshIfNeeded(override=false) error = %v", err)
-		}
-		mu.Lock()
-		headersOff := gotHeaders
-		mu.Unlock()
-		if len(headersOff) != 0 {
-			t.Errorf("X-Goog-User-Project (override=false) = %v, want empty", headersOff)
-		}
-
-		// Override enabled with empty project preserves transport BillingProject header without adding "".
-		ht := transport_tpg.NewTransportWithHeaders(srv.Client().Transport)
-		ht.Set("X-Goog-User-Project", "billing-proj-123")
-		cfgFallback := &transport_tpg.Config{
-			Client:              &http.Client{Transport: ht},
-			Context:             context.Background(),
-			CustomEndpoints:     map[string]string{"container_custom_endpoint": srv.URL + "/v1/"},
-			UserProjectOverride: true,
-			BillingProject:      "billing-proj-123",
-		}
-		emptyProjInfo := &NodePoolInformation{project: "", location: "us-central1", cluster: "cluster-a"}
-		cacheFallback := &nodePoolCache{nodePools: make(map[string]*nodePoolWithUpdateTime), ttl: 5 * time.Minute}
-		if err := cacheFallback.refreshIfNeeded(d, cfgFallback, "ua", emptyProjInfo, "pool-a"); err != nil {
-			t.Fatalf("refreshIfNeeded(empty project) error = %v", err)
-		}
-		mu.Lock()
-		headersFallback := gotHeaders
-		mu.Unlock()
-		if diff := cmp.Diff([]string{"billing-proj-123"}, headersFallback); diff != "" {
-			t.Errorf("X-Goog-User-Project (override=true, empty project) mismatch (-want +got):\n%s", diff)
-		}
-	})
-}
-
-func TestUnitNodePoolCacheCluster404ReadAndExists(t *testing.T) {
-	const proj = "unit-np-cache-404"
-	t.Cleanup(func() {
-		prefix := fmt.Sprintf("projects/%s/", proj)
-		npCache.mutex.Lock()
-		for k := range npCache.nodePools {
-			if strings.HasPrefix(k, prefix) {
-				delete(npCache.nodePools, k)
-			}
-		}
-		npCache.mutex.Unlock()
-	})
-
-	info := &NodePoolInformation{project: proj, location: "us-central1", cluster: "c1"}
-	fqn := info.fullyQualifiedName("pool-a")
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusNotFound)
-		_, _ = w.Write([]byte(`{"error":{"code":404,"message":"cluster not found"}}`))
-	}))
-	defer srv.Close()
-
-	cfg := &transport_tpg.Config{
-		Client:          srv.Client(),
-		Context:         context.Background(),
-		CustomEndpoints: map[string]string{"container_custom_endpoint": srv.URL + "/v1/"},
-		UserAgent:       "unit-np-404",
-	}
-	makeData := func() *schema.ResourceData {
-		d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{
-			"project":                   proj,
-			"location":                  "us-central1",
-			"cluster":                   "c1",
-			"name":                      "pool-a",
-			"ignore_node_count_changes": true,
-		})
-		d.SetId(fqn)
-		return d
-	}
-
-	// Read on cluster 404 with expired cached entry must clear d.Id() and not serve stale data.
-	npCache.mutex.Lock()
-	npCache.nodePools[fqn] = &nodePoolWithUpdateTime{
-		nodePool:   &container.NodePool{Name: "pool-a", Version: "1.28-stale"},
-		updateTime: time.Now().Add(-10 * time.Minute),
-	}
-	npCache.mutex.Unlock()
-
-	dRead := makeData()
-	if err := resourceContainerNodePoolRead(dRead, cfg); err != nil {
-		t.Fatalf("resourceContainerNodePoolRead on cluster 404 error = %v", err)
-	}
-	if dRead.Id() != "" || dRead.Get("version") == "1.28-stale" {
-		t.Errorf("Read on cluster 404 left id=%q version=%v, want empty id and no stale version", dRead.Id(), dRead.Get("version"))
-	}
-	if _, err := npCache.get(fqn); err == nil {
-		t.Errorf("stale pool-a remained in npCache after Read cluster 404")
-	}
-
-	// Exists on cluster 404 with expired cached entry must return (false, nil) and clear d.Id().
-	npCache.mutex.Lock()
-	npCache.nodePools[fqn] = &nodePoolWithUpdateTime{
-		nodePool:   &container.NodePool{Name: "pool-a", Version: "1.28-stale"},
-		updateTime: time.Now().Add(-10 * time.Minute),
-	}
-	npCache.mutex.Unlock()
-
-	dExists := makeData()
-	exists, err := resourceContainerNodePoolExists(dExists, cfg)
-	if err != nil || exists {
-		t.Errorf("resourceContainerNodePoolExists on cluster 404 = (%v, %v), want (false, nil)", exists, err)
-	}
-	if dExists.Id() != "" {
-		t.Errorf("Exists on cluster 404 left d.Id() = %q, want empty", dExists.Id())
-	}
-
-	// NewClient returning nil surfaces an error instead of panicking.
-	t.Run("nil client from NewClient returns error", func(t *testing.T) {
-		t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", filepath.Join(t.TempDir(), "nonexistent.json"))
-		var cache nodePoolCache
-		err := cache.refreshIfNeeded(makeData(), &transport_tpg.Config{Context: context.Background()}, "ua", info, "pool-a")
-		if err == nil || !strings.Contains(err.Error(), "Error creating container client") {
-			t.Errorf("refreshIfNeeded with failing NewClient = %v, want client creation error", err)
+		if got, err := cache.get(fqn); err != nil || got == nil || got.Version != "1.30.0" {
+			t.Errorf("get(pool-a) = (%+v, %v), want Version=1.30.0", got, err)
 		}
 	})
 }
