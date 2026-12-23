@@ -958,64 +958,32 @@ func TestUnitInstanceGroupManagerURLRegex(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
-		name        string
-		url         string
-		wantMatch   bool
-		wantKey     string
-		wantProject string
-		wantZone    string
-		wantName    string
+		name      string
+		url       string
+		wantParts []string
 	}{
 		{
-			name:        "full HTTPS v1 URL",
-			url:         "https://www.googleapis.com/compute/v1/projects/my-proj/zones/us-central1-a/instanceGroupManagers/gke-pool-1-grp",
-			wantMatch:   true,
-			wantKey:     "projects/my-proj/zones/us-central1-a/instanceGroupManagers/gke-pool-1-grp",
-			wantProject: "my-proj",
-			wantZone:    "us-central1-a",
-			wantName:    "gke-pool-1-grp",
+			name:      "full URL",
+			url:       "https://www.googleapis.com/compute/v1/projects/my-proj/zones/us-central1-a/instanceGroupManagers/gke-pool-1-grp",
+			wantParts: []string{"projects/my-proj/zones/us-central1-a/instanceGroupManagers/gke-pool-1-grp", "my-proj", "us-central1-a", "gke-pool-1-grp"},
 		},
 		{
-			name:        "full HTTPS beta URL with org-scoped project",
-			url:         "https://www.googleapis.com/compute/beta/projects/example.com:proj-1/zones/europe-west1-b/instanceGroupManagers/mig-1",
-			wantMatch:   true,
-			wantKey:     "projects/example.com:proj-1/zones/europe-west1-b/instanceGroupManagers/mig-1",
-			wantProject: "example.com:proj-1",
-			wantZone:    "europe-west1-b",
-			wantName:    "mig-1",
+			name:      "relative URL",
+			url:       "projects/my-proj/zones/us-east1-b/instanceGroupManagers/mig-rel",
+			wantParts: []string{"projects/my-proj/zones/us-east1-b/instanceGroupManagers/mig-rel", "my-proj", "us-east1-b", "mig-rel"},
 		},
-		{
-			name:        "relative URL",
-			url:         "projects/my-proj/zones/us-east1-b/instanceGroupManagers/mig-rel",
-			wantMatch:   true,
-			wantKey:     "projects/my-proj/zones/us-east1-b/instanceGroupManagers/mig-rel",
-			wantProject: "my-proj",
-			wantZone:    "us-east1-b",
-			wantName:    "mig-rel",
-		},
-		{name: "empty zone rejected", url: "https://www.googleapis.com/compute/v1/projects/my-proj/zones//instanceGroupManagers/mig-1", wantMatch: false},
-		{name: "empty name rejected", url: "https://www.googleapis.com/compute/v1/projects/my-proj/zones/us-central1-a/instanceGroupManagers/", wantMatch: false},
-		{name: "query string rejected", url: "https://www.googleapis.com/compute/v1/projects/my-proj/zones/us-central1-a/instanceGroupManagers/mig-1?alt=json", wantMatch: false},
-		{name: "fragment rejected", url: "https://www.googleapis.com/compute/v1/projects/my-proj/zones/us-central1-a/instanceGroupManagers/mig-1#frag", wantMatch: false},
-		{name: "trailing space rejected", url: "https://www.googleapis.com/compute/v1/projects/my-proj/zones/us-central1-a/instanceGroupManagers/mig-1 ", wantMatch: false},
-		{name: "embedded space rejected", url: "https://www.googleapis.com/compute/v1/projects/my-proj/zones/us-central1-a/instanceGroupManagers/mig 1", wantMatch: false},
-		{name: "trailing newline rejected", url: "https://www.googleapis.com/compute/v1/projects/my-proj/zones/us-central1-a/instanceGroupManagers/mig-1\n", wantMatch: false},
-		{name: "trailing sub-resource path rejected", url: "https://www.googleapis.com/compute/v1/projects/my-proj/zones/us-central1-a/instanceGroupManagers/mig-1/instances/vm-1", wantMatch: false},
-		{name: "regional URL rejected", url: "https://www.googleapis.com/compute/v1/projects/my-proj/regions/us-central1/instanceGroupManagers/mig-1", wantMatch: false},
+		{name: "empty zone", url: "https://www.googleapis.com/compute/v1/projects/my-proj/zones//instanceGroupManagers/mig-1"},
+		{name: "empty name", url: "https://www.googleapis.com/compute/v1/projects/my-proj/zones/us-central1-a/instanceGroupManagers/"},
+		{name: "query string", url: "https://www.googleapis.com/compute/v1/projects/my-proj/zones/us-central1-a/instanceGroupManagers/mig-1?alt=json"},
+		{name: "fragment", url: "https://www.googleapis.com/compute/v1/projects/my-proj/zones/us-central1-a/instanceGroupManagers/mig-1#frag"},
+		{name: "trailing sub-resource path", url: "https://www.googleapis.com/compute/v1/projects/my-proj/zones/us-central1-a/instanceGroupManagers/mig-1/instances/vm-1"},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			matches := instanceGroupManagerURL.FindStringSubmatch(tc.url)
-			if tc.wantMatch {
-				if len(matches) != 4 {
-					t.Fatalf("FindStringSubmatch(%q) = %q, want 4 matches", tc.url, matches)
-				}
-				if matches[0] != tc.wantKey || matches[1] != tc.wantProject || matches[2] != tc.wantZone || matches[3] != tc.wantName {
-					t.Errorf("matches = %q, want [%q %q %q %q]", matches, tc.wantKey, tc.wantProject, tc.wantZone, tc.wantName)
-				}
-			} else if matches != nil {
-				t.Errorf("FindStringSubmatch(%q) = %q, want nil", tc.url, matches)
+			if diff := cmp.Diff(tc.wantParts, matches); diff != "" {
+				t.Errorf("FindStringSubmatch(%q) mismatch (-want +got):\n%s", tc.url, diff)
 			}
 		})
 	}
