@@ -150,6 +150,11 @@ type Step struct {
 	TestContextVars      map[string]string `yaml:"-"`
 	StepSlug             string            `yaml:"-"`
 
+	// Schema-inferred minimum provider versions computed by loader.ResolveSampleVersions.
+	InferredTestMinVersion string `yaml:"-"`
+	InferredDocMinVersion  string `yaml:"-"`
+	HCLParseErr            error  `yaml:"-"`
+
 	inheritedVars              map[string]bool `yaml:"-"`
 	inheritedResourceIdVars    map[string]bool `yaml:"-"`
 	inheritedTestEnvVars       map[string]bool `yaml:"-"`

@@ -15,18 +15,21 @@ import (
 
 	"github.com/GoogleCloudPlatform/magic-modules/mmv1/api"
 	apiresource "github.com/GoogleCloudPlatform/magic-modules/mmv1/api/resource"
+	"github.com/GoogleCloudPlatform/magic-modules/mmv1/api/schemaversion"
 	"github.com/GoogleCloudPlatform/magic-modules/mmv1/api/utils"
 	"github.com/GoogleCloudPlatform/magic-modules/mmv1/google"
 )
 
 type Loader struct {
 	// baseDirectory points to mmv1 root, if cwd can be empty as relative paths are used
-	baseDirectory     string
-	overrideDirectory string
-	compilerTarget    string
-	Products          map[string]*api.Product
-	version           string
-	sysfs             google.ReadDirReadFileFS
+	baseDirectory       string
+	overrideDirectory   string
+	compilerTarget      string
+	Products            map[string]*api.Product
+	catalogOnlyProducts map[string]*api.Product
+	SchemaCatalog       *schemaversion.Catalog
+	version             string
+	sysfs               google.ReadDirReadFileFS
 }
 
 type Config struct {
@@ -186,11 +189,15 @@ func (l *Loader) batchLoadProducts(productNames []string) map[string]*api.Produc
 
 	// Collect results as they complete
 	loadFailureCount := 0
+	l.catalogOnlyProducts = make(map[string]*api.Product)
 	for result := range productChan {
 		if result.err != nil {
 			// Check if the error is the specific "version not found" error
 			var versionErr *ErrProductVersionNotFound
 			if errors.As(result.err, &versionErr) {
+				if result.product != nil {
+					l.catalogOnlyProducts[result.name] = result.product
+				}
 				continue
 			}
 
@@ -241,21 +248,25 @@ func (l *Loader) LoadProduct(productName string) (*api.Product, error) {
 		api.Compile(baseProductPath, p)
 	}
 
-	// Check if product exists at the requested l.Version
-	if !p.ExistsAtVersionOrLower(l.version) {
-		return nil, &ErrProductVersionNotFound{ProductName: productName, Version: l.version}
-	}
+	// Check if product exists at the requested l.Version. Even when it does
+	// not, load resource metadata so GA builds can detect references to
+	// higher-version MMv1 resources and fields.
+	inVersion := p.ExistsAtVersionOrLower(l.version)
 
 	// Compile all resources
 	p.PackagePath = productName
-	resources, err := l.loadResources(p)
+	resources, err := l.loadResources(p, !inVersion)
 	if err != nil {
 		return nil, err
 	}
+	p.Objects = resources
+
+	if !inVersion {
+		p.Version = p.VersionObjOrClosest(productLowestVersionName(p))
+		return p, &ErrProductVersionNotFound{ProductName: productName, Version: l.version}
+	}
 
 	p.Version = p.VersionObjOrClosest(l.version)
-
-	p.Objects = resources
 	p.SetCompiler(l.compilerTarget)
 	p.Validate()
 
@@ -287,7 +298,7 @@ func NewVarsReplacingFS(inner google.ReadDirReadFileFS) google.ReadDirReadFileFS
 var resourceLoadSem = make(chan struct{}, runtime.GOMAXPROCS(0))
 
 // loadResources loads all resources for a product
-func (l *Loader) loadResources(product *api.Product) ([]*api.Resource, error) {
+func (l *Loader) loadResources(product *api.Product, metadataOnly bool) ([]*api.Resource, error) {
 	var resources []*api.Resource
 
 	// Get base resource files
@@ -329,14 +340,14 @@ func (l *Loader) loadResources(product *api.Product) ([]*api.Resource, error) {
 			defer wg.Done()
 			resourceLoadSem <- struct{}{}
 			defer func() { <-resourceLoadSem }()
-			resources[i] = l.loadResource(product, resourceYamlPath, "")
+			resources[i] = l.loadResource(product, resourceYamlPath, "", metadataOnly)
 		}(i, resourceYamlPath)
 	}
 	wg.Wait()
 
 	// Compile override resources
 	if l.overrideDirectory != "" {
-		resources, err = l.reconcileOverrideResources(product, resources)
+		resources, err = l.reconcileOverrideResources(product, resources, metadataOnly)
 		if err != nil {
 			return nil, err
 		}
@@ -350,7 +361,7 @@ func (l *Loader) loadResources(product *api.Product) ([]*api.Resource, error) {
 }
 
 // reconcileOverrideResources handles resolution of override resources
-func (l *Loader) reconcileOverrideResources(product *api.Product, resources []*api.Resource) ([]*api.Resource, error) {
+func (l *Loader) reconcileOverrideResources(product *api.Product, resources []*api.Resource, metadataOnly bool) ([]*api.Resource, error) {
 	overrideFiles, err := filepath.Glob(filepath.Join(l.overrideDirectory, product.PackagePath, "*"))
 	if err != nil {
 		return nil, fmt.Errorf("cannot get override files: %v", err)
@@ -362,7 +373,7 @@ func (l *Loader) reconcileOverrideResources(product *api.Product, resources []*a
 		}
 
 		baseResourcePath := filepath.Join(l.baseDirectory, product.PackagePath, filepath.Base(overrideYamlPath))
-		resource := l.loadResource(product, baseResourcePath, overrideYamlPath)
+		resource := l.loadResource(product, baseResourcePath, overrideYamlPath, metadataOnly)
 		resources = append(resources, resource)
 	}
 
@@ -371,7 +382,7 @@ func (l *Loader) reconcileOverrideResources(product *api.Product, resources []*a
 
 // loadResource loads a single resource with optional override
 // baseResourcePath and overrideResourcePath are expected to be absolute paths.
-func (l *Loader) loadResource(product *api.Product, baseResourcePath string, overrideResourcePath string) *api.Resource {
+func (l *Loader) loadResource(product *api.Product, baseResourcePath string, overrideResourcePath string, metadataOnly bool) *api.Resource {
 	resource := &api.Resource{}
 
 	// Check if base resource exists
@@ -456,11 +467,13 @@ func (l *Loader) loadResource(product *api.Product, baseResourcePath string, ove
 
 	// SetDefault before AddExtraFields to ensure relevant metadata is available on existing fields
 	resource.SetDefault(product)
-	resource.TestSampleSetUp(l.sysfs)
+	if !metadataOnly {
+		resource.TestSampleSetUp(l.sysfs)
 
-	for _, e := range resource.Examples {
-		if err := e.LoadHCLText(l.sysfs); err != nil {
-			log.Fatal(err)
+		for _, e := range resource.Examples {
+			if err := e.LoadHCLText(l.sysfs); err != nil {
+				log.Fatal(err)
+			}
 		}
 	}
 
@@ -472,13 +485,17 @@ func (l *Loader) AddExtraFields() error {
 		return errors.New("products have not been loaded into memory")
 	}
 
-	for _, product := range l.Products {
-		for _, resource := range product.Objects {
-			resource.Properties = resource.AddExtraFields(resource.PropertiesWithExcluded(), nil)
-			// SetDefault after AddExtraFields to ensure relevant metadata is available for the newly generated fields
-			resource.SetDefault(product)
+	addForMap := func(m map[string]*api.Product) {
+		for _, product := range m {
+			for _, resource := range product.Objects {
+				resource.Properties = resource.AddExtraFields(resource.PropertiesWithExcluded(), nil)
+				// SetDefault after AddExtraFields to ensure relevant metadata is available for the newly generated fields
+				resource.SetDefault(product)
+			}
 		}
 	}
+	addForMap(l.Products)
+	addForMap(l.catalogOnlyProducts)
 
 	return nil
 }

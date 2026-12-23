@@ -110,6 +110,7 @@ func GenerateProducts(product, resource, providerName, version, outputPath, base
 	loader := loader.NewLoader(loader.Config{Version: version, BaseDirectory: baseDirectory, OverrideDirectory: overrideDirectory, Sysfs: wrappedFS, CompilerTarget: providerName})
 	loader.LoadProducts()
 	loader.AddExtraFields()
+	loader.ResolveSampleVersions()
 	loader.Validate()
 	loadedProducts := loader.Products
 	loadDuration := time.Since(startTime)
