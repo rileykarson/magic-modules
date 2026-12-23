@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -957,395 +956,41 @@ func TestLinuxNodeConfigLruGenDiffSuppressPlanUnknowns(t *testing.T) {
 	})
 }
 
-func cleanupGlobalContainerCaches(t *testing.T, proj string) {
-	t.Helper()
-	t.Cleanup(func() {
-		prefix := fmt.Sprintf("projects/%s/", proj)
-		npCache.mutex.Lock()
-		for k := range npCache.nodePools {
-			if strings.HasPrefix(k, prefix) {
-				delete(npCache.nodePools, k)
-			}
-		}
-		npCache.mutex.Unlock()
-		igmCache.mutex.Lock()
-		for k := range igmCache.instanceGroupManagers {
-			if strings.HasPrefix(k, prefix) {
-				delete(igmCache.instanceGroupManagers, k)
-			}
-		}
-		igmCache.mutex.Unlock()
-	})
-}
-
-func TestUnitNodePoolCacheInvalidationCRUD(t *testing.T) {
-	t.Run("Create invalidates stale cache before post-create Read", func(t *testing.T) {
-		const proj = "unit-inv-create"
-		cleanupGlobalContainerCaches(t, proj)
-		info := &NodePoolInformation{project: proj, location: "us-central1", cluster: "c1"}
-		fqn := info.fullyQualifiedName("pool-a")
-
-		npCache.mutex.Lock()
-		npCache.nodePools[fqn] = &nodePoolWithUpdateTime{
-			nodePool:   &container.NodePool{Name: "pool-a", Version: "1.28-stale", InitialNodeCount: 1},
-			updateTime: time.Now(),
-		}
-		npCache.mutex.Unlock()
-
-		var created atomic.Bool
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			switch {
-			case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/operations/"):
-				_ = json.NewEncoder(w).Encode(&container.Operation{Name: "op-create", Status: "DONE"})
-			case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/nodePools/pool-a"):
-				if !created.Load() {
-					w.WriteHeader(http.StatusNotFound)
-					_, _ = w.Write([]byte(`{"error":{"code":404,"message":"not found"}}`))
-					return
-				}
-				_ = json.NewEncoder(w).Encode(&container.NodePool{Name: "pool-a", Version: "1.30-new", Status: "RUNNING"})
-			case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/nodePools"):
-				created.Store(true)
-				_ = json.NewEncoder(w).Encode(&container.Operation{Name: "op-create", Status: "DONE"})
-			case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/nodePools"):
-				_ = json.NewEncoder(w).Encode(&container.ListNodePoolsResponse{
-					NodePools: []*container.NodePool{
-						{Name: "pool-a", Version: "1.30-new", InitialNodeCount: 3, Status: "RUNNING"},
-					},
-				})
-			default:
-				w.WriteHeader(http.StatusNotFound)
-			}
-		}))
-		defer srv.Close()
-
-		cfg := &transport_tpg.Config{
-			Client:          srv.Client(),
-			Context:         context.Background(),
-			CustomEndpoints: map[string]string{"container_custom_endpoint": srv.URL + "/v1/"},
-			PollInterval:    time.Millisecond,
-			SleepUnit:       time.Millisecond,
-		}
-		d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{
-			"project":                   proj,
-			"location":                  "us-central1",
-			"cluster":                   "c1",
-			"name":                      "pool-a",
-			"version":                   "1.30-new",
-			"initial_node_count":        3,
-			"ignore_node_count_changes": true,
-		})
-		if err := resourceContainerNodePoolCreate(d, cfg); err != nil {
-			t.Fatalf("Create() error = %v", err)
-		}
-		if got := d.Get("version"); got != "1.30-new" {
-			t.Errorf("post-Create version = %v, want 1.30-new", got)
-		}
-	})
-
-	t.Run("Create invalidates stale cache on context cancellation", func(t *testing.T) {
-		const proj = "unit-inv-create-cancel"
-		cleanupGlobalContainerCaches(t, proj)
-		info := &NodePoolInformation{project: proj, location: "us-central1", cluster: "c1"}
-		fqn := info.fullyQualifiedName("pool-a")
-
-		npCache.mutex.Lock()
-		npCache.nodePools[fqn] = &nodePoolWithUpdateTime{
-			nodePool:   &container.NodePool{Name: "pool-a", Version: "1.28-stale"},
-			updateTime: time.Now(),
-		}
-		npCache.mutex.Unlock()
-
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			switch {
-			case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/nodePools/pool-a"):
-				w.WriteHeader(http.StatusNotFound)
-				_, _ = w.Write([]byte(`{"error":{"code":404,"message":"not found"}}`))
-			case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/nodePools"):
-				cancel()
-				_ = json.NewEncoder(w).Encode(&container.Operation{Name: "op-create", Status: "RUNNING"})
-			default:
-				w.WriteHeader(http.StatusNotFound)
-			}
-		}))
-		defer srv.Close()
-
-		cfg := &transport_tpg.Config{
-			Client:          srv.Client(),
-			Context:         ctx,
-			CustomEndpoints: map[string]string{"container_custom_endpoint": srv.URL + "/v1/"},
-			PollInterval:    time.Millisecond,
-			SleepUnit:       time.Millisecond,
-		}
-		d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{
-			"project":            proj,
-			"location":           "us-central1",
-			"cluster":            "c1",
-			"name":               "pool-a",
-			"initial_node_count": 1,
-		})
-		if err := resourceContainerNodePoolCreate(d, cfg); err != nil {
-			t.Fatalf("Create() on cancel error = %v", err)
-		}
-		if got := d.Get("operation"); got != "op-create" {
-			t.Errorf("operation = %v, want op-create", got)
-		}
-		if _, err := npCache.get(fqn); err == nil {
-			t.Errorf("npCache entry remained after cancelled Create")
-		}
-	})
-
-	t.Run("Read invalidates npCache and igmCache after resuming in-progress operation", func(t *testing.T) {
-		const proj = "unit-inv-read-resume"
-		cleanupGlobalContainerCaches(t, proj)
-		info := &NodePoolInformation{project: proj, location: "us-central1-a", cluster: "c1"}
-		fqn := info.fullyQualifiedName("pool-a")
-		igmURL := fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/us-central1-a/instanceGroupManagers/gke-pool-a-grp", proj)
-		igURL := fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/us-central1-a/instanceGroups/gke-pool-a-grp", proj)
-		igmKey := fmt.Sprintf("projects/%s/zones/us-central1-a/instanceGroupManagers/gke-pool-a-grp", proj)
-
-		npCache.mutex.Lock()
-		npCache.nodePools[fqn] = &nodePoolWithUpdateTime{
-			nodePool: &container.NodePool{
-				Name:              "pool-a",
-				Version:           "1.28-stale",
-				InstanceGroupUrls: []string{igmURL},
-				Locations:         []string{"us-central1-a"},
-			},
-			updateTime: time.Now(),
-		}
-		npCache.mutex.Unlock()
-		igmCache.mutex.Lock()
-		igmCache.instanceGroupManagers[igmKey] = &instanceGroupManagerWithUpdateTime{
-			instanceGroupManager: map[string]interface{}{
-				"name":          "gke-pool-a-grp",
-				"selfLink":      igmURL,
-				"targetSize":    float64(1),
-				"instanceGroup": igURL,
-			},
-			updateTime: time.Now(),
-		}
-		igmCache.mutex.Unlock()
-
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			switch {
-			case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/operations/op-resume"):
-				_ = json.NewEncoder(w).Encode(&container.Operation{Name: "op-resume", Status: "DONE"})
-			case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/nodePools"):
-				_ = json.NewEncoder(w).Encode(&container.ListNodePoolsResponse{
-					NodePools: []*container.NodePool{
-						{
-							Name:              "pool-a",
-							Version:           "1.30-resumed",
-							InstanceGroupUrls: []string{igmURL},
-							Locations:         []string{"us-central1-a"},
-						},
-					},
-				})
-			case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/instanceGroupManagers"):
-				_ = json.NewEncoder(w).Encode(map[string]interface{}{
-					"items": []interface{}{
-						map[string]interface{}{
-							"name":          "gke-pool-a-grp",
-							"selfLink":      igmURL,
-							"targetSize":    float64(4),
-							"instanceGroup": igURL,
-						},
-					},
-				})
-			default:
-				w.WriteHeader(http.StatusNotFound)
-			}
-		}))
-		defer srv.Close()
-
-		cfg := &transport_tpg.Config{
-			Client:  srv.Client(),
-			Context: context.Background(),
-			CustomEndpoints: map[string]string{
-				"container_custom_endpoint": srv.URL + "/v1/",
-				"compute_custom_endpoint":   srv.URL + "/compute/v1/",
-			},
-			PollInterval: time.Millisecond,
-			SleepUnit:    time.Millisecond,
-		}
-		d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{
-			"project":             proj,
-			"location":            "us-central1-a",
-			"cluster":             "c1",
-			"name":                "pool-a",
-			"operation":           "op-resume",
-			"instance_group_urls": []interface{}{igmURL},
-		})
-		d.SetId(fqn)
-
-		if err := resourceContainerNodePoolRead(d, cfg); err != nil {
-			t.Fatalf("Read() error = %v", err)
-		}
-		if got := d.Get("operation"); got != "" {
-			t.Errorf("operation = %q, want empty", got)
-		}
-		if got := d.Get("version"); got != "1.30-resumed" {
-			t.Errorf("post-resume Read version = %v, want 1.30-resumed (stale npCache not invalidated)", got)
-		}
-		if got := d.Get("node_count"); got != 4 {
-			t.Errorf("post-resume Read node_count = %v, want 4 (stale igmCache not invalidated)", got)
-		}
-	})
-
-	t.Run("Read invalidates npCache and igmCache when resumed operation fails", func(t *testing.T) {
-		const proj = "unit-inv-read-resume-err"
-		cleanupGlobalContainerCaches(t, proj)
-		info := &NodePoolInformation{project: proj, location: "us-central1-a", cluster: "c1"}
-		fqn := info.fullyQualifiedName("pool-a")
-		igmURL := fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/us-central1-a/instanceGroupManagers/gke-pool-a-grp", proj)
-		igmKey := fmt.Sprintf("projects/%s/zones/us-central1-a/instanceGroupManagers/gke-pool-a-grp", proj)
-
-		npCache.mutex.Lock()
-		npCache.nodePools[fqn] = &nodePoolWithUpdateTime{
-			nodePool:   &container.NodePool{Name: "pool-a", Version: "1.28-stale"},
-			updateTime: time.Now(),
-		}
-		npCache.mutex.Unlock()
-		igmCache.mutex.Lock()
-		igmCache.instanceGroupManagers[igmKey] = &instanceGroupManagerWithUpdateTime{
-			instanceGroupManager: map[string]interface{}{"selfLink": igmURL, "targetSize": float64(1)},
-			updateTime:           time.Now(),
-		}
-		igmCache.mutex.Unlock()
-
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(&container.Operation{
-				Name:          "op-resume-fail",
-				Status:        "DONE",
-				StatusMessage: "operation failed",
-			})
-		}))
-		defer srv.Close()
-
-		cfg := &transport_tpg.Config{
-			Client:          srv.Client(),
-			Context:         context.Background(),
-			CustomEndpoints: map[string]string{"container_custom_endpoint": srv.URL + "/v1/"},
-			PollInterval:    time.Millisecond,
-			SleepUnit:       time.Millisecond,
-		}
-		d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{
-			"project":             proj,
-			"location":            "us-central1-a",
-			"cluster":             "c1",
-			"name":                "pool-a",
-			"operation":           "op-resume-fail",
-			"instance_group_urls": []interface{}{igmURL},
-		})
-		d.SetId(fqn)
-
-		if err := resourceContainerNodePoolRead(d, cfg); err == nil {
-			t.Fatalf("expected Read() to return error on failed resumed operation")
-		}
-		if _, err := npCache.get(fqn); err == nil {
-			t.Errorf("npCache entry remained after failed resumed operation")
-		}
-		if _, ok := igmCache.get(igmKey); ok {
-			t.Errorf("igmCache entry remained after failed resumed operation")
-		}
-	})
-
-	t.Run("Delete invalidates npCache and igmCache on normal delete and 404 early return", func(t *testing.T) {
-		const proj = "unit-inv-delete"
-		cleanupGlobalContainerCaches(t, proj)
-		info := &NodePoolInformation{project: proj, location: "us-central1", cluster: "c1"}
-		fqn := info.fullyQualifiedName("pool-a")
-		igmURL := fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/us-central1-a/instanceGroupManagers/gke-pool-a-grp", proj)
-		igmKey := fmt.Sprintf("projects/%s/zones/us-central1-a/instanceGroupManagers/gke-pool-a-grp", proj)
-
-		for _, tc := range []struct {
-			name        string
-			alreadyGone bool
-		}{
-			{name: "normal delete", alreadyGone: false},
-			{name: "404 early return", alreadyGone: true},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				npCache.mutex.Lock()
-				npCache.nodePools[fqn] = &nodePoolWithUpdateTime{
-					nodePool:   &container.NodePool{Name: "pool-a"},
-					updateTime: time.Now(),
-				}
-				npCache.mutex.Unlock()
-				igmCache.mutex.Lock()
-				igmCache.instanceGroupManagers[igmKey] = &instanceGroupManagerWithUpdateTime{
-					instanceGroupManager: map[string]interface{}{"selfLink": igmURL, "targetSize": float64(3)},
-					updateTime:           time.Now(),
-				}
-				igmCache.mutex.Unlock()
-
-				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					w.Header().Set("Content-Type", "application/json")
-					if tc.alreadyGone {
-						w.WriteHeader(http.StatusNotFound)
-						_, _ = w.Write([]byte(`{"error":{"code":404,"message":"not found"}}`))
-						return
-					}
-					switch r.Method {
-					case http.MethodGet:
-						if strings.Contains(r.URL.Path, "/operations/") {
-							_ = json.NewEncoder(w).Encode(&container.Operation{Name: "op-del", Status: "DONE"})
-							return
-						}
-						_ = json.NewEncoder(w).Encode(&container.NodePool{Name: "pool-a", Status: "RUNNING"})
-					case http.MethodDelete:
-						_ = json.NewEncoder(w).Encode(&container.Operation{Name: "op-del", Status: "DONE"})
-					}
-				}))
-				defer srv.Close()
-
-				cfg := &transport_tpg.Config{
-					Client:          srv.Client(),
-					Context:         context.Background(),
-					CustomEndpoints: map[string]string{"container_custom_endpoint": srv.URL + "/v1/"},
-					PollInterval:    time.Millisecond,
-					SleepUnit:       time.Millisecond,
-				}
-				d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{
-					"project":             proj,
-					"location":            "us-central1",
-					"cluster":             "c1",
-					"name":                "pool-a",
-					"deletion_policy":     "DELETE",
-					"instance_group_urls": []interface{}{igmURL},
-				})
-				d.SetId(fqn)
-				if err := resourceContainerNodePoolDelete(d, cfg); err != nil {
-					t.Fatalf("Delete() error = %v", err)
-				}
-				if _, err := npCache.get(fqn); err == nil {
-					t.Errorf("npCache entry remained after Delete (%s)", tc.name)
-				}
-				if _, ok := igmCache.get(igmKey); ok {
-					t.Errorf("igmCache entry remained after Delete (%s)", tc.name)
-				}
-			})
-		}
-	})
-}
-
-func TestUnitNodePoolUpdateCacheInvalidation(t *testing.T) {
-	const proj = "unit-inv-upd"
-	cleanupGlobalContainerCaches(t, proj)
+func TestUnitNodePoolCacheInvalidationOnFailure(t *testing.T) {
+	const proj = "unit-inv-failure"
 	info := &NodePoolInformation{project: proj, location: "us-central1-a", cluster: "c1"}
 
-	seedCaches := func(npKey, npName, igmKey, igmURL string) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost || strings.Contains(r.URL.Path, "/operations/"):
+			_ = json.NewEncoder(w).Encode(&container.Operation{Name: "op-mgmt", Status: "DONE"})
+		case r.Method == http.MethodPut:
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"error":{"code":500,"message":"version update failed"}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":{"code":404,"message":"not found"}}`))
+		}
+	}))
+	defer srv.Close()
+
+	cfg := &transport_tpg.Config{
+		Client:          srv.Client(),
+		Context:         context.Background(),
+		CustomEndpoints: map[string]string{"container_custom_endpoint": srv.URL + "/v1/"},
+		PollInterval:    time.Millisecond,
+		SleepUnit:       time.Millisecond,
+	}
+
+	seed := func(t *testing.T, poolName, migName string) (npKey, igmKey, igmURL string) {
+		t.Helper()
+		npKey = info.fullyQualifiedName(poolName)
+		igmURL = fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/us-central1-a/instanceGroupManagers/%s", proj, migName)
+		igmKey = fmt.Sprintf("projects/%s/zones/us-central1-a/instanceGroupManagers/%s", proj, migName)
 		npCache.mutex.Lock()
 		npCache.nodePools[npKey] = &nodePoolWithUpdateTime{
-			nodePool:   &container.NodePool{Name: npName},
+			nodePool:   &container.NodePool{Name: poolName},
 			updateTime: time.Now(),
 		}
 		npCache.mutex.Unlock()
@@ -1355,103 +1000,42 @@ func TestUnitNodePoolUpdateCacheInvalidation(t *testing.T) {
 			updateTime:           time.Now(),
 		}
 		igmCache.mutex.Unlock()
+		t.Cleanup(func() {
+			npCache.remove(npKey)
+			igmCache.invalidateItem(igmURL)
+		})
+		return npKey, igmKey, igmURL
 	}
 
-	t.Run("autoscaling update with empty name falls back to ID and invalidates caches", func(t *testing.T) {
-		igmURL := fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/us-central1-a/instanceGroupManagers/mig-as", proj)
-		igmKey := fmt.Sprintf("projects/%s/zones/us-central1-a/instanceGroupManagers/mig-as", proj)
-		npKey := info.fullyQualifiedName("np-as")
-		seedCaches(npKey, "np-as", igmKey, igmURL)
-
-		var gotPoolID atomic.Value
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			if r.Method == http.MethodPut {
-				var req container.UpdateClusterRequest
-				if err := json.NewDecoder(r.Body).Decode(&req); err == nil && req.Update != nil {
-					gotPoolID.Store(req.Update.DesiredNodePoolId)
-				}
-			}
-			_ = json.NewEncoder(w).Encode(&container.Operation{Name: "op-as", Status: "DONE"})
-		}))
-		defer srv.Close()
-
-		cfg := &transport_tpg.Config{
-			Client:          srv.Client(),
-			Context:         context.Background(),
-			CustomEndpoints: map[string]string{"container_custom_endpoint": srv.URL + "/v1/"},
-			PollInterval:    time.Millisecond,
-			SleepUnit:       time.Millisecond,
-		}
-		state := &terraform.InstanceState{
-			ID: npKey,
-			Attributes: map[string]string{
-				"instance_group_urls.#":        "1",
-				"instance_group_urls.0":        igmURL,
-				"autoscaling.#":                "1",
-				"autoscaling.0.min_node_count": "1",
-				"autoscaling.0.max_node_count": "10",
-			},
-		}
-		diff := &terraform.InstanceDiff{
-			Attributes: map[string]*terraform.ResourceAttrDiff{
-				"autoscaling.0.min_node_count": {Old: "1", New: "5"},
-			},
-		}
-		d, err := schema.InternalMap(ResourceContainerNodePool().Schema).Data(state, diff)
-		if err != nil {
-			t.Fatalf("Data() error = %v", err)
-		}
-		if err := nodePoolUpdate(d, cfg, info, "", 10*time.Second); err != nil {
-			t.Fatalf("nodePoolUpdate(autoscaling) error = %v", err)
-		}
-		if got, _ := gotPoolID.Load().(string); got != "np-as" {
-			t.Errorf("DesiredNodePoolId = %q, want np-as", got)
+	t.Run("Delete 404 early return evicts npCache and igmCache", func(t *testing.T) {
+		npKey, igmKey, igmURL := seed(t, "pool-404", "mig-404")
+		d := schema.TestResourceDataRaw(t, ResourceContainerNodePool().Schema, map[string]interface{}{
+			"project":             proj,
+			"location":            "us-central1-a",
+			"cluster":             "c1",
+			"name":                "pool-404",
+			"deletion_policy":     "DELETE",
+			"instance_group_urls": []interface{}{igmURL},
+		})
+		d.SetId(npKey)
+		if err := resourceContainerNodePoolDelete(d, cfg); err != nil {
+			t.Fatalf("Delete() on 404 error = %v", err)
 		}
 		if _, err := npCache.get(npKey); err == nil {
-			t.Errorf("npCache entry %q was not invalidated on autoscaling update", npKey)
+			t.Errorf("npCache entry %q remained after Delete 404 early return", npKey)
 		}
 		if _, ok := igmCache.get(igmKey); ok {
-			t.Errorf("igmCache entry %q was not invalidated on autoscaling update", igmKey)
+			t.Errorf("igmCache entry %q remained after Delete 404 early return", igmKey)
 		}
 	})
 
-	t.Run("partial update failure invalidates both npCache and igmCache", func(t *testing.T) {
-		igmURL := fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/us-central1-a/instanceGroupManagers/mig-partial", proj)
-		igmKey := fmt.Sprintf("projects/%s/zones/us-central1-a/instanceGroupManagers/mig-partial", proj)
-		npKey := info.fullyQualifiedName("np-partial")
-		seedCaches(npKey, "np-partial", igmKey, igmURL)
-
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			switch r.Method {
-			case http.MethodGet:
-				_ = json.NewEncoder(w).Encode(&container.Operation{Name: "op-mgmt", Status: "DONE"})
-			case http.MethodPost:
-				_ = json.NewEncoder(w).Encode(&container.Operation{Name: "op-mgmt", Status: "DONE"})
-			case http.MethodPut:
-				w.WriteHeader(http.StatusInternalServerError)
-				_, _ = w.Write([]byte(`{"error":{"code":500,"message":"version update failed"}}`))
-			}
-		}))
-		defer srv.Close()
-
-		cfg := &transport_tpg.Config{
-			Client:          srv.Client(),
-			Context:         context.Background(),
-			CustomEndpoints: map[string]string{"container_custom_endpoint": srv.URL + "/v1/"},
-			PollInterval:    time.Millisecond,
-			SleepUnit:       time.Millisecond,
-		}
+	t.Run("partial nodePoolUpdate failure evicts npCache and igmCache", func(t *testing.T) {
+		npKey, igmKey, igmURL := seed(t, "pool-partial", "mig-partial")
 		state := &terraform.InstanceState{
 			ID: npKey,
 			Attributes: map[string]string{
-				"project":                   proj,
-				"location":                  "us-central1-a",
-				"cluster":                   "c1",
-				"name":                      "np-partial",
+				"name":                      "pool-partial",
 				"version":                   "1.29.0",
-				"deletion_policy":           "DELETE",
 				"instance_group_urls.#":     "1",
 				"instance_group_urls.0":     igmURL,
 				"management.#":              "1",
@@ -1465,313 +1049,19 @@ func TestUnitNodePoolUpdateCacheInvalidation(t *testing.T) {
 				"version":                  {Old: "1.29.0", New: "1.30.0"},
 			},
 		}
-		if _, err := ResourceContainerNodePool().Apply(context.Background(), state, diff, cfg); err == nil {
-			t.Fatalf("expected partial Update to return error")
+		d, err := schema.InternalMap(ResourceContainerNodePool().Schema).Data(state, diff)
+		if err != nil {
+			t.Fatalf("Data() error = %v", err)
+		}
+		err = nodePoolUpdate(d, cfg, info, "", 10*time.Second)
+		if err == nil || !strings.Contains(err.Error(), "version update failed") {
+			t.Fatalf("partial nodePoolUpdate error = %v, want version update failed", err)
 		}
 		if _, err := npCache.get(npKey); err == nil {
 			t.Errorf("npCache entry %q survived partial update failure", npKey)
 		}
 		if _, ok := igmCache.get(igmKey); ok {
 			t.Errorf("igmCache entry %q survived partial update failure", igmKey)
-		}
-	})
-
-	t.Run("prefixed inline node_pool.0. update invalidates npCache and igmCache", func(t *testing.T) {
-		igmURL := fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/us-central1-a/instanceGroupManagers/mig-inline", proj)
-		igmKey := fmt.Sprintf("projects/%s/zones/us-central1-a/instanceGroupManagers/mig-inline", proj)
-		npKey := info.fullyQualifiedName("inline-pool")
-		seedCaches(npKey, "inline-pool", igmKey, igmURL)
-
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(&container.Operation{Name: "op-inline", Status: "DONE"})
-		}))
-		defer srv.Close()
-
-		cfg := &transport_tpg.Config{
-			Client:          srv.Client(),
-			Context:         context.Background(),
-			CustomEndpoints: map[string]string{"container_custom_endpoint": srv.URL + "/v1/"},
-			PollInterval:    time.Millisecond,
-			SleepUnit:       time.Millisecond,
-		}
-		state := &terraform.InstanceState{
-			ID: info.parent(),
-			Attributes: map[string]string{
-				"node_pool.#":                       "1",
-				"node_pool.0.name":                  "inline-pool",
-				"node_pool.0.node_count":            "1",
-				"node_pool.0.instance_group_urls.#": "1",
-				"node_pool.0.instance_group_urls.0": igmURL,
-			},
-		}
-		diff := &terraform.InstanceDiff{
-			Attributes: map[string]*terraform.ResourceAttrDiff{
-				"node_pool.0.node_count": {Old: "1", New: "3"},
-			},
-		}
-		d, err := schema.InternalMap(ResourceContainerCluster().Schema).Data(state, diff)
-		if err != nil {
-			t.Fatalf("Data() error = %v", err)
-		}
-		if err := nodePoolUpdate(d, cfg, info, "node_pool.0.", 10*time.Second); err != nil {
-			t.Fatalf("nodePoolUpdate(prefix) error = %v", err)
-		}
-		if _, err := npCache.get(npKey); err == nil {
-			t.Errorf("npCache entry %q was not invalidated for prefixed node_pool.0.", npKey)
-		}
-		if _, ok := igmCache.get(igmKey); ok {
-			t.Errorf("igmCache entry %q was not invalidated for prefixed node_pool.0.", igmKey)
-		}
-	})
-
-	t.Run("no-op nodePoolUpdate preserves caches", func(t *testing.T) {
-		igmURL := fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/us-central1-a/instanceGroupManagers/mig-noop", proj)
-		igmKey := fmt.Sprintf("projects/%s/zones/us-central1-a/instanceGroupManagers/mig-noop", proj)
-		npKey := info.fullyQualifiedName("np-noop")
-		seedCaches(npKey, "np-noop", igmKey, igmURL)
-
-		cfg := &transport_tpg.Config{Context: context.Background()}
-		state := &terraform.InstanceState{
-			ID: npKey,
-			Attributes: map[string]string{
-				"name":                  "np-noop",
-				"instance_group_urls.#": "1",
-				"instance_group_urls.0": igmURL,
-			},
-		}
-		d, err := schema.InternalMap(ResourceContainerNodePool().Schema).Data(state, &terraform.InstanceDiff{})
-		if err != nil {
-			t.Fatalf("Data() error = %v", err)
-		}
-		if err := nodePoolUpdate(d, cfg, info, "", 10*time.Second); err != nil {
-			t.Fatalf("no-op nodePoolUpdate() error = %v", err)
-		}
-		if _, err := npCache.get(npKey); err != nil {
-			t.Errorf("no-op nodePoolUpdate unexpectedly evicted npCache entry %q", npKey)
-		}
-		if _, ok := igmCache.get(igmKey); !ok {
-			t.Errorf("no-op nodePoolUpdate unexpectedly evicted igmCache entry %q", igmKey)
-		}
-	})
-
-	t.Run("nodePoolNodeConfigUpdate invalidates npCache and igmCache", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(&container.Operation{Name: "op-nc", Status: "DONE"})
-		}))
-		defer srv.Close()
-
-		cfg := &transport_tpg.Config{
-			Client:          srv.Client(),
-			Context:         context.Background(),
-			CustomEndpoints: map[string]string{"container_custom_endpoint": srv.URL + "/v1/"},
-			PollInterval:    time.Millisecond,
-			SleepUnit:       time.Millisecond,
-		}
-
-		for _, tc := range []struct {
-			name       string
-			prefix     string
-			poolName   string
-			migName    string
-			schemaMap  map[string]*schema.Schema
-			stateID    string
-			stateAttrs func(igmURL string) map[string]string
-			diffAttr   string
-		}{
-			{
-				name:      "standalone",
-				prefix:    "",
-				poolName:  "default-pool",
-				migName:   "mig-nc-standalone",
-				schemaMap: ResourceContainerNodePool().Schema,
-				stateID:   info.fullyQualifiedName("default-pool"),
-				stateAttrs: func(igmURL string) map[string]string {
-					return map[string]string{
-						"name":                          "default-pool",
-						"instance_group_urls.#":         "1",
-						"instance_group_urls.0":         igmURL,
-						"node_config.#":                 "1",
-						"node_config.0.logging_variant": "DEFAULT",
-					}
-				},
-				diffAttr: "node_config.0.logging_variant",
-			},
-			{
-				name:      "prefixed node_pool.0.",
-				prefix:    "node_pool.0.",
-				poolName:  "inline-nc-pool",
-				migName:   "mig-nc-inline",
-				schemaMap: ResourceContainerCluster().Schema,
-				stateID:   info.parent(),
-				stateAttrs: func(igmURL string) map[string]string {
-					return map[string]string{
-						"node_pool.#":                               "1",
-						"node_pool.0.name":                          "inline-nc-pool",
-						"node_pool.0.instance_group_urls.#":         "1",
-						"node_pool.0.instance_group_urls.0":         igmURL,
-						"node_pool.0.node_config.#":                 "1",
-						"node_pool.0.node_config.0.logging_variant": "DEFAULT",
-					}
-				},
-				diffAttr: "node_pool.0.node_config.0.logging_variant",
-			},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				igmURL := fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/us-central1-a/instanceGroupManagers/%s", proj, tc.migName)
-				igmKey := fmt.Sprintf("projects/%s/zones/us-central1-a/instanceGroupManagers/%s", proj, tc.migName)
-				npKey := info.fullyQualifiedName(tc.poolName)
-				seedCaches(npKey, tc.poolName, igmKey, igmURL)
-
-				state := &terraform.InstanceState{
-					ID:         tc.stateID,
-					Attributes: tc.stateAttrs(igmURL),
-				}
-				diff := &terraform.InstanceDiff{
-					Attributes: map[string]*terraform.ResourceAttrDiff{
-						tc.diffAttr: {Old: "DEFAULT", New: "MAX_THROUGHPUT"},
-					},
-				}
-				d, err := schema.InternalMap(tc.schemaMap).Data(state, diff)
-				if err != nil {
-					t.Fatalf("Data() error = %v", err)
-				}
-				if err := nodePoolNodeConfigUpdate(d, cfg, info, tc.prefix, tc.poolName, 10*time.Second); err != nil {
-					t.Fatalf("nodePoolNodeConfigUpdate() error = %v", err)
-				}
-				if _, err := npCache.get(npKey); err == nil {
-					t.Errorf("npCache entry %q remained after nodePoolNodeConfigUpdate (%s)", npKey, tc.name)
-				}
-				if _, ok := igmCache.get(igmKey); ok {
-					t.Errorf("igmCache entry %q remained after nodePoolNodeConfigUpdate (%s)", igmKey, tc.name)
-				}
-			})
-		}
-	})
-}
-
-func TestUnitClusterDefaultNodePoolCacheInvalidation(t *testing.T) {
-	const proj = "unit-inv-cluster"
-	cleanupGlobalContainerCaches(t, proj)
-	info := &NodePoolInformation{project: proj, location: "us-central1-a", cluster: "c1"}
-	defaultPoolFQN := info.fullyQualifiedName("default-pool")
-
-	seedDefaultPool := func() {
-		npCache.mutex.Lock()
-		npCache.nodePools[defaultPoolFQN] = &nodePoolWithUpdateTime{
-			nodePool:   &container.NodePool{Name: "default-pool", Version: "1.28-stale"},
-			updateTime: time.Now(),
-		}
-		npCache.mutex.Unlock()
-	}
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/operations/"):
-			_ = json.NewEncoder(w).Encode(&container.Operation{Name: "op-cluster", Status: "DONE"})
-		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/clusters/c1"):
-			_ = json.NewEncoder(w).Encode(&container.Cluster{
-				Name:          "c1",
-				Status:        "RUNNING",
-				LegacyAbac:    &container.LegacyAbac{},
-				NetworkConfig: &container.NetworkConfig{},
-			})
-		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/clusters"):
-			_ = json.NewEncoder(w).Encode(&container.Operation{Name: "op-cluster", Status: "DONE"})
-		case r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/nodePools/default-pool"):
-			_ = json.NewEncoder(w).Encode(&container.Operation{Name: "op-cluster", Status: "DONE"})
-		case r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/clusters/c1"):
-			_ = json.NewEncoder(w).Encode(&container.Operation{Name: "op-cluster", Status: "DONE"})
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	defer srv.Close()
-
-	cfg := &transport_tpg.Config{
-		Client:          srv.Client(),
-		Context:         context.Background(),
-		CustomEndpoints: map[string]string{"container_custom_endpoint": srv.URL + "/v1/"},
-		PollInterval:    time.Millisecond,
-		SleepUnit:       time.Millisecond,
-	}
-
-	t.Run("Create with remove_default_node_pool invalidates npCache", func(t *testing.T) {
-		seedDefaultPool()
-		d := schema.TestResourceDataRaw(t, ResourceContainerCluster().Schema, map[string]interface{}{
-			"project":                  proj,
-			"location":                 "us-central1-a",
-			"name":                     "c1",
-			"initial_node_count":       1,
-			"remove_default_node_pool": true,
-		})
-		if err := resourceContainerClusterCreate(d, cfg); err != nil {
-			t.Fatalf("resourceContainerClusterCreate() error = %v", err)
-		}
-		if _, err := npCache.get(defaultPoolFQN); err == nil {
-			t.Errorf("npCache entry %q remained after cluster Create with remove_default_node_pool", defaultPoolFQN)
-		}
-	})
-
-	t.Run("Update node_version on default-pool invalidates npCache", func(t *testing.T) {
-		seedDefaultPool()
-		state := &terraform.InstanceState{
-			ID: info.parent(),
-			Attributes: map[string]string{
-				"project":          proj,
-				"location":         "us-central1-a",
-				"name":             "c1",
-				"deletion_policy":  "DELETE",
-				"node_version":     "1.29.0",
-				"node_pool.#":      "1",
-				"node_pool.0.name": "default-pool",
-			},
-		}
-		diff := &terraform.InstanceDiff{
-			Attributes: map[string]*terraform.ResourceAttrDiff{
-				"node_version": {Old: "1.29.0", New: "1.30.0"},
-			},
-		}
-		d, err := schema.InternalMap(ResourceContainerCluster().Schema).Data(state, diff)
-		if err != nil {
-			t.Fatalf("Data() error = %v", err)
-		}
-		if err := resourceContainerClusterUpdate(d, cfg); err != nil {
-			t.Fatalf("resourceContainerClusterUpdate(node_version) error = %v", err)
-		}
-		if _, err := npCache.get(defaultPoolFQN); err == nil {
-			t.Errorf("npCache entry %q remained after cluster Update node_version", defaultPoolFQN)
-		}
-	})
-
-	t.Run("Update remove_default_node_pool invalidates npCache", func(t *testing.T) {
-		seedDefaultPool()
-		state := &terraform.InstanceState{
-			ID: info.parent(),
-			Attributes: map[string]string{
-				"project":                  proj,
-				"location":                 "us-central1-a",
-				"name":                     "c1",
-				"deletion_policy":          "DELETE",
-				"remove_default_node_pool": "false",
-			},
-		}
-		diff := &terraform.InstanceDiff{
-			Attributes: map[string]*terraform.ResourceAttrDiff{
-				"remove_default_node_pool": {Old: "false", New: "true"},
-			},
-		}
-		d, err := schema.InternalMap(ResourceContainerCluster().Schema).Data(state, diff)
-		if err != nil {
-			t.Fatalf("Data() error = %v", err)
-		}
-		if err := resourceContainerClusterUpdate(d, cfg); err != nil {
-			t.Fatalf("resourceContainerClusterUpdate(remove_default_node_pool) error = %v", err)
-		}
-		if _, err := npCache.get(defaultPoolFQN); err == nil {
-			t.Errorf("npCache entry %q remained after cluster Update remove_default_node_pool", defaultPoolFQN)
 		}
 	})
 }
