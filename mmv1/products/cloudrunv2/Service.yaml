@@ -191,11 +191,9 @@ samples:
           - 'deletion_protection'
   - name: 'cloudrunv2_service_mesh'
     primary_resource_id: 'default'
-    min_version: 'beta'
     external_providers: ["time"]
     steps:
       - name: 'cloudrunv2_service_mesh'
-        min_version: 'beta'
         resource_id_vars:
           cloud_run_service_name: 'cloudrun-service'
           mesh_name: 'network-services-mesh'
@@ -204,10 +202,10 @@ samples:
           - 'deletion_protection'
   - name: 'cloudrunv2_service_invokeriam'
     primary_resource_id: 'default'
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: 'beta'
     steps:
       - name: 'cloudrunv2_service_invokeriam'
-        min_version: 'beta'
         resource_id_vars:
           cloud_run_service_name: 'cloudrun-service'
         ignore_read_extra:
@@ -222,31 +220,26 @@ samples:
           - 'deletion_protection'
   - name: 'cloudrunv2_service_zip_deploy'
     primary_resource_id: 'default'
-    min_version: 'beta'
     resource_id_vars:
       cloud_run_service_name: 'cloudrun-zip-service'
     ignore_read_extra:
       - 'deletion_protection'
     steps:
       - name: 'cloudrunv2_service_zip_deploy'
-        min_version: 'beta'
       # Cloud Run returns inlined source as a Cloud Storage source, so it can't be imported.
       - name: 'cloudrunv2_service_inlined_source'
-        min_version: 'beta'
         vars:
           filename: 'index.js'
           message: 'Hello'
         ignore_read_extra:
           - 'template.0.containers.0.source_code'
       - name: 'cloudrunv2_service_inlined_source'
-        min_version: 'beta'
         vars:
           filename: 'app.js'
           message: 'Updated'
         ignore_read_extra:
           - 'template.0.containers.0.source_code'
       - name: 'cloudrunv2_service_zip_deploy'
-        min_version: 'beta'
   - name: 'cloudrunv2_service_emptydir_disk'
     primary_resource_id: 'default'
     steps:
@@ -296,10 +289,8 @@ samples:
           - 'deletion_protection'
   - name: 'cloudrunv2_service_agent_identity'
     primary_resource_id: 'default'
-    min_version: 'beta'
     steps:
       - name: 'cloudrunv2_service_agent_identity'
-        min_version: 'beta'
         resource_id_vars:
           cloud_run_service_name: 'cloudrun-service'
         vars:
@@ -307,7 +298,6 @@ samples:
         ignore_read_extra:
           - 'deletion_protection'
       - name: 'cloudrunv2_service_agent_identity'
-        min_version: 'beta'
         resource_id_vars:
           cloud_run_service_name: 'cloudrun-service'
         vars:
@@ -316,10 +306,8 @@ samples:
           - 'deletion_protection'
   - name: 'cloudrunv2_service_mcp_server'
     primary_resource_id: 'default'
-    min_version: 'beta'
     steps:
       - name: 'cloudrunv2_service_mcp_server'
-        min_version: 'beta'
         resource_id_vars:
           cloud_run_service_name: 'cloudrun-service'
         ignore_read_extra:

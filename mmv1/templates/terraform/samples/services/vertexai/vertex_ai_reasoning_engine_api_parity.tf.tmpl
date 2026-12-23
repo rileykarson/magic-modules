@@ -1,9 +1,7 @@
 data "google_project" "project" {
-  provider = google-beta
 }
 
 resource "google_cloudbuild_worker_pool" "pool" {
-  provider = google-beta
   name     = "{{index $.ResourceIdVars "pool_name"}}"
   location = "us-central1"
   worker_config {
@@ -14,7 +12,6 @@ resource "google_cloudbuild_worker_pool" "pool" {
 }
 
 resource "google_vertex_ai_reasoning_engine" "{{$.PrimaryResourceId}}" {
-  provider     = google-beta
   display_name = "{{index $.ResourceIdVars "display_name"}}"
   description  = "Reasoning engine testing API parity fields"
   region       = "us-central1"

@@ -2,7 +2,6 @@ data "google_project" "project" {
 }
 
 resource "google_project_service_identity" "gcp_sa_cloud_sql" {
-  provider = google-beta
   service  = "sqladmin.googleapis.com"
 }
 
@@ -27,7 +26,6 @@ resource "google_project_iam_policy" "project" {
 
 resource "google_sql_database_instance" "{{$.PrimaryResourceId}}" {
   name             = "{{index $.Vars "mysql_instance_iam_condition"}}"
-  provider         = google-beta
   region           = "us-central1"
   database_version = "MYSQL_8_0"
   settings {

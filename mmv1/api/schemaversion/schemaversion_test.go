@@ -253,6 +253,24 @@ list "google_beta_list_thing" "all" {
 				"list:google_beta_list_thing (beta)",
 			},
 		},
+		{
+			name: "standalone nprintf placeholder lines",
+			hcl: `
+resource "google_compute_service_attachment" "default" {
+  name = "tf-test-%{random_suffix}"
+  %{prober_test_run}
+  tunneling_config {
+    %{extra_block}
+    routing_mode = "REGIONAL"
+  }
+}
+`,
+			wantVersion: "beta",
+			wantReasons: []string{
+				"field:resource:google_compute_service_attachment.tunneling_config (beta)",
+				"field:resource:google_compute_service_attachment.tunneling_config.routing_mode (beta)",
+			},
+		},
 	}
 
 	for _, tc := range cases {
@@ -367,6 +385,21 @@ list "google_compute_instance" "all" {
 			want: `resource "google_example" "default" {
   provider = google-nightly
   name = "ex"
+}
+`,
+		},
+		{
+			name:    "standalone nprintf placeholder line preserved",
+			version: "beta",
+			in: `resource "google_data_fusion_instance" "basic" {
+  name = "tf-test-%{random_suffix}"
+  %{prober_test_run}
+}
+`,
+			want: `resource "google_data_fusion_instance" "basic" {
+  provider = google-beta
+  name = "tf-test-%{random_suffix}"
+  %{prober_test_run}
 }
 `,
 		},

@@ -53,11 +53,11 @@ samples:
         test_env_vars:
           org_id: 'ORG_ID'
   - name: 'network_security_security_profile_group_mirroring'
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: 'beta'
     primary_resource_id: 'default'
     steps:
       - name: 'network_security_security_profile_group_mirroring'
-        min_version: 'beta'
         resource_id_vars:
           network_name: 'network'
           deployment_group_id: 'deployment-group'
@@ -67,11 +67,11 @@ samples:
         test_env_vars:
           org_id: 'ORG_ID'
   - name: 'network_security_security_profile_group_intercept'
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: 'beta'
     primary_resource_id: 'default'
     steps:
       - name: 'network_security_security_profile_group_intercept'
-        min_version: 'beta'
         resource_id_vars:
           network_name: 'network'
           deployment_group_id: 'deployment-group'

@@ -30,12 +30,10 @@ async:
 autogen_async: true
 samples:
   - name: sac_attachment_prisma_access
-    min_version: beta
     exclude_test: true
     primary_resource_id: default
     steps:
       - name: sac_attachment_prisma_access
-        min_version: beta
         resource_id_vars:
           resource_name: sac-attachment-name
           ncc_gateway: ncc_gateway_spoke_name

@@ -1,10 +1,7 @@
 data "google_tpu_v2_runtime_versions" "available" {
-  provider = google-beta
 }
 
 resource "google_tpu_v2_vm" "{{$.PrimaryResourceId}}" {
-  provider = google-beta
-
   name = "{{index $.ResourceIdVars "vm_name"}}"
   zone = "us-central1-c"
 

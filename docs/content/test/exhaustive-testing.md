@@ -137,12 +137,12 @@ samples:
       - name: example_widget_update
 ```
 
-### Version gating and `provider = google-beta`
+### Version gating and provider annotations
 
-MMv1 chooses `ProtoV5ProviderBetaFactories` vs `ProtoV5ProviderFactories` from the **resource** or **sample** `min_version` only—not from `steps[].min_version`:
+MMv1 automatically infers the minimum provider version of each sample step by parsing its rendered HCL against the unified MMv1 + handwritten schema catalog:
 
-- **Resource or sample has `min_version: beta` (or `nightly`):** Set `provider = google-beta` (or `google-nightly`) on every Google resource/data block in the template (`ProtoV5ProviderBetaFactories` registers only the versioned provider).
-- **GA sample with a beta-only step (`steps[].min_version: beta`):** **Omit** `provider = google-beta` in that step's template (`ProtoV5ProviderFactories` registers `"google"`, which is already backed by the beta provider in `google-beta` builds; adding `provider = google-beta` fails with an inconsistent dependency lock file / missing provider error).
+- **Omit `provider = google-beta` (and `google-nightly`, etc.) in sample `.tf.tmpl` files.** All MMv1-generated tests run under `acctest.ProtoV5ProviderFactories` (which serves the beta provider in `terraform-provider-google-beta` builds), and MMv1 automatically injects `provider = google-<version>` into generated documentation and OiCS configs whenever a step requires a non-GA provider.
+- **Omit redundant `min_version` on samples and steps.** MMv1 automatically excludes steps referencing beta-only resources, data sources, or fields from GA test builds (and omits a sample when all of its steps are excluded). Only add explicit `min_version` on a sample or step (with an adjacent `#` comment) when non-schema API behavior (such as a beta-only string enum value on a GA field) requires gating, or when a multi-step sample mixes GA and beta steps and should run only in beta.
 
 ### Template hygiene
 

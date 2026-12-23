@@ -51,13 +51,11 @@ samples:
       - name: apigee_dns_zone_basic
   - name: apigee_dns_zone_basic_test
     primary_resource_id: apigee_dns_zone
-    min_version: beta
     exclude_basic_doc: true
     skip_vcr: true
     external_providers: [time]
     steps:
       - name: apigee_dns_zone_basic_test
-        min_version: beta
         test_env_vars:
           org_id: ORG_ID
           billing_account: BILLING_ACCT

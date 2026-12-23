@@ -58,10 +58,8 @@ custom_code:
 samples:
   - name: firebase_project_basic
     primary_resource_id: default
-    min_version: beta
     steps:
       - name: firebase_project_basic
-        min_version: beta
         resource_id_vars:
           project_name: my-project
         test_env_vars:

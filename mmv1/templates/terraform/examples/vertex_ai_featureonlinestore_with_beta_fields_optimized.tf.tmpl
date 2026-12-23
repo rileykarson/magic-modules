@@ -1,5 +1,4 @@
 resource "google_vertex_ai_feature_online_store" "{{$.PrimaryResourceId}}" {
-  provider = google-beta
   name     = "{{index $.Vars "name"}}"
   labels = {
     foo = "bar"
@@ -15,7 +14,6 @@ resource "google_vertex_ai_feature_online_store" "{{$.PrimaryResourceId}}" {
 }
 
 data "google_project" "project" {
-  provider = google-beta
 }
 
 

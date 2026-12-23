@@ -2,7 +2,6 @@ resource "google_vertex_ai_reasoning_engine" "{{$.PrimaryResourceId}}" {
   display_name = "{{index $.ResourceIdVars "name"}}"
   description  = "Reasoning engine with context spec"
   region       = "us-central1"
-  provider     = google-beta
 
   traffic_config {
     traffic_split_always_latest {}
@@ -196,5 +195,4 @@ resource "google_vertex_ai_reasoning_engine" "{{$.PrimaryResourceId}}" {
 }
 
 data "google_project" "project" {
-  provider = google-beta
 }

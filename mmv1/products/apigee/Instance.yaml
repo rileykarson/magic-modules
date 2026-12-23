@@ -144,14 +144,12 @@ samples:
   # the resources needed for the acceptance test.
   - name: 'apigee_instance_full_test'
     primary_resource_id: 'apigee_instance'
-    min_version: 'beta'
     exclude_basic_doc: true
     # Resource creation race
     skip_vcr: true
     external_providers: ["time"]
     steps:
       - name: 'apigee_instance_full_test'
-        min_version: 'beta'
         test_env_vars:
           org_id: 'ORG_ID'
           billing_account: 'BILLING_ACCT'

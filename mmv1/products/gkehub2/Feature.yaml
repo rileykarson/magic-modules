@@ -125,13 +125,13 @@ samples:
       - name: gkehub_feature_rbacrolebinding_actuation
   - name: gkehub_feature_workload_identity
     primary_resource_id: feature
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: beta
     exclude_test: true
     steps:
       - name: gkehub_feature_workload_identity
         resource_id_vars:
           workload_identity_pool_id: example-pool
-        min_version: beta
 parameters:
   - name: location
     type: String

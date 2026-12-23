@@ -54,12 +54,10 @@ samples:
           billing_account: BILLING_ACCT
   - name: apigee_environment_keyvaluemaps_entries_beta_test
     primary_resource_id: apigee_environment_keyvaluemaps_entries
-    min_version: beta
     exclude_basic_doc: true
     external_providers: [time]
     steps:
       - name: apigee_environment_keyvaluemaps_entries_beta_test
-        min_version: beta
         test_env_vars:
           org_id: ORG_ID
           billing_account: BILLING_ACCT

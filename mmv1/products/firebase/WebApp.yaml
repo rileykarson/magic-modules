@@ -56,10 +56,8 @@ custom_code:
 samples:
   - name: firebase_web_app_basic
     primary_resource_id: basic
-    min_version: beta
     steps:
       - name: firebase_web_app_basic
-        min_version: beta
         resource_id_vars:
           display_name: Display Name Basic
           bucket_name: fb-webapp-
@@ -72,10 +70,8 @@ samples:
           - deletion_policy
   - name: firebase_web_app_custom_api_key
     primary_resource_id: default
-    min_version: beta
     steps:
       - name: firebase_web_app_custom_api_key
-        min_version: beta
         resource_id_vars:
           display_name: Display Name
           api_key_name: api-key

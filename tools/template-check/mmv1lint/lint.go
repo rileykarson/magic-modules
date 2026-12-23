@@ -30,6 +30,8 @@ type Rule struct {
 var allRules = []Rule{
 	unspecifiedEnumRule,
 	unjustifiedSkipYAMLRule,
+	unjustifiedSampleMinVersionRule,
+	sampleProviderVersionRule,
 	yamlAnchorRule,
 	exactVersionBetaRule,
 	redundantBehaviorPrefixRule,

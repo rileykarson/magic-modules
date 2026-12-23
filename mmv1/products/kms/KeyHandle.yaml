@@ -52,12 +52,10 @@ samples:
   - name: kms_key_handle_basic
     primary_resource_id: example-keyhandle
     # test depends upon google_project_service_identity service which is still in beta, so we need to keep test limited to beta
-    min_version: beta
     external_providers: [random, time]
     steps:
       - name: kms_key_handle_basic
         # test depends upon google_project_service_identity service which is still in beta, so we need to keep test limited to beta
-        min_version: beta
         resource_id_vars:
           folder_name: folder-kh
           key_project_name: key-proj

@@ -40,10 +40,8 @@ custom_code:
 samples:
   - name: firebasestorage_bucket_basic
     primary_resource_id: default
-    min_version: beta
     steps:
       - name: firebasestorage_bucket_basic
-        min_version: beta
         resource_id_vars:
           bucket_id: test_bucket
         test_env_vars:

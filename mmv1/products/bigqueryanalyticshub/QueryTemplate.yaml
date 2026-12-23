@@ -68,11 +68,9 @@ samples:
     primary_resource_id: "querytemplate"
     region_override: "us"
     # Test requires google_project_service_identity which is a beta-only resource
-    min_version: "beta"
     external_providers: ["time"]
     steps:
       - name: "bigquery_analyticshub_querytemplate_cmek"
-        min_version: "beta"
         resource_id_vars:
           data_exchange_id: "my_data_exchange"
           query_template_id: "my_query_template"

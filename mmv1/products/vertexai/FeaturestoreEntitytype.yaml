@@ -68,10 +68,8 @@ samples:
           kms_key_name: kms.BootstrapKMSKeyInLocation(t, "us-central1").CryptoKey.Name
   - name: vertex_ai_featurestore_entitytype_with_beta_fields
     primary_resource_id: entity
-    min_version: beta
     steps:
       - name: vertex_ai_featurestore_entitytype_with_beta_fields
-        min_version: beta
         resource_id_vars:
           name: terraform_entitytype_2
           kms_key_name: kms-name

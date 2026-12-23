@@ -1,5 +1,4 @@
 resource "google_developer_connect_connection" "{{$.PrimaryResourceId}}" {
-  provider = google-beta
   location = "us-central1"
   connection_id = "{{index $.ResourceIdVars "connection_name"}}"
   github_config {
@@ -13,11 +12,9 @@ output "next_steps" {
 }
 # Setup permissions. Only needed once per project
 resource "google_project_service_identity" "devconnect-p4sa" {
-  provider = google-beta
   service = "developerconnect.googleapis.com"
 }
 resource "google_project_iam_member" "devconnect-secret" {
-  provider = google-beta
   project  = "{{index $.TestEnvVars "project"}}"
   role     = "roles/secretmanager.admin"
   member   = google_project_service_identity.devconnect-p4sa.member

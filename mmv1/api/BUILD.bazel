@@ -16,6 +16,7 @@ go_library(
     deps = [
         "//mmv1/api/product",
         "//mmv1/api/resource",
+        "//mmv1/api/schemaversion",
         "//mmv1/api/utils",
         "//mmv1/google",
         "@in_gopkg_yaml_v3//:yaml_v3",

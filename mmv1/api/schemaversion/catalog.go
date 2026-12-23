@@ -44,15 +44,19 @@ func VersionIndex(v string) int {
 	return slices.Index(product.ORDER, NormalizeVersion(v))
 }
 
-// MaxVersion returns the higher (more pre-GA) of two provider versions
+// MaxVersion returns the highest (most pre-GA) provider version among versions
 // according to product.ORDER (ga < beta < nightly < alpha < private < internal).
-func MaxVersion(a, b string) string {
-	na, nb := NormalizeVersion(a), NormalizeVersion(b)
-	ia, ib := VersionIndex(na), VersionIndex(nb)
-	if ib > ia {
-		return nb
+func MaxVersion(versions ...string) string {
+	best := "ga"
+	bestIdx := VersionIndex(best)
+	for _, v := range versions {
+		nv := NormalizeVersion(v)
+		if idx := VersionIndex(nv); idx > bestIdx {
+			best = nv
+			bestIdx = idx
+		}
 	}
-	return na
+	return best
 }
 
 // MinVersion returns the lower (more stable) of two provider versions

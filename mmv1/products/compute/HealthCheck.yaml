@@ -160,10 +160,10 @@ samples:
           health_check_name: 'grpc-with-tls-health-check'
   - name: 'health_check_with_logging'
     primary_resource_id: 'health-check-with-logging'
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: 'beta'
     steps:
       - name: 'health_check_with_logging'
-        min_version: 'beta'
         resource_id_vars:
           health_check_name: 'tcp-health-check'
   - name: 'compute_health_check_http_source_regions'

@@ -77,12 +77,10 @@ samples:
           - feature_registry_source.0.project_number
   - name: vertex_ai_featureonlinestore_featureview_with_vector_search
     primary_resource_id: featureview_vector_search
-    min_version: beta
     # currently failing
     skip_vcr: true
     steps:
       - name: vertex_ai_featureonlinestore_featureview_with_vector_search
-        min_version: beta
         resource_id_vars:
           name: example_feature_view_vector_search
 parameters:

@@ -1,5 +1,4 @@
 resource "google_compute_region_backend_service" "default" {
-  provider              = google-beta
   name                  = "{{index $.ResourceIdVars "backend_name"}}"
   project               = "{{index $.TestEnvVars "project"}}"
   region                = "us-west1"
@@ -10,7 +9,6 @@ resource "google_compute_region_backend_service" "default" {
 }
 
 resource "google_network_services_authz_extension" "{{$.PrimaryResourceId}}" {
-  provider = google-beta
   name     = "{{index $.ResourceIdVars "resource_name"}}"
   project  = "{{index $.TestEnvVars "project"}}"
   location = "us-west1"

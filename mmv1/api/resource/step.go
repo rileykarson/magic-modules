@@ -28,6 +28,7 @@ import (
 	"strings"
 	"text/template" // NOLINT
 
+	"github.com/GoogleCloudPlatform/magic-modules/mmv1/api/schemaversion"
 	"github.com/GoogleCloudPlatform/magic-modules/mmv1/google"
 
 	"gopkg.in/yaml.v3"
@@ -153,16 +154,18 @@ type Step struct {
 	// Schema-inferred minimum provider versions computed by loader.ResolveSampleVersions.
 	InferredTestMinVersion string   `yaml:"-"`
 	InferredDocMinVersion  string   `yaml:"-"`
+	ResolvedDocMinVersion  string   `yaml:"-"`
 	InferredBetaReasons    []string `yaml:"-"`
 	HCLParseErr            error    `yaml:"-"`
 
-	inheritedVars              map[string]bool `yaml:"-"`
-	inheritedResourceIdVars    map[string]bool `yaml:"-"`
-	inheritedTestEnvVars       map[string]bool `yaml:"-"`
-	inheritedTestVarsOverrides map[string]bool `yaml:"-"`
-	inheritedOicsVarsOverrides map[string]bool `yaml:"-"`
-	rawTemplateContent         string          `yaml:"-"`
-	templateErrs               []error         `yaml:"-"`
+	rawTestContextVars         map[string]string `yaml:"-"`
+	inheritedVars              map[string]bool   `yaml:"-"`
+	inheritedResourceIdVars    map[string]bool   `yaml:"-"`
+	inheritedTestEnvVars       map[string]bool   `yaml:"-"`
+	inheritedTestVarsOverrides map[string]bool   `yaml:"-"`
+	inheritedOicsVarsOverrides map[string]bool   `yaml:"-"`
+	rawTemplateContent         string            `yaml:"-"`
+	templateErrs               []error           `yaml:"-"`
 	hclLoaded                  bool
 }
 
@@ -190,6 +193,28 @@ func (v *StepVars) UnmarshalYAML(value *yaml.Node) error {
 	}
 	*v = out
 	return nil
+}
+
+// EffectiveTestMinVersion returns the highest minimum provider version required
+// by this step's test config, combining explicit YAML min_version with
+// schema-inferred test version.
+func (s *Step) EffectiveTestMinVersion() string {
+	return schemaversion.MaxVersion(s.MinVersion, s.InferredTestMinVersion)
+}
+
+// EffectiveDocMinVersion returns the highest minimum provider version required
+// by this step's documentation and OiCS config.
+func (s *Step) EffectiveDocMinVersion() string {
+	return schemaversion.MaxVersion(s.MinVersion, s.InferredDocMinVersion, s.ResolvedDocMinVersion)
+}
+
+// ResetTestContextVars restores s.TestContextVars to its pre-pruned copy so
+// PruneUnusedInheritedVars can be re-run after IamHCLText assignment changes.
+func (s *Step) ResetTestContextVars() {
+	if s.rawTestContextVars == nil {
+		return
+	}
+	s.TestContextVars = maps.Clone(s.rawTestContextVars)
 }
 
 func (s *Step) TestStepSlug(productName, resourceName string) string {
@@ -556,6 +581,7 @@ func (s *Step) SetHCLText(sysfs fs.FS) {
 	s.TestEnvVars = testTestEnvVars
 	s.Vars = testVars
 	s.TestContextVars = testContextVars
+	s.rawTestContextVars = maps.Clone(testContextVars)
 	testHCL, err := s.ExecuteTemplate(sysfs)
 	if err != nil {
 		s.templateErrs = append(s.templateErrs, err)
@@ -763,6 +789,11 @@ func (s *Step) SetOiCSHCLText(sysfs fs.FS) {
 	s.OicsHCLText = re1.ReplaceAllString(s.OicsHCLText, "")
 	s.OicsHCLText = re2.ReplaceAllString(s.OicsHCLText, "")
 	s.OicsHCLText = SubstituteExamplePaths(s.OicsHCLText)
+	if effVer := s.EffectiveDocMinVersion(); schemaversion.VersionIndex(effVer) > schemaversion.VersionIndex("ga") {
+		if annotated, err := schemaversion.AnnotateProvider(s.OicsHCLText, s.ConfigPath, effVer); err == nil {
+			s.OicsHCLText = annotated
+		}
+	}
 
 	// Reset the step
 	s.ResourceIdVars = originalResourceIdVars

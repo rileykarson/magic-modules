@@ -1,6 +1,5 @@
 # Create Folder in GCP Organization.
 resource "google_folder" "kaj_folder" {
-	provider     = google-beta
 	display_name = "{{index $.ResourceIdVars "folder_name"}}"
 	parent       = "organizations/{{index $.TestEnvVars "org_id"}}"
 	deletion_protection = false
@@ -12,7 +11,6 @@ resource "random_id" "project_suffix" {
 
 # Create a project for enabling KMS API.
 resource "google_project" "kms_project" {
-  provider        = google-beta
   project_id      = "kms-api-project${random_id.project_suffix.hex}"
   name            = "kms-api-project${random_id.project_suffix.hex}"
   folder_id       = google_folder.kaj_folder.folder_id
@@ -23,7 +21,6 @@ resource "google_project" "kms_project" {
 
 # Enable the Cloud KMS API.
 resource "google_project_service" "kms_api_service" {
-  provider                   = google-beta
   service                    = "cloudkms.googleapis.com"
   project                    = google_project.kms_project.project_id
   disable_dependent_services = true
@@ -36,7 +33,6 @@ resource "time_sleep" "wait_enable_service_api" {
 }
 # Update folder level KAJ default policy
 resource "google_kms_folder_kaj_policy_config" "{{$.PrimaryResourceId}}" {
-	provider 				= google-beta
 	folder 					= google_folder.kaj_folder.folder_id
 	default_key_access_justification_policy {
 		allowed_access_reasons = [

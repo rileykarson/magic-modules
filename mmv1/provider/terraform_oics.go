@@ -21,11 +21,10 @@ import (
 	"log"
 	"os"
 	"path"
-	"slices"
 	"time"
 
 	"github.com/GoogleCloudPlatform/magic-modules/mmv1/api"
-	"github.com/GoogleCloudPlatform/magic-modules/mmv1/api/product"
+	"github.com/GoogleCloudPlatform/magic-modules/mmv1/api/schemaversion"
 	"github.com/GoogleCloudPlatform/magic-modules/mmv1/google"
 )
 
@@ -92,7 +91,7 @@ func (toics TerraformOiCS) GenerateResource(object api.Resource, templateData Te
 			if !step.ShouldGenerateDoc(index, sample) {
 				continue
 			}
-			if step.MinVersion != "" && slices.Index(product.ORDER, toics.TargetVersionName) < slices.Index(product.ORDER, step.MinVersion) {
+			if !schemaversion.VersionAtLeast(toics.TargetVersionName, step.EffectiveDocMinVersion()) {
 				continue
 			}
 			if len(step.TestEnvVars) > 0 || seenOiCSDir[step.Name] {

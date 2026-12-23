@@ -51,10 +51,8 @@ samples:
           pub_sub_topic_name: transcoder-notifications
   - name: transcoder_job_encryptions
     primary_resource_id: default
-    min_version: beta
     steps:
       - name: transcoder_job_encryptions
-        min_version: beta
         ignore_read_extra:
           - state
           - end_time

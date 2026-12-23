@@ -185,6 +185,7 @@ samples:
       - name: 'bigquery_routine_remote_function_test_update'
   - name: 'bigquery_routine_python_function_update'
     primary_resource_id: 'python_function'
+    # Keep entire multi-step update sample in beta rather than running only GA steps
     min_version: beta
     exclude_basic_doc: true
     external_providers:

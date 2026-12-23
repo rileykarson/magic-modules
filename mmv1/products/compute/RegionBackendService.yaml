@@ -96,10 +96,10 @@ samples:
           health_check_name: 'rbs-health-check'
   - name: 'region_backend_service_external'
     primary_resource_id: 'default'
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: 'beta'
     steps:
       - name: 'region_backend_service_external'
-        min_version: 'beta'
         resource_id_vars:
           region_backend_service_name: 'region-service'
           health_check_name: 'rbs-health-check'
@@ -119,10 +119,10 @@ samples:
           health_check_name: 'rbs-health-check'
   - name: 'region_backend_service_ilb_stateful_session_affinity'
     primary_resource_id: 'default'
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: 'beta'
     steps:
       - name: 'region_backend_service_ilb_stateful_session_affinity'
-        min_version: 'beta'
         resource_id_vars:
           region_backend_service_name: 'region-service'
           health_check_name: 'rbs-health-check'

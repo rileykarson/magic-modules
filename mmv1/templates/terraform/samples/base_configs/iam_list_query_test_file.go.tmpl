@@ -84,11 +84,7 @@ func TestAcc{{ $.ResourceName }}IamMemberListQuery_generated(t *testing.T) {
 			tfversion.SkipBelow(tfversion.Version1_14_0),
 		},
 		PreCheck:                 func() { acctest.AccTestPreCheck(t) },
-{{- if $.VersionedProvider $sample.MinVersion }}
-		ProtoV5ProviderFactories: acctest.ProtoV5ProviderBetaFactories(t),
-{{- else }}
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories(t),
-{{- end }}
 {{- if not $.ExcludeDelete }}
 		CheckDestroy: testAccCheck{{ $.ResourceName }}DestroyProducer(t),
 {{- end }}
@@ -147,7 +143,7 @@ variable "{{ $attribute}}" { type = string }
 {{- end }}
 
 list "{{ $.TerraformName }}_iam_member" "members" {
-    provider = {{ if $.VersionedProvider $sample.MinVersion }}google-beta{{ else }}google{{ end }}
+    provider = google
 	limit = 1000
     config {
     {{- range $attribute := $.IamAttributes}}

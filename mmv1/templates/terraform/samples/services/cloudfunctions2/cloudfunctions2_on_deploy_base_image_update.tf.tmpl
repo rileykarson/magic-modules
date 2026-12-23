@@ -3,32 +3,27 @@ locals {
 }
 
 resource "google_service_account" "account" {
-  provider = google-beta
   account_id = "{{index $.ResourceIdVars "service_account"}}"
   display_name = "Test Service Account"
 }
 
 resource "google_pubsub_topic" "topic" {
-  provider = google-beta
   name = "{{index $.ResourceIdVars "topic"}}"
 }
 
 resource "google_storage_bucket" "bucket" {
-  provider = google-beta
   name     = "{{index $.ResourceIdVars "bucket_name"}}-${local.project}"  # Every bucket name must be globally unique
   location = "US"
   uniform_bucket_level_access = true
 }
  
 resource "google_storage_bucket_object" "object" {
-  provider = google-beta
   name   = "function-source.zip"
   bucket = google_storage_bucket.bucket.name
   source = "test-fixtures/function-source-pubsub.zip"  # Add path to the zipped function source code
 }
  
 resource "google_cloudfunctions2_function" "{{$.PrimaryResourceId}}" {
-  provider = google-beta
   name = "{{index $.ResourceIdVars "function"}}"
   location = "europe-west6"
   description = "a new function"

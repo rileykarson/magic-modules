@@ -51,10 +51,8 @@ custom_code:
 samples:
   - name: firebasehosting_customdomain_basic
     primary_resource_id: default
-    min_version: beta
     steps:
       - name: firebasehosting_customdomain_basic
-        min_version: beta
         resource_id_vars:
           site_id: site-id
           custom_domain: custom.domain.com
@@ -67,10 +65,8 @@ samples:
           custom_domain: '"basic.custom.domain.com"'
   - name: firebasehosting_customdomain_full
     primary_resource_id: default
-    min_version: beta
     steps:
       - name: firebasehosting_customdomain_full
-        min_version: beta
         resource_id_vars:
           site_id: site-id-full
           custom_domain: source.domain.com
@@ -83,10 +79,8 @@ samples:
           redirect_target: '"destination.domain.com"'
   - name: firebasehosting_customdomain_cloud_run
     primary_resource_id: default
-    min_version: beta
     steps:
       - name: firebasehosting_customdomain_cloud_run
-        min_version: beta
         resource_id_vars:
           site_id: site-id
           # Don't add random suffix

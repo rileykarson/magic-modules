@@ -52,7 +52,6 @@ samples:
     primary_resource_id: policy_orchestrator_for_folder
     external_providers:
       - time
-    min_version: beta
     steps:
       - name: osconfigv2_policy_orchestrator_for_folder_basic
         resource_id_vars:
@@ -63,7 +62,6 @@ samples:
         test_env_vars:
           org_id: ORG_ID
           zone: ZONE
-        min_version: beta
 parameters:
   - name: folderId
     type: String

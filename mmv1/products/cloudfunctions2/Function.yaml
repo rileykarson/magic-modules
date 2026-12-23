@@ -230,13 +230,11 @@ samples:
           - build_config.0.source.0.storage_source.0.bucket
   - name: cloudfunctions2_cmek
     primary_resource_id: function
-    min_version: beta
     # the example file is written in a repetitive way to help acc tests, so exclude
     exclude_basic_doc: true
     skip_vcr: true
     steps:
       - name: cloudfunctions2_cmek
-        min_version: beta
         resource_id_vars:
           function: function-cmek
           bucket_name: gcf-source
@@ -253,12 +251,10 @@ samples:
           - build_config.0.source.0.storage_source.0.bucket
   - name: cloudfunctions2_cmek_docs
     primary_resource_id: function
-    min_version: beta
     # this example file will cause IAM conflicts between tests if used to make a test
     exclude_test: true
     steps:
       - name: cloudfunctions2_cmek_docs
-        min_version: beta
         resource_id_vars:
           function: function-cmek
           bucket_name: gcf-source
@@ -268,10 +264,10 @@ samples:
           project: my-project-name
   - name: cloudfunctions2_automatic_base_image_update
     primary_resource_id: function
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: beta
     steps:
       - name: cloudfunctions2_automatic_base_image_update
-        min_version: beta
         resource_id_vars:
           bucket_name: gcf-source
           service_account: gcf-sa
@@ -285,10 +281,10 @@ samples:
           - build_config.0.source.0.storage_source.0.bucket
   - name: cloudfunctions2_on_deploy_base_image_update
     primary_resource_id: function
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: beta
     steps:
       - name: cloudfunctions2_on_deploy_base_image_update
-        min_version: beta
         resource_id_vars:
           bucket_name: gcf-source
           service_account: gcf-sa

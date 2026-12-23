@@ -1,5 +1,4 @@
 resource "google_firebase_ai_logic_prompt_template" "basic" {
-  provider = google-beta
   location = "global"
   template_id = "{{index $.ResourceIdVars "template_id"}}"
   template_string = <<EOF
@@ -11,7 +10,6 @@ EOF
 }
 
 resource "google_firebase_ai_logic_prompt_template_lock" "basic_lock" {
-  provider = google-beta
   location = google_firebase_ai_logic_prompt_template.basic.location
   template_id = google_firebase_ai_logic_prompt_template.basic.template_id
 }

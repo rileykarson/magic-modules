@@ -1,5 +1,4 @@
 resource "google_compute_region_network_firewall_policy" "basic_regional_network_firewall_policy" {
-  provider = google-beta
   name        = "{{index $.ResourceIdVars "fw_policy"}}"
   description = "Sample regional network firewall policy"
   project     = "{{index $.TestEnvVars "project_name"}}"
@@ -7,7 +6,6 @@ resource "google_compute_region_network_firewall_policy" "basic_regional_network
 }
 
 resource "google_compute_region_network_firewall_policy_rule" "{{$.PrimaryResourceId}}" {
-  provider = google-beta
   action          = "allow"
   description     = "This is a simple rule description"
   direction       = "INGRESS"
@@ -30,6 +28,5 @@ resource "google_compute_region_network_firewall_policy_rule" "{{$.PrimaryResour
 }
 
 resource "google_compute_network" "network" {
-  provider = google-beta
   name     = "{{index $.ResourceIdVars "network"}}"
 }

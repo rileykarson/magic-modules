@@ -1,5 +1,4 @@
 resource "google_scc_management_project_security_health_analytics_custom_module" "{{$.PrimaryResourceId}}" {
-  provider         = google-beta
   location         = "global"
   display_name     = "{{index $.ResourceIdVars "display_name"}}"
   enablement_state = "DISABLED"

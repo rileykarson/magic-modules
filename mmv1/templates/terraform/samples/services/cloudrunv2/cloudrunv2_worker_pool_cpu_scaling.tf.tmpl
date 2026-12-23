@@ -1,5 +1,4 @@
 resource "google_cloud_run_v2_worker_pool" "{{$.PrimaryResourceId}}" {
-  provider            = google-beta
   name                = "{{index $.ResourceIdVars "cloud_run_worker_pool_name"}}"
   location            = "us-central1"
   deletion_protection = false

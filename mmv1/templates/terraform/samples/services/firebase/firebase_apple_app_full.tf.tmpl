@@ -1,5 +1,4 @@
 resource "google_firebase_apple_app" "full" {
-  provider = google-beta
   project = "{{index $.TestEnvVars "project_id"}}"
   display_name = "{{index $.ResourceIdVars "display_name"}}"
   bundle_id = "{{index $.ResourceIdVars "bundle_id"}}"
@@ -9,8 +8,6 @@ resource "google_firebase_apple_app" "full" {
 }
 
 resource "google_apikeys_key" "apple" {
-  provider = google-beta
-
   name         = "{{index $.ResourceIdVars "api_key_name"}}"
   display_name = "{{index $.ResourceIdVars "display_name"}}"
   project = "{{index $.TestEnvVars "project_id"}}"

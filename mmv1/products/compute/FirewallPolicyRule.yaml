@@ -64,7 +64,6 @@ samples:
           service_acct: 'SERVICE_ACCT'
   - name: 'firewall_policy_rule_network_scope'
     primary_resource_id: 'primary'
-    min_version: beta
     steps:
       - name: 'firewall_policy_rule_network_scope'
         resource_id_vars:
@@ -76,7 +75,6 @@ samples:
           folder: '"folder" + randomSuffix'
         test_env_vars:
           org_id: 'ORG_ID'
-        min_version: beta
   - name: 'firewall_policy_rule_network_context'
     primary_resource_id: 'primary'
     steps:

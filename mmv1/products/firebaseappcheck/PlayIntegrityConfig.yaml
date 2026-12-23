@@ -40,12 +40,10 @@ custom_code:
 samples:
   - name: firebase_app_check_play_integrity_config_minimal
     primary_resource_id: default
-    min_version: beta
     # Need the time_sleep resource
     external_providers: [random, time]
     steps:
       - name: firebase_app_check_play_integrity_config_minimal
-        min_version: beta
         resource_id_vars:
           package_name: package.name.playintegrity
         test_vars_overrides:
@@ -55,7 +53,6 @@ samples:
           project_id: PROJECT_NAME
   - name: firebase_app_check_play_integrity_config_full
     primary_resource_id: default
-    min_version: beta
     external_providers: [random, time]
     resource_id_vars:
       package_name: package.name.playintegrity
@@ -70,13 +67,9 @@ samples:
       package_name: '"package.name.playintegrity" + randomSuffix'
     steps:
       - name: firebase_app_check_play_integrity_config_full
-        min_version: beta
       - name: firebase_app_check_play_integrity_config_full_update
-        min_version: beta
       - name: firebase_app_check_play_integrity_config_full
-        min_version: beta
       - name: firebase_app_check_play_integrity_config_full_unset
-        min_version: beta
 parameters:
   - name: app_id
     type: String

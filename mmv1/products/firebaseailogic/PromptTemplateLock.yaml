@@ -37,19 +37,15 @@ custom_code:
   test_check_destroy: templates/terraform/custom_check_destroy/firebase_ai_logic_prompt_template_lock.go.tmpl
 samples:
   - name: firebaseailogic_prompt_template_lock_basic
-    min_version: beta
     primary_resource_id: basic_lock
     steps:
       - name: firebaseailogic_prompt_template_lock_basic
-        min_version: beta
         resource_id_vars:
           template_id: lock-template
   - name: firebaseailogic_prompt_template_lock_global_only
-    min_version: beta
     primary_resource_id: global_only_lock
     steps:
       - name: firebaseailogic_prompt_template_lock_global_only
-        min_version: beta
         resource_id_vars:
           template_id: global-only-lock-template
 parameters:

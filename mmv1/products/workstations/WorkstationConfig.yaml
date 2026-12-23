@@ -270,7 +270,6 @@ samples:
           startup_script_uri: null
   - name: workstation_config_reservation_affinity
     primary_resource_id: default
-    min_version: beta
     steps:
       - name: workstation_config_reservation_affinity
         resource_id_vars:

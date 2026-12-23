@@ -39,12 +39,10 @@ custom_code:
 samples:
   - name: firebase_app_check_recaptcha_enterprise_config_basic
     primary_resource_id: default
-    min_version: beta
     # Need the time_sleep resource
     external_providers: [random, time]
     steps:
       - name: firebase_app_check_recaptcha_enterprise_config_basic
-        min_version: beta
         resource_id_vars:
           # Don't add random suffix
           token_ttl: 7200s
@@ -57,7 +55,6 @@ samples:
           site_key: '"6LdpMXIpAAAAANkwWQPgEdjEhal7ugkH9RK9ytuw"'
   - name: firebase_app_check_recaptcha_enterprise_config_risk_analysis
     primary_resource_id: default
-    min_version: beta
     external_providers: [time]
     resource_id_vars:
       display_name: Web App for reCAPTCHA Enterprise
@@ -65,15 +62,12 @@ samples:
       project_id: PROJECT_NAME
     steps:
       - name: firebase_app_check_recaptcha_enterprise_config_risk_analysis
-        min_version: beta
         vars:
           min_valid_score: '0.7'
       - name: firebase_app_check_recaptcha_enterprise_config_risk_analysis
-        min_version: beta
         vars:
           min_valid_score: '0'
       - name: firebase_app_check_recaptcha_enterprise_config_risk_analysis
-        min_version: beta
         vars:
           min_valid_score: null
 parameters:

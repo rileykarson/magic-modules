@@ -148,10 +148,10 @@ samples:
           - deletion_protection
   - name: cloudrunv2_job_run_job
     primary_resource_id: default
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: beta
     steps:
       - name: cloudrunv2_job_run_job
-        min_version: beta
         resource_id_vars:
           cloud_run_job_name: cloudrun-job
         ignore_read_extra:
@@ -183,10 +183,8 @@ samples:
           - deletion_protection
   - name: cloudrunv2_job_agent_identity
     primary_resource_id: default
-    min_version: beta
     steps:
       - name: cloudrunv2_job_agent_identity
-        min_version: beta
         resource_id_vars:
           cloud_run_job_name: cloudrun-job
         vars:
@@ -194,7 +192,6 @@ samples:
         ignore_read_extra:
           - deletion_protection
       - name: cloudrunv2_job_agent_identity
-        min_version: beta
         resource_id_vars:
           cloud_run_job_name: cloudrun-job
         vars:

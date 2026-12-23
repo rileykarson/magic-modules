@@ -40,11 +40,9 @@ custom_code:
 samples:
   - name: firebase_app_check_device_check_config_full
     primary_resource_id: default
-    min_version: beta
     external_providers: [random, time]
     steps:
       - name: firebase_app_check_device_check_config_full
-        min_version: beta
         resource_id_vars:
           bundle_id: bundle.id.devicecheck
           key_id: Key ID

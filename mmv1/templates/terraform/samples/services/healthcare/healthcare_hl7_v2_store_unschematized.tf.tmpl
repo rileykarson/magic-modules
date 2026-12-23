@@ -1,5 +1,4 @@
 resource "google_healthcare_hl7_v2_store" "store" {
-  provider = google-beta
   name    = "{{index $.ResourceIdVars "hl7_v2_store_name"}}"
   dataset = google_healthcare_dataset.dataset.id
 
@@ -11,7 +10,6 @@ resource "google_healthcare_hl7_v2_store" "store" {
 }
 
 resource "google_healthcare_dataset" "dataset" {
-  provider = google-beta
   name     = "{{index $.ResourceIdVars "dataset_name"}}"
   location = "us-central1"
 }

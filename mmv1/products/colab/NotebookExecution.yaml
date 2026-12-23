@@ -99,11 +99,11 @@ samples:
         test_env_vars:
           service_account: 'SERVICE_ACCT'
   - name: 'colab_notebook_execution_full'
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: beta
     primary_resource_id: 'notebook-execution'
     steps:
       - name: 'colab_notebook_execution_full'
-        min_version: beta
         resource_id_vars:
           notebook_execution_job_id: 'colab-notebook-execution'
           runtime_template_name: 'runtime-template-name'
@@ -111,6 +111,7 @@ samples:
         test_env_vars:
           service_account: 'SERVICE_ACCT'
   - name: 'colab_notebook_execution_dataform'
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: beta
     primary_resource_id: 'notebook-execution'
     bootstrap_iam:
@@ -118,7 +119,6 @@ samples:
         role: "roles/cloudkms.cryptoKeyEncrypterDecrypter"
     steps:
       - name: 'colab_notebook_execution_dataform'
-        min_version: beta
         resource_id_vars:
           secret: 'secret'
           dataform_repository: 'dataform-repository'

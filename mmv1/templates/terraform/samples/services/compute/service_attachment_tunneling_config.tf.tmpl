@@ -1,9 +1,4 @@
-provider "google-beta" {
-}
-
 resource "google_compute_service_attachment" "{{$.PrimaryResourceId}}" {
-  provider = google-beta
-  
   name        = "{{index $.ResourceIdVars "service_attachment_name"}}"
   region      = "us-west2"
   description = "A service attachment configured with tunneling"
@@ -20,8 +15,6 @@ resource "google_compute_service_attachment" "{{$.PrimaryResourceId}}" {
 }
 
 resource "google_compute_forwarding_rule" "psc_ilb_target_service" {
-  provider = google-beta
-  
   name   = "{{index $.ResourceIdVars "producer_forwarding_rule_name"}}"
   region = "us-west2"
 
@@ -33,8 +26,6 @@ resource "google_compute_forwarding_rule" "psc_ilb_target_service" {
 }
 
 resource "google_compute_region_backend_service" "producer_service_backend" {
-  provider = google-beta
-  
   name   = "{{index $.ResourceIdVars "producer_service_name"}}"
   region = "us-west2"
 
@@ -42,8 +33,6 @@ resource "google_compute_region_backend_service" "producer_service_backend" {
 }
 
 resource "google_compute_health_check" "producer_service_health_check" {
-  provider = google-beta
-  
   name = "{{index $.ResourceIdVars "producer_health_check_name"}}"
 
   check_interval_sec = 1
@@ -54,15 +43,11 @@ resource "google_compute_health_check" "producer_service_health_check" {
 }
 
 resource "google_compute_network" "psc_ilb_network" {
-  provider = google-beta
-  
   name = "{{index $.ResourceIdVars "network_name"}}"
   auto_create_subnetworks = false
 }
 
 resource "google_compute_subnetwork" "psc_ilb_producer_subnetwork" {
-  provider = google-beta
-  
   name   = "{{index $.ResourceIdVars "producer_subnetwork_name"}}"
   region = "us-west2"
 
@@ -71,8 +56,6 @@ resource "google_compute_subnetwork" "psc_ilb_producer_subnetwork" {
 }
 
 resource "google_compute_subnetwork" "psc_ilb_nat" {
-  provider = google-beta
-  
   name   = "{{index $.ResourceIdVars "nat_subnetwork_name"}}"
   region = "us-west2"
 

@@ -56,10 +56,8 @@ samples:
           name: terraform_feature
   - name: vertex_ai_featurestore_entitytype_feature_with_beta_fields
     primary_resource_id: feature
-    min_version: beta
     steps:
       - name: vertex_ai_featurestore_entitytype_feature_with_beta_fields
-        min_version: beta
         resource_id_vars:
           name: terraform_feature_2
 parameters:

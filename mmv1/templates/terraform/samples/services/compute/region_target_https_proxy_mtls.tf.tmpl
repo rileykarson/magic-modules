@@ -1,9 +1,7 @@
 data "google_project" "project" {
-  provider = google-beta
 }
 
 resource "google_compute_region_target_https_proxy" "{{$.PrimaryResourceId}}" {
-  provider          = google-beta
   region           = "us-central1"
   name              = "{{index $.ResourceIdVars "target_https_proxy_name"}}"
   url_map           = google_compute_region_url_map.default.id
@@ -12,7 +10,6 @@ resource "google_compute_region_target_https_proxy" "{{$.PrimaryResourceId}}" {
 }
 
 resource "google_certificate_manager_trust_config" "default" {
-  provider    = google-beta
   location    = "us-central1"
   name        = "{{index $.ResourceIdVars "trust_config_name"}}"
   description = "sample description for trust config"
@@ -32,7 +29,6 @@ resource "google_certificate_manager_trust_config" "default" {
 }
 
 resource "google_network_security_server_tls_policy" "default" {
-  provider               = google-beta
   location               = "us-central1"
   name                   = "{{index $.ResourceIdVars "server_tls_policy_name"}}"
   description            = "my description"
@@ -44,7 +40,6 @@ resource "google_network_security_server_tls_policy" "default" {
 }
 
 resource "google_compute_region_ssl_certificate" "default" {
-  provider    = google-beta
   region      = "us-central1"
   name        = "{{index $.ResourceIdVars "ssl_certificate_name"}}"
   private_key = file("path/to/private.key")
@@ -52,7 +47,6 @@ resource "google_compute_region_ssl_certificate" "default" {
 }
 
 resource "google_compute_region_url_map" "default" {
-  provider    = google-beta
   region      = "us-central1"
   name        = "{{index $.ResourceIdVars "url_map_name"}}"
   description = "a description"
@@ -76,7 +70,6 @@ resource "google_compute_region_url_map" "default" {
 }
 
 resource "google_compute_region_backend_service" "default" {
-  provider    = google-beta
   region      = "us-central1"
   name        = "{{index $.ResourceIdVars "backend_service_name"}}"
   port_name   = "http"
@@ -89,7 +82,6 @@ resource "google_compute_region_backend_service" "default" {
 }
 
 resource "google_compute_region_health_check" "default" {
-  provider           = google-beta
   region             = "us-central1"
   name               = "{{index $.ResourceIdVars "http_health_check_name"}}"
   check_interval_sec = 1

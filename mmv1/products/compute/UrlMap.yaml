@@ -157,20 +157,16 @@ samples:
           health_check_name: 'health-check'
   - name: 'url_map_dynamic_compression_policy_basic'
     primary_resource_id: 'urlmap'
-    min_version: 'beta'
     steps:
       - name: 'url_map_dynamic_compression_policy_basic'
-        min_version: 'beta'
         resource_id_vars:
           url_map_name: 'urlmap'
           backend_service_name: 'home'
           health_check_name: 'health-check'
   - name: 'url_map_dynamic_compression_policy_multi_level'
     primary_resource_id: 'urlmap'
-    min_version: 'beta'
     steps:
       - name: 'url_map_dynamic_compression_policy_multi_level'
-        min_version: 'beta'
         resource_id_vars:
           url_map_name: 'urlmap'
           backend_service_name: 'home'
@@ -260,10 +256,8 @@ samples:
           error_backend_bucket_name: 'error-backend-bucket'
   - name: 'url_map_http_filter_configs'
     primary_resource_id: 'urlmap'
-    min_version: 'beta'
     steps:
       - name: 'url_map_http_filter_configs'
-        min_version: 'beta'
         resource_id_vars:
           url_map_name: 'urlmap'
           default_backend_service_name: 'default-backend'
@@ -271,10 +265,8 @@ samples:
           health_check_name: 'health-check'
   - name: 'url_map_http_filter_metadata'
     primary_resource_id: 'urlmap'
-    min_version: 'beta'
     steps:
       - name: 'url_map_http_filter_metadata'
-        min_version: 'beta'
         resource_id_vars:
           url_map_name: 'urlmap'
           default_backend_service_name: 'default-backend'

@@ -29,6 +29,10 @@ import (
 var (
 	// Matches acctest.Nprintf placeholders like %{random_suffix} or %{org_id}.
 	nprintfPlaceholderRe = regexp.MustCompile(`%\{([^{}]+)\}`)
+	// Matches a standalone Nprintf placeholder occupying an entire line (e.g.
+	// `  %{prober_test_run}` or `    %{columns}`), which is invalid HCL as a
+	// bare identifier unless masked as a dummy attribute assignment.
+	standaloneNprintfLineRe = regexp.MustCompile(`(?m)^([ \t]*)(%\{[^{}]+\})([ \t]*)$`)
 	// HCL template control directives start with optional ~ and one of these keywords.
 	hclDirectivePrefixRe = regexp.MustCompile(`^~?\s*(?:if|else|endif|for|endfor)(?:\s|$|~)`)
 )
@@ -38,12 +42,33 @@ var (
 // sentinel tokens so hclparse can parse both DocumentationHCLText and TestHCLText
 // cleanly. The returned restore function losslessly restores every placeholder.
 func maskNprintfPlaceholders(src string) (string, func(string) string) {
+	return maskNprintfPlaceholdersMode(src, false)
+}
+
+func maskNprintfPlaceholdersMode(src string, maskStandaloneLines bool) (string, func(string) string) {
 	type replacement struct {
 		token string
 		orig  string
 	}
 	var reps []replacement
-	masked := nprintfPlaceholderRe.ReplaceAllStringFunc(src, func(match string) string {
+	work := src
+	if maskStandaloneLines {
+		work = standaloneNprintfLineRe.ReplaceAllStringFunc(work, func(match string) string {
+			sub := standaloneNprintfLineRe.FindStringSubmatch(match)
+			if len(sub) != 4 {
+				return match
+			}
+			ph := sub[2]
+			inner := ph[2 : len(ph)-1]
+			if hclDirectivePrefixRe.MatchString(inner) {
+				return match
+			}
+			tok := fmt.Sprintf("__MMV1_NPRINTF_LINE_%d__ = true", len(reps))
+			reps = append(reps, replacement{token: tok, orig: ph})
+			return sub[1] + tok + sub[3]
+		})
+	}
+	masked := nprintfPlaceholderRe.ReplaceAllStringFunc(work, func(match string) string {
 		inner := match[2 : len(match)-1]
 		if hclDirectivePrefixRe.MatchString(inner) {
 			return match
@@ -60,6 +85,29 @@ func maskNprintfPlaceholders(src string) (string, func(string) string) {
 		return s
 	}
 	return masked, restore
+}
+
+// parseHCLWithMasking parses hclText after masking Nprintf placeholders. If
+// standard identifier masking fails (for example when a template injects a
+// whole attribute or block via a standalone `%{var}` line), it retries with
+// standalone-line attribute masking.
+func parseHCLWithMasking(hclText, filename string) (*hcl.File, string, func(string) string, hcl.Diagnostics) {
+	masked, restore := maskNprintfPlaceholdersMode(hclText, false)
+	parser := hclparse.NewParser()
+	f, diags := parser.ParseHCL([]byte(masked), filename)
+	if !diags.HasErrors() {
+		return f, masked, restore, diags
+	}
+
+	masked2, restore2 := maskNprintfPlaceholdersMode(hclText, true)
+	if masked2 != masked {
+		parser2 := hclparse.NewParser()
+		f2, diags2 := parser2.ParseHCL([]byte(masked2), filename)
+		if !diags2.HasErrors() {
+			return f2, masked2, restore2, diags2
+		}
+	}
+	return f, masked, restore, diags
 }
 
 // BlockAnalysis describes the inferred version requirement of a single top-level
@@ -82,9 +130,7 @@ type AnalysisResult struct {
 // AnalyzeHCL parses hclText with hcl/v2 and computes the minimum provider version
 // required across all google_* resource, data, ephemeral, list, and action blocks.
 func AnalyzeHCL(hclText, filename string, catalog *Catalog) (*AnalysisResult, error) {
-	masked, _ := maskNprintfPlaceholders(hclText)
-	parser := hclparse.NewParser()
-	f, diags := parser.ParseHCL([]byte(masked), filename)
+	f, _, _, diags := parseHCLWithMasking(hclText, filename)
 	if diags.HasErrors() {
 		return nil, fmt.Errorf("parsing HCL %s: %s", filename, diags.Error())
 	}
@@ -186,6 +232,9 @@ func blockKindFromHCL(hclBlockType string) (BlockKind, bool) {
 
 func extractFieldPaths(body *hclsyntax.Body, prefix string, out map[string]bool) {
 	for name := range body.Attributes {
+		if strings.HasPrefix(name, "__MMV1_NPRINTF_") {
+			continue
+		}
 		if prefix == "" && isMetaArgument(name) {
 			continue
 		}
@@ -259,9 +308,7 @@ func AnnotateProvider(hclText, filename, targetVersion string) (string, error) {
 	}
 	providerName := "google-" + targetVersion
 
-	masked, restore := maskNprintfPlaceholders(hclText)
-	parser := hclparse.NewParser()
-	f, diags := parser.ParseHCL([]byte(masked), filename)
+	f, masked, restore, diags := parseHCLWithMasking(hclText, filename)
 	if diags.HasErrors() {
 		return "", fmt.Errorf("parsing HCL %s for provider annotation: %s", filename, diags.Error())
 	}
@@ -416,8 +463,6 @@ func detectBlockBodyIndent(src string, blk *hclsyntax.Block) string {
 // ValidateHCLSyntax verifies that hclText (after masking Nprintf placeholders)
 // parses cleanly with hcl/v2.
 func ValidateHCLSyntax(hclText, filename string) hcl.Diagnostics {
-	masked, _ := maskNprintfPlaceholders(hclText)
-	parser := hclparse.NewParser()
-	_, diags := parser.ParseHCL([]byte(masked), filename)
+	_, _, _, diags := parseHCLWithMasking(hclText, filename)
 	return diags
 }

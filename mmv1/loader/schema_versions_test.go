@@ -136,7 +136,7 @@ func TestBuildMMv1Catalog(t *testing.T) {
 	}
 }
 
-func TestResolveSampleVersionsShadowMode(t *testing.T) {
+func TestResolveSampleVersionsAndAnnotation(t *testing.T) {
 	t.Parallel()
 
 	gaProduct := &api.Product{
@@ -155,6 +155,12 @@ func TestResolveSampleVersionsShadowMode(t *testing.T) {
 		TestHCLText:          "resource \"google_example_widget\" \"default\" {\n  name = \"tf-test-%{random_suffix}\"\n}\n",
 		DocumentationHCLText: "resource \"google_example_widget\" \"default\" {\n  name = \"my-widget\"\n}\n",
 	}
+	stepBetaField := &apiresource.Step{
+		Name:                 "widget_beta_field",
+		ConfigPath:           "widget_beta_field.tf.tmpl",
+		TestHCLText:          "resource \"google_example_widget\" \"default\" {\n  name       = \"tf-test-%{random_suffix}\"\n  beta_field = \"on\"\n}\n",
+		DocumentationHCLText: "resource \"google_example_widget\" \"default\" {\n  name       = \"my-widget\"\n  beta_field = \"on\"\n}\n",
+	}
 	stepBetaUnsetInDoc := &apiresource.Step{
 		Name:                 "widget_beta_unset",
 		ConfigPath:           "widget_beta_unset.tf.tmpl",
@@ -162,20 +168,22 @@ func TestResolveSampleVersionsShadowMode(t *testing.T) {
 		DocumentationHCLText: "resource \"google_example_widget\" \"default\" {\n  name = \"my-widget\"\n}\n",
 	}
 
+	sampleUpdate := &apiresource.Sample{
+		Name:              "widget_update",
+		PrimaryResourceId: "default",
+		TargetVersionName: "ga",
+		Steps:             []*apiresource.Step{stepGA, stepBetaField, stepBetaUnsetInDoc},
+	}
+
 	gaRes := &api.Resource{
-		Name:            "Widget",
-		ProductMetadata: gaProduct,
+		Name:              "Widget",
+		TargetVersionName: "ga",
+		ProductMetadata:   gaProduct,
 		Properties: []*api.Type{
 			{Name: "name", Type: "String"},
 			{Name: "betaField", Type: "String", MinVersion: "beta"},
 		},
-		Samples: []*apiresource.Sample{
-			{
-				Name:              "widget_update",
-				PrimaryResourceId: "default",
-				Steps:             []*apiresource.Step{stepGA, stepBetaUnsetInDoc},
-			},
-		},
+		Samples: []*apiresource.Sample{sampleUpdate},
 	}
 	gaProduct.Objects = []*api.Resource{gaRes}
 
@@ -192,6 +200,21 @@ func TestResolveSampleVersionsShadowMode(t *testing.T) {
 	if stepGA.InferredTestMinVersion != "ga" || stepGA.InferredDocMinVersion != "ga" {
 		t.Errorf("stepGA inferred (%q, %q), want (ga, ga)", stepGA.InferredTestMinVersion, stepGA.InferredDocMinVersion)
 	}
+	// Beta step doc gets provider = google-beta injected; TestHCLText stays untouched.
+	wantAnnotatedDoc := "resource \"google_example_widget\" \"default\" {\n  provider = google-beta\n  name       = \"my-widget\"\n  beta_field = \"on\"\n}\n"
+	if stepBetaField.DocumentationHCLText != wantAnnotatedDoc {
+		t.Errorf("stepBetaField.DocumentationHCLText =\n%s\nwant:\n%s", stepBetaField.DocumentationHCLText, wantAnnotatedDoc)
+	}
+	if stepBetaField.TestHCLText != "resource \"google_example_widget\" \"default\" {\n  name       = \"tf-test-%{random_suffix}\"\n  beta_field = \"on\"\n}\n" {
+		t.Errorf("stepBetaField.TestHCLText unexpectedly modified: %s", stepBetaField.TestHCLText)
+	}
+	// Under TargetVersionName == "ga", only stepGA survives TestSteps and NewConfigFuncs.
+	if got := len(sampleUpdate.TestSteps()); got != 1 {
+		t.Errorf("len(sampleUpdate.TestSteps()) = %d, want 1", got)
+	}
+	if got := len(sampleUpdate.NewConfigFuncs); got != 1 || sampleUpdate.NewConfigFuncs[0] != stepGA {
+		t.Errorf("sampleUpdate.NewConfigFuncs = %v, want [stepGA]", sampleUpdate.NewConfigFuncs)
+	}
 	// When a beta field is set to `null` in TestHCLText (to unset it) and omitted
 	// from DocumentationHCLText, test inference must require beta while doc stays ga.
 	if stepBetaUnsetInDoc.InferredTestMinVersion != "beta" {
@@ -199,5 +222,101 @@ func TestResolveSampleVersionsShadowMode(t *testing.T) {
 	}
 	if stepBetaUnsetInDoc.InferredDocMinVersion != "ga" {
 		t.Errorf("stepBetaUnsetInDoc.InferredDocMinVersion = %q, want ga", stepBetaUnsetInDoc.InferredDocMinVersion)
+	}
+	if stepBetaUnsetInDoc.DocumentationHCLText != "resource \"google_example_widget\" \"default\" {\n  name = \"my-widget\"\n}\n" {
+		t.Errorf("stepBetaUnsetInDoc.DocumentationHCLText unexpectedly annotated: %s", stepBetaUnsetInDoc.DocumentationHCLText)
+	}
+}
+
+func TestRedundantSampleMinVersionValidation(t *testing.T) {
+	t.Parallel()
+
+	gaProduct := &api.Product{
+		Name:    "Example",
+		ApiName: "example",
+		Versions: []*product.Version{
+			{Name: "ga", BaseUrl: "https://example.googleapis.com/v1/"},
+			{Name: "beta", BaseUrl: "https://example.googleapis.com/v1beta1/"},
+		},
+	}
+	gaProduct.Version = gaProduct.Versions[1]
+
+	redundantSample := &apiresource.Sample{
+		Name:              "widget_redundant_sample",
+		PrimaryResourceId: "default",
+		MinVersion:        "beta",
+		TargetVersionName: "beta",
+		Steps: []*apiresource.Step{
+			{
+				Name:                 "widget_redundant_sample",
+				ConfigPath:           "widget_redundant_sample.tf.tmpl",
+				TestHCLText:          "resource \"google_example_widget\" \"default\" {\n  beta_field = \"on\"\n}\n",
+				DocumentationHCLText: "resource \"google_example_widget\" \"default\" {\n  beta_field = \"on\"\n}\n",
+			},
+		},
+	}
+	redundantStep := &apiresource.Sample{
+		Name:              "widget_redundant_step",
+		PrimaryResourceId: "default",
+		TargetVersionName: "beta",
+		Steps: []*apiresource.Step{
+			{
+				Name:                 "widget_redundant_step",
+				ConfigPath:           "widget_redundant_step.tf.tmpl",
+				MinVersion:           "beta",
+				TestHCLText:          "resource \"google_example_widget\" \"default\" {\n  beta_field = \"on\"\n}\n",
+				DocumentationHCLText: "resource \"google_example_widget\" \"default\" {\n  beta_field = \"on\"\n}\n",
+			},
+		},
+	}
+	nonSchemaBeta := &apiresource.Sample{
+		Name:              "widget_non_schema_beta",
+		PrimaryResourceId: "default",
+		MinVersion:        "beta",
+		TargetVersionName: "beta",
+		Steps: []*apiresource.Step{
+			{
+				Name:                 "widget_non_schema_beta",
+				ConfigPath:           "widget_non_schema_beta.tf.tmpl",
+				TestHCLText:          "resource \"google_example_widget\" \"default\" {\n  name = \"PRIVATE_NAT\"\n}\n",
+				DocumentationHCLText: "resource \"google_example_widget\" \"default\" {\n  name = \"PRIVATE_NAT\"\n}\n",
+			},
+		},
+	}
+
+	gaRes := &api.Resource{
+		Name:              "Widget",
+		TargetVersionName: "beta",
+		ProductMetadata:   gaProduct,
+		Properties: []*api.Type{
+			{Name: "name", Type: "String"},
+			{Name: "betaField", Type: "String", MinVersion: "beta"},
+		},
+		Samples: []*apiresource.Sample{redundantSample, redundantStep, nonSchemaBeta},
+	}
+	gaProduct.Objects = []*api.Resource{gaRes}
+
+	l := &loader.Loader{
+		Products: map[string]*api.Product{
+			"products/example": gaProduct,
+		},
+	}
+
+	if err := l.ResolveSampleVersions(); err != nil {
+		t.Fatalf("ResolveSampleVersions failed: %v", err)
+	}
+
+	if errs := redundantSample.Validate("Widget"); len(errs) == 0 {
+		t.Errorf("expected redundant sample min_version error, got none")
+	}
+	if errs := redundantStep.Validate("Widget"); len(errs) == 0 {
+		t.Errorf("expected redundant step min_version error, got none")
+	}
+	if errs := nonSchemaBeta.Validate("Widget"); len(errs) != 0 {
+		t.Errorf("expected no error for legitimate non-schema beta sample, got %v", errs)
+	}
+	wantNonSchemaDoc := "resource \"google_example_widget\" \"default\" {\n  provider = google-beta\n  name = \"PRIVATE_NAT\"\n}\n"
+	if nonSchemaBeta.Steps[0].DocumentationHCLText != wantNonSchemaDoc {
+		t.Errorf("nonSchemaBeta doc =\n%s\nwant:\n%s", nonSchemaBeta.Steps[0].DocumentationHCLText, wantNonSchemaDoc)
 	}
 }

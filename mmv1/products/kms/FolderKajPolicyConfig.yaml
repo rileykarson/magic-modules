@@ -55,11 +55,9 @@ samples:
     # random external provider
     skip_vcr: true
     primary_resource_id: example
-    min_version: beta
     external_providers: [random, time]
     steps:
       - name: kms_folder_kaj_policy_config_basic
-        min_version: beta
         resource_id_vars:
           folder_name: folder-kajc
         test_env_vars:

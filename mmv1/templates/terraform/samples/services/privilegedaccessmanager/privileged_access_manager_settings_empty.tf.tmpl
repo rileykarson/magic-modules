@@ -1,5 +1,4 @@
 resource "google_folder" "folder" {
-  provider            = google-beta
   display_name        = "{{index $.ResourceIdVars "folder_name"}}"
   parent              = "organizations/{{index $.TestEnvVars "org_id"}}"
   deletion_protection = false
@@ -11,7 +10,6 @@ resource "time_sleep" "wait_120s" {
 }
 
 resource "google_privileged_access_manager_settings" "{{$.PrimaryResourceId}}" {
-  provider = google-beta
   location = "global"
   parent   = "folders/${google_folder.folder.folder_id}"
 

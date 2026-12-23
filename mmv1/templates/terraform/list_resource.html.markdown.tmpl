@@ -29,7 +29,7 @@ For how list resources work in this provider, file layout, Terraform version req
 
 ```hcl
 list "{{$.TerraformName}}" "all" {
-  provider = {{ if eq $.MinVersion "beta" }}google-beta{{ else }}google{{ end }}
+  provider = {{ $.DocProviderName }}
 
   config {
 {{- range $scope := $.ListScopeProperties }}

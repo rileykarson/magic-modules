@@ -40,20 +40,16 @@ custom_code:
 samples:
   - name: firebasehosting_site_basic
     primary_resource_id: default
-    min_version: beta
     steps:
       - name: firebasehosting_site_basic
-        min_version: beta
         resource_id_vars:
           site_id: site-no-app
         test_env_vars:
           project_id: PROJECT_NAME
   - name: firebasehosting_site_full
     primary_resource_id: full
-    min_version: beta
     steps:
       - name: firebasehosting_site_full
-        min_version: beta
         resource_id_vars:
           site_id: site-with-app
           display_name: Test web app for Firebase Hosting
@@ -63,10 +59,8 @@ samples:
           display_name: '"tf-test Test web app for Firebase Hosting"'
   - name: firebasehosting_site_default
     primary_resource_id: default
-    min_version: beta
     steps:
       - name: firebasehosting_site_default
-        min_version: beta
         test_env_vars:
           project_id: PROJECT_NAME
 parameters:

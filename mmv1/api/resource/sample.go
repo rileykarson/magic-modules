@@ -22,7 +22,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/GoogleCloudPlatform/magic-modules/mmv1/api/product"
+	"github.com/GoogleCloudPlatform/magic-modules/mmv1/api/schemaversion"
 	"github.com/GoogleCloudPlatform/magic-modules/mmv1/google"
 )
 
@@ -125,6 +125,18 @@ type Sample struct {
 
 	configPathChecked bool    `yaml:"-"`
 	configPathErrs    []error `yaml:"-"`
+	minVersionErrs    []error `yaml:"-"`
+}
+
+// ResetMinVersionErrors clears any previously recorded sample/step min_version
+// validation errors.
+func (s *Sample) ResetMinVersionErrors() {
+	s.minVersionErrs = nil
+}
+
+// AddMinVersionError records a min_version validation error surfaced by Validate.
+func (s *Sample) AddMinVersionError(err error) {
+	s.minVersionErrs = append(s.minVersionErrs, err)
 }
 
 func (s *Sample) TestSampleSlug(productName, resourceName string) string {
@@ -163,7 +175,8 @@ func (s *Sample) SequentialFullTestName(productName, resourceName string) string
 
 func (s *Sample) TestSteps() []*Step {
 	return google.Reject(s.Steps, func(st *Step) bool {
-		return st.MinVersion != "" && slices.Index(product.ORDER, s.TargetVersionName) < slices.Index(product.ORDER, st.MinVersion)
+		eff := st.EffectiveTestMinVersion()
+		return eff != "" && !schemaversion.VersionAtLeast(s.TargetVersionName, eff)
 	})
 }
 
@@ -215,6 +228,7 @@ func (s *Sample) Validate(rName string) (es []error) {
 	}
 	es = append(es, s.ValidateExternalProviders()...)
 	es = append(es, s.configPathErrs...)
+	es = append(es, s.minVersionErrs...)
 
 	// TestSampleSetUp skips samples and steps above TargetVersionName (e.g.
 	// min_version: beta during GA builds), and unit tests may call Validate

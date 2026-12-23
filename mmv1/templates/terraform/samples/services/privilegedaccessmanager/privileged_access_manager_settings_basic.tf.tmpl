@@ -5,7 +5,6 @@ resource "google_project" "project" {
 }
 
 resource "google_privileged_access_manager_settings" "{{$.PrimaryResourceId}}" {
-    provider = google-beta
     location = "global"
     parent   = "projects/${google_project.project.project_id}"
     service_account_approver_settings {

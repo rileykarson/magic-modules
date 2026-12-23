@@ -180,6 +180,7 @@ samples:
           - 'deletion_protection'
   - name: 'cloudrunv2_worker_pool_cpu_scaling'
     primary_resource_id: 'default'
+    # Keep entire multi-step scaling sample in beta rather than running only the GA unset step
     min_version: 'beta'
     resource_id_vars:
       cloud_run_worker_pool_name: 'cloudrun-worker-pool'

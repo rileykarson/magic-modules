@@ -1,5 +1,4 @@
 resource "google_compute_subnetwork" "{{$.PrimaryResourceId}}" {
-  provider         = google-beta
   name             = "{{index $.ResourceIdVars "subnetwork_name"}}"
   region           = "us-central1"
   network          = google_compute_network.custom-test.id
@@ -26,7 +25,6 @@ resource "google_compute_subnetwork" "{{$.PrimaryResourceId}}" {
 }
 
 resource "google_compute_network" "custom-test" {
-  provider                 = google-beta
   name                     = "{{index $.ResourceIdVars "network_name"}}"
   auto_create_subnetworks  = false
   enable_ula_internal_ipv6 = true

@@ -1,7 +1,6 @@
 resource "google_cloud_run_service" "{{$.PrimaryResourceId}}" {
   name     = "{{index $.ResourceIdVars "cloud_run_service_name"}}"
   location = "us-central1"
-  provider = google-beta
 
   template {
     metadata {

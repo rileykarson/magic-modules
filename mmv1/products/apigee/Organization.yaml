@@ -112,7 +112,6 @@ samples:
     # While all Apigee resources in this test are in the GA API, we
     # depend on a service identity resource which is only available
     # in the beta provider.
-    min_version: 'beta'
     exclude_basic_doc: true
     external_providers: ["time"]
     steps:
@@ -120,7 +119,6 @@ samples:
         # While all Apigee resources in this test are in the GA API, we
         # depend on a service identity resource which is only available
         # in the beta provider.
-        min_version: 'beta'
         test_env_vars:
           org_id: 'ORG_ID'
           billing_account: 'BILLING_ACCT'
@@ -137,7 +135,6 @@ samples:
     # While all Apigee resources in this test are in the GA API, we
     # depend on a service identity resource which is only available
     # in the beta provider.
-    min_version: 'beta'
     exclude_basic_doc: true
     external_providers: ["time"]
     steps:
@@ -145,7 +142,6 @@ samples:
         # While all Apigee resources in this test are in the GA API, we
         # depend on a service identity resource which is only available
         # in the beta provider.
-        min_version: 'beta'
         test_env_vars:
           org_id: 'ORG_ID'
           billing_account: 'BILLING_ACCT'
@@ -153,23 +149,19 @@ samples:
           - 'properties'
   - name: 'apigee_organization_retention_test'
     primary_resource_id: 'org'
-    min_version: 'beta'
     exclude_basic_doc: true
     external_providers: ["time"]
     steps:
       - name: 'apigee_organization_retention_test'
-        min_version: 'beta'
         test_env_vars:
           org_id: 'ORG_ID'
           billing_account: 'BILLING_ACCT'
   - name: 'apigee_organization_drz_test'
     primary_resource_id: 'org'
-    min_version: 'beta'
     exclude_basic_doc: true
     external_providers: ["time"]
     steps:
       - name: 'apigee_organization_drz_test'
-        min_version: 'beta'
         test_env_vars:
           org_id: 'ORG_ID'
           billing_account: 'BILLING_ACCT'

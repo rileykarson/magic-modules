@@ -43,10 +43,10 @@ samples:
   - name: parallelstore_instance_basic_beta
     primary_resource_id: instance
     exclude_test: true
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: beta
     steps:
       - name: parallelstore_instance_basic_beta
-        min_version: beta
         resource_id_vars:
           name: instance
           network_name: network

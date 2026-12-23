@@ -73,6 +73,7 @@ samples:
           - started_run_count
   - name: 'colab_schedule_full'
     primary_resource_id: 'schedule'
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: beta
     bootstrap_iam:
       - member: "serviceAccount:service-{project_number}@gcp-sa-dataform.iam.gserviceaccount.com"

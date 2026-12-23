@@ -116,10 +116,8 @@ samples:
           producer_forwarding_rule_name: 'producer-forwarding-rule'
   - name: 'service_attachment_tunneling_config'
     primary_resource_id: 'psc_ilb_service_attachment'
-    min_version: beta
     steps:
       - name: 'service_attachment_tunneling_config'
-        min_version: beta
         resource_id_vars:
           service_attachment_name: 'my-psc-ilb'
           network_name: 'psc-ilb-network'

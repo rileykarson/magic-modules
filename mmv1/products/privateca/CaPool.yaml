@@ -64,7 +64,6 @@ samples:
   - name: privateca_capool_all_fields
     primary_resource_id: default
     # Test requires a beta-only resource
-    min_version: beta
     steps:
       - name: privateca_capool_all_fields
         resource_id_vars:
@@ -72,8 +71,7 @@ samples:
           cloud_kms_key: projects/keys-project/locations/us-central1/keyRings/key-ring/cryptoKeys/crypto-key
         test_vars_overrides:
           cloud_kms_key: kms.BootstrapKMSKeyWithPurposeInLocation(t, "ENCRYPT_DECRYPT", "us-central1").CryptoKey.Name
-        # Test requires a beta-only resource
-        min_version: beta
+          # Test requires a beta-only resource
   - name: privateca_quickstart
     primary_resource_id: default
     exclude_test: true

@@ -51,14 +51,11 @@ custom_code:
 samples:
   - name: compute_dhcp_options_config_basic
     primary_resource_id: default
-    min_version: beta
     steps:
       - name: compute_dhcp_options_config_basic
-        min_version: beta
         resource_id_vars:
           dhcp_options_config_name: my-dhcp-config
       - name: compute_dhcp_options_config_full
-        min_version: beta
         include_step_doc: true
         resource_id_vars:
           dhcp_options_config_name: my-dhcp-config
@@ -66,7 +63,6 @@ samples:
         ignore_read_extra:
           - deletion_policy
       - name: compute_dhcp_options_config_update
-        min_version: beta
         resource_id_vars:
           dhcp_options_config_name: my-dhcp-config
           network_name_1: my-dhcp-net-1
@@ -74,18 +70,15 @@ samples:
         ignore_read_extra:
           - deletion_policy
       - name: compute_dhcp_options_config_clear
-        min_version: beta
         resource_id_vars:
           dhcp_options_config_name: my-dhcp-config
           network_name_1: my-dhcp-net-1
           network_name_2: my-dhcp-net-2
   - name: compute_dhcp_options_config_create_with_associations
     primary_resource_id: default
-    min_version: beta
     exclude_basic_doc: true
     steps:
       - name: compute_dhcp_options_config_force_delete
-        min_version: beta
         resource_id_vars:
           dhcp_options_config_name: my-dhcp-assoc
           network_name_1: my-dhcp-assoc-net

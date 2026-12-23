@@ -129,37 +129,37 @@ samples:
           health_check_name: 'health-check'
   - name: 'backend_service_traffic_director_round_robin'
     primary_resource_id: 'default'
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: 'beta'
     steps:
       - name: 'backend_service_traffic_director_round_robin'
-        min_version: 'beta'
         resource_id_vars:
           backend_service_name: 'backend-service'
           health_check_name: 'health-check'
   - name: 'backend_service_traffic_director_ring_hash'
     primary_resource_id: 'default'
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: 'beta'
     steps:
       - name: 'backend_service_traffic_director_ring_hash'
-        min_version: 'beta'
         resource_id_vars:
           backend_service_name: 'backend-service'
           health_check_name: 'health-check'
   - name: 'backend_service_stateful_session_affinity'
     primary_resource_id: 'default'
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: 'beta'
     steps:
       - name: 'backend_service_stateful_session_affinity'
-        min_version: 'beta'
         resource_id_vars:
           backend_service_name: 'backend-service'
           health_check_name: 'health-check'
   - name: 'backend_service_network_endpoint'
     primary_resource_id: 'default'
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: 'beta'
     steps:
       - name: 'backend_service_network_endpoint'
-        min_version: 'beta'
         resource_id_vars:
           backend_service_name: 'backend-service'
           neg_name: 'network-endpoint'
@@ -234,18 +234,14 @@ samples:
           backend_service_name: 'backend-service'
   - name: 'backend_service_dynamic_forwarding_forward_proxy_cloud_run'
     primary_resource_id: 'default'
-    min_version: 'beta'
     steps:
       - name: 'backend_service_dynamic_forwarding_forward_proxy_cloud_run'
-        min_version: 'beta'
         resource_id_vars:
           backend_service_name: 'backend-service'
   - name: 'backend_service_dynamic_forwarding_forward_proxy_direct_forwarding'
     primary_resource_id: 'default'
-    min_version: 'beta'
     steps:
       - name: 'backend_service_dynamic_forwarding_forward_proxy_direct_forwarding'
-        min_version: 'beta'
         resource_id_vars:
           backend_service_name: 'backend-service'
           authentication_name: 'authentication'

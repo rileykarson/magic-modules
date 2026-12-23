@@ -37,12 +37,10 @@ custom_code:
 samples:
   - name: contact_center_insights_encryption_spec_basic
     primary_resource_id: my-encryption-spec
-    min_version: beta
     external_providers:
       - time
     steps:
       - name: contact_center_insights_encryption_spec_basic
-        min_version: beta
         resource_id_vars:
           project_id: my-proj
           kms_keyring: my-keyring

@@ -1,11 +1,9 @@
 resource "google_compute_network" "net" {
-  provider                = google-beta
   name                    = "{{index $.ResourceIdVars "network_name"}}"
   auto_create_subnetworks = false
 }
 
 resource "google_compute_subnetwork" "subnet" {
-  provider                 = google-beta
   name                     = "{{index $.ResourceIdVars "subnetwork_name"}}"
   ip_cidr_range            = "10.0.0.0/24"
   region                   = "us-east1"
@@ -14,7 +12,6 @@ resource "google_compute_subnetwork" "subnet" {
 }
 
 resource "google_compute_firewall" "internal" {
-  provider      = google-beta
   name          = "{{index $.ResourceIdVars "firewall_name"}}"
   network       = google_compute_network.net.name
   direction     = "INGRESS"
@@ -34,7 +31,6 @@ resource "google_compute_firewall" "internal" {
 }
 
 resource "google_vertex_ai_model_development_cluster" "{{$.PrimaryResourceId}}" {
-  provider                     = google-beta
   region                       = "us-east1"
   model_development_cluster_id = "{{index $.ResourceIdVars "model_development_cluster_id"}}"
   display_name                 = "tftest-gke"

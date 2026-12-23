@@ -67,20 +67,18 @@ samples:
           resource_name: my-lb-policy
           backend_name: my-lb-backend
   - name: network_services_service_lb_policies_beta
-    min_version: beta
     primary_resource_id: default
     steps:
       - name: network_services_service_lb_policies_beta
-        min_version: beta
         resource_id_vars:
           resource_name: my-lb-policy
           backend_name: my-lb-backend
   - name: network_services_service_lb_policies_regional
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: beta
     primary_resource_id: default
     steps:
       - name: network_services_service_lb_policies_regional
-        min_version: beta
         resource_id_vars:
           resource_name: my-regional-lb-policy
           backend_name: my-regional-lb-backend

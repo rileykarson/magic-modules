@@ -101,10 +101,10 @@ samples:
           health_check_name: 'http-region-health-check'
   - name: 'region_health_check_http_logs'
     primary_resource_id: 'http-region-health-check'
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: 'beta'
     steps:
       - name: 'region_health_check_http_logs'
-        min_version: 'beta'
         resource_id_vars:
           health_check_name: 'http-region-health-check'
   - name: 'region_health_check_http_full'

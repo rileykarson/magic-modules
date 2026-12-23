@@ -73,10 +73,10 @@ samples:
           region_health_check_name: 'http-health-check'
   - name: 'region_target_https_proxy_mtls'
     primary_resource_id: 'default'
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: 'beta'
     steps:
       - name: 'region_target_https_proxy_mtls'
-        min_version: 'beta'
         resource_id_vars:
           target_https_proxy_name: 'test-mtls-proxy'
           ssl_certificate_name: 'my-certificate'

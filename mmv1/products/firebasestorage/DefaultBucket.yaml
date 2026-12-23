@@ -39,10 +39,8 @@ exclude_sweeper: true
 samples:
   - name: firebasestorage_default_bucket_basic
     primary_resource_id: default
-    min_version: beta
     steps:
       - name: firebasestorage_default_bucket_basic
-        min_version: beta
         test_env_vars:
           project_id: PROJECT_NAME
 properties:

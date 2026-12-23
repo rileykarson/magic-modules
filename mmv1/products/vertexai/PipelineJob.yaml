@@ -92,10 +92,8 @@ samples:
           - 'update_time'
   - name: 'vertex_ai_pipeline_job_persistent_resource'
     primary_resource_id: 'pipeline_job'
-    min_version: 'beta'
     steps:
       - name: 'vertex_ai_pipeline_job_persistent_resource'
-        min_version: 'beta'
         resource_id_vars:
           pipeline_job_id: 'example-pipeline-job-pr'
           persistent_resource_id: 'example-persistent-resource'

@@ -59,10 +59,10 @@ samples:
           global_address_name: 'global-appserver-ip'
   - name: 'global_address_private_services_connect'
     primary_resource_id: 'default'
+    # Explicit min_version required for non-schema API behavior or pre-existing beta-only gating
     min_version: 'beta'
     steps:
       - name: 'global_address_private_services_connect'
-        min_version: 'beta'
         resource_id_vars:
           global_address_name: 'global-psconnect-ip'
           network_name: 'my-network-name'

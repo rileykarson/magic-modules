@@ -1,5 +1,4 @@
 resource "google_compute_forwarding_rule" "{{$.PrimaryResourceId}}" {
-  provider        = google-beta
   name            = "{{index $.ResourceIdVars "forwarding_rule_name"}}"
   backend_service = google_compute_region_backend_service.service.id
   ip_protocol     = "L3_DEFAULT"
@@ -7,7 +6,6 @@ resource "google_compute_forwarding_rule" "{{$.PrimaryResourceId}}" {
 }
 
 resource "google_compute_region_backend_service" "service" {
-  provider              = google-beta
   region                = "us-central1"
   name                  = "{{index $.ResourceIdVars "service_name"}}"
   health_checks         = [google_compute_region_health_check.health_check.id]
@@ -16,7 +14,6 @@ resource "google_compute_region_backend_service" "service" {
 }
 
 resource "google_compute_region_health_check" "health_check" {
-  provider           = google-beta
   name               = "{{index $.ResourceIdVars "health_check_name"}}"
   region             = "us-central1"
 

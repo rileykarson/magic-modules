@@ -269,15 +269,7 @@ func (t *Terraform) GenerateResourceMetadataFile(object api.Resource, targetFile
 }
 
 func (t *Terraform) hasEligibleSample(object api.Resource) bool {
-	for _, sample := range object.Samples {
-		if sample.ExcludeTest {
-			continue
-		}
-		if object.ProductMetadata.VersionObjOrClosest(t.Product.Version.Name).CompareTo(object.ProductMetadata.VersionObjOrClosest(sample.MinVersion)) >= 0 {
-			return true
-		}
-	}
-	return false
+	return len(object.TestSamples()) > 0
 }
 
 func (t *Terraform) GenerateResourceTests(object api.Resource, templateData TemplateData, outputFolder string) {
@@ -307,11 +299,8 @@ func (t *Terraform) GenerateListResourceQueryTest(object api.Resource, templateD
 
 // GenerateIamListResourceQueryTest emits list_iam_<resource>_generated_test.go.
 func (t *Terraform) GenerateIamListResourceQueryTest(object api.Resource, templateData TemplateData, targetFolder string) {
-	samples := google.Reject(object.Samples, func(s *resource.Sample) bool {
-		return s.ExcludeTest
-	})
-	if len(samples) == 0 {
-		log.Printf("[WARNING] No IAM list resource test generated for %s: no non-excluded samples available", object.Name)
+	if object.FirstTestConfig().Sample == nil {
+		log.Printf("[WARNING] No IAM list resource test generated for %s: no eligible samples available", object.Name)
 		return
 	}
 	targetFilePath := path.Join(targetFolder, fmt.Sprintf("list_iam_%s_generated_test.go", t.ResourceGoFilename(object)))
@@ -495,11 +484,8 @@ func (t *Terraform) GenerateIamPolicy(object api.Resource, templateData Template
 		// Iam list resource (terraform query support)
 		t.GenerateIamListResource(object, templateData, targetFolder)
 
-		// Only generate test if testable example configs exist.
-		samples := google.Reject(object.Samples, func(s *resource.Sample) bool {
-			return s.ExcludeTest
-		})
-		if len(samples) != 0 {
+		// Only generate test if testable example configs exist for the target version.
+		if object.FirstTestConfig().Sample != nil {
 			targetFilePath := path.Join(targetFolder, fmt.Sprintf("iam_%s_generated_test.go", t.ResourceGoFilename(object)))
 			templateData.GenerateIamPolicyTestFile(targetFilePath, object)
 		}

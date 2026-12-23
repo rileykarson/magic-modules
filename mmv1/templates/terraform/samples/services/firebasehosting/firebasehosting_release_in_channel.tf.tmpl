@@ -1,11 +1,9 @@
 resource "google_firebase_hosting_site" "default" {
-  provider = google-beta
   project  = "{{index $.TestEnvVars "project_id"}}"
   site_id  = "{{index $.ResourceIdVars "site_id"}}"
 }
 
 resource "google_firebase_hosting_version" "default" {
-  provider = google-beta
   site_id  = google_firebase_hosting_site.default.site_id
   config {
     redirects {
@@ -17,13 +15,11 @@ resource "google_firebase_hosting_version" "default" {
 }
 
 resource "google_firebase_hosting_channel" "default" {
-  provider   = google-beta
   site_id    = google_firebase_hosting_site.default.site_id
   channel_id = "{{index $.ResourceIdVars "channel_id"}}"
 }
 
 resource "google_firebase_hosting_release" "default" {
-  provider     = google-beta
   site_id      = google_firebase_hosting_site.default.site_id
   channel_id   = google_firebase_hosting_channel.default.channel_id
   version_name = google_firebase_hosting_version.default.name

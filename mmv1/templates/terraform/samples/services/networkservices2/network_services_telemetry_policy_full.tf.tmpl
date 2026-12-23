@@ -1,5 +1,4 @@
 resource "google_network_services_telemetry_policy" "{{$.PrimaryResourceId}}" {
-  provider     = google-beta
   name         = "{{index $.ResourceIdVars "resource_name"}}"
   location     = "us-central1"
   display_name = "Full Telemetry Policy Sample"

@@ -1,5 +1,4 @@
 resource "google_privateca_ca_pool" "default" {
-  provider = google-beta
   name     = "{{index $.ResourceIdVars "privateca_ca_pool_name"}}"
   location = "us-central1"
   tier     = "DEVOPS"
@@ -26,7 +25,6 @@ resource "google_privateca_ca_pool" "default" {
 }
 
 resource "google_privateca_certificate_authority" "default" {
-  provider = google-beta
   pool     = google_privateca_ca_pool.default.name
 
   certificate_authority_id = "{{index $.ResourceIdVars "privateca_certificate_authority_id"}}"
@@ -67,19 +65,16 @@ resource "google_privateca_certificate_authority" "default" {
 }
 
 resource "google_project_service_identity" "ns_sa" {
-  provider = google-beta
   service  = "networksecurity.googleapis.com"
 }
 
 resource "google_privateca_ca_pool_iam_member" "default" {
-  provider = google-beta
   ca_pool  = google_privateca_ca_pool.default.id
   role     = "roles/privateca.certificateManager"
   member   = google_project_service_identity.ns_sa.member
 }
 
 resource "google_certificate_manager_trust_config" "default" {
-  provider    = google-beta
   name        = "{{index $.ResourceIdVars "trust_config_name"}}"
   description = "sample trust config description"
   location    = "us-central1"
@@ -95,7 +90,6 @@ resource "google_certificate_manager_trust_config" "default" {
 }
 
 resource "google_network_security_tls_inspection_policy" "{{$.PrimaryResourceId}}" {
-  provider = google-beta
   name     = "{{index $.ResourceIdVars "resource_name"}}"
   location = "us-central1"
   ca_pool  = google_privateca_ca_pool.default.id

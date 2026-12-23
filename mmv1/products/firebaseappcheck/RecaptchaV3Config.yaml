@@ -42,12 +42,10 @@ custom_code:
 samples:
   - name: firebase_app_check_recaptcha_v3_config_basic
     primary_resource_id: default
-    min_version: beta
     # Need the time_sleep resource
     external_providers: [random, time]
     steps:
       - name: firebase_app_check_recaptcha_v3_config_basic
-        min_version: beta
         resource_id_vars:
           # Don't add random suffix
           token_ttl: 7200s

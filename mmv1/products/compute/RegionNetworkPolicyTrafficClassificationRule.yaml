@@ -52,7 +52,6 @@ custom_diff:
 samples:
   - name: "region_network_policy_traffic_classification_rule_basic"
     primary_resource_id: "primary"
-    min_version: beta
     steps:
       - name: "region_network_policy_traffic_classification_rule_basic"
         resource_id_vars:
