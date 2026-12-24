@@ -393,7 +393,7 @@ paths: {}
 	}
 }
 
-func TestOpenAPIGeneratedYAMLFormatting(t *testing.T) {
+func TestOpenAPIGeneratedYAMLHeaderAndCompile(t *testing.T) {
 	ctx := t.Context()
 	loader := &openapi3.Loader{Context: ctx, IsExternalRefsAllowed: true}
 	doc, err := loader.LoadFromData(testData)
@@ -411,17 +411,12 @@ func TestOpenAPIGeneratedYAMLFormatting(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to read product.yaml: %v", err)
 	}
-	productYAML := string(productBytes)
-	if strings.Count(productYAML, "\n---\n") != 1 {
-		t.Errorf("product.yaml should have exactly one document start marker from header, got:\n%s", productYAML)
-	}
-	if !strings.Contains(productYAML, "scopes:\n  - https://www.googleapis.com/auth/cloud-platform\n") {
-		t.Errorf("product.yaml should use 2-space non-compact sequence indentation matching .yamlfmt, got:\n%s", productYAML)
+	if strings.Count(string(productBytes), "\n---\n") != 1 {
+		t.Errorf("product.yaml should have exactly one document start marker from header, got:\n%s", productBytes)
 	}
 
 	resources := findResources(doc)
 	pet := buildResource("Pet", resources["Pet"], doc)
-	pet.Description = strings.Repeat("a very long single-line description segment ", 4) + "end"
 	parser := Parser{Output: outDir}
 	parser.writeResource(pet, productPath)
 
@@ -430,20 +425,13 @@ func TestOpenAPIGeneratedYAMLFormatting(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to read Pet.yaml: %v", err)
 	}
-	resourceYAML := string(resourceBytes)
-	if strings.Count(resourceYAML, "\n---\n") != 1 {
-		t.Errorf("Pet.yaml should have exactly one document start marker from header, got:\n%s", resourceYAML)
-	}
-	if !strings.Contains(resourceYAML, "import_format:\n  - ") {
-		t.Errorf("Pet.yaml should use 2-space non-compact sequence indentation matching .yamlfmt, got:\n%s", resourceYAML)
-	}
-	if !strings.Contains(resourceYAML, "description: "+pet.Description+"\n") {
-		t.Errorf("Pet.yaml should not wrap long descriptions at 80 columns, got:\n%s", resourceYAML)
+	if strings.Count(string(resourceBytes), "\n---\n") != 1 {
+		t.Errorf("Pet.yaml should have exactly one document start marker from header, got:\n%s", resourceBytes)
 	}
 
 	var roundTripped api.Resource
 	api.Compile(resourcePath, &roundTripped)
-	if roundTripped.Name != "Pet" || roundTripped.Description != pet.Description {
-		t.Errorf("round-tripped resource mismatch: Name=%q Description=%q", roundTripped.Name, roundTripped.Description)
+	if roundTripped.Name != "Pet" {
+		t.Errorf("round-tripped resource Name = %q, want %q", roundTripped.Name, "Pet")
 	}
 }

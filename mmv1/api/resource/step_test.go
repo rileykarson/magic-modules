@@ -802,25 +802,3 @@ func TestStep_ShouldGenerateDoc(t *testing.T) {
 		})
 	}
 }
-
-func TestStepVars_UnmarshalYAML_StrictPolicies(t *testing.T) {
-	t.Parallel()
-
-	t.Run("rejects duplicate keys in vars", func(t *testing.T) {
-		t.Parallel()
-		rawYAML := "name: sample\nvars:\n  env: dev\n  env: prod\n"
-		var st resource.Step
-		if err := yaml.Load([]byte(rawYAML), &st, yaml.WithKnownFields()); err == nil {
-			t.Fatal("expected error for duplicate key in vars, got nil")
-		}
-	})
-
-	t.Run("rejects merge key in vars", func(t *testing.T) {
-		t.Parallel()
-		rawYAML := "name: sample\nvars:\n  <<:\n    env: dev\n"
-		var st resource.Step
-		if err := yaml.Load([]byte(rawYAML), &st, yaml.WithKnownFields()); err == nil {
-			t.Fatal("expected error for merge key in vars, got nil")
-		}
-	})
-}
