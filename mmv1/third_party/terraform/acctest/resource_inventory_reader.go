@@ -1,6 +1,7 @@
 package acctest
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,8 @@ import (
 	"sync"
 
 	"go.yaml.in/yaml/v4"
+	"go.yaml.in/yaml/v4/plugin/aliasdata"
+	"go.yaml.in/yaml/v4/plugin/mergekey"
 )
 
 var (
@@ -36,11 +39,11 @@ type Metadata struct {
 	// These keys store information about the metadata file itself.
 
 	// Path is the absolute path of the loaded metadata file
-	Path string
+	Path string `yaml:"-"`
 	// ServicePackage is the folder within services/ that the metadata file is in, for example compute
-	ServicePackage string
+	ServicePackage string `yaml:"-"`
 	// FileName is the filename of the metadata file, for example resource_compute_instance_meta.yaml
-	FileName string
+	FileName string `yaml:"-"`
 }
 
 type MetadataField struct {
@@ -70,6 +73,15 @@ func (mc *MetadataCache) Populate() error {
 		return fmt.Errorf("failed to find services directory: %v", err)
 	}
 
+	mc.populatedError = mc.populateFromDir(baseDir)
+
+	// Mark cache as populated
+	mc.populated = true
+
+	return mc.populatedError
+}
+
+func (mc *MetadataCache) populateFromDir(baseDir string) error {
 	mc.cache = make(map[string]Metadata)
 
 	type apiResourceKey struct {
@@ -82,7 +94,7 @@ func (mc *MetadataCache) Populate() error {
 	var malformed_yaml_errs []string
 
 	// Walk through all service directories once
-	err = filepath.Walk(baseDir, func(path string, info os.FileInfo, err error) error {
+	err := filepath.Walk(baseDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err // Fail immediately if there's an OS error.
 		}
@@ -99,10 +111,10 @@ func (mc *MetadataCache) Populate() error {
 		}
 
 		// Parse YAML
-		var metadata Metadata
-		if err := yaml.Unmarshal(content, &metadata); err != nil {
+		metadata, err := parseMetadataYAML(content)
+		if err != nil {
 			// note but keep walking
-			malformed_yaml_errs = append(malformed_yaml_errs, fmt.Sprintf("%s: %v", path, err.Error()))
+			malformed_yaml_errs = append(malformed_yaml_errs, formatMetadataLoadErrors(path, err)...)
 			return nil
 		}
 
@@ -146,18 +158,92 @@ func (mc *MetadataCache) Populate() error {
 		return nil
 	})
 
-	if err != nil {
-		mc.populatedError = fmt.Errorf("error walking directory: %v", err)
-	}
-
 	if len(malformed_yaml_errs) > 0 {
-		mc.populatedError = fmt.Errorf("YAML parsing errors encountered:\n%v", strings.Join(malformed_yaml_errs, "\n"))
+		return fmt.Errorf("YAML parsing errors encountered:\n%v", strings.Join(malformed_yaml_errs, "\n"))
 	}
 
-	// Mark cache as populated
-	mc.populated = true
+	if err != nil {
+		return fmt.Errorf("error walking directory: %v", err)
+	}
 
-	return mc.populatedError
+	return nil
+}
+
+func parseMetadataYAML(content []byte) (Metadata, error) {
+	noAliases, err := aliasdata.New(aliasdata.WithDisable(true))
+	if err != nil {
+		return Metadata{}, fmt.Errorf("failed to configure YAML alias policy: %w", err)
+	}
+
+	var metadata Metadata
+	err = yaml.Load(
+		content,
+		&metadata,
+		yaml.WithKnownFields(),
+		yaml.WithUniqueKeys(),
+		yaml.WithPlugin(
+			noAliases,
+			mergekey.New(mergekey.WithDisable(true)),
+		),
+	)
+	if err != nil {
+		return Metadata{}, err
+	}
+
+	return metadata, nil
+}
+
+func formatMetadataLoadErrors(path string, err error) []string {
+	var loadErrs *yaml.LoadErrors
+	if errors.As(err, &loadErrs) && len(loadErrs.Errors) > 0 {
+		formatted := make([]string, 0, len(loadErrs.Errors))
+		for _, loadErr := range loadErrs.Errors {
+			if loadErr == nil {
+				continue
+			}
+			formatted = append(formatted, formatMetadataLoadError(path, loadErr))
+		}
+		if len(formatted) > 0 {
+			return formatted
+		}
+	}
+
+	var loadErr *yaml.LoadError
+	if errors.As(err, &loadErr) && loadErr != nil {
+		return []string{formatMetadataLoadError(path, loadErr)}
+	}
+
+	return []string{fmt.Sprintf("%s: %v", path, err)}
+}
+
+func formatMetadataLoadError(path string, loadErr *yaml.LoadError) string {
+	location := path
+	if loadErr.Mark.Line > 0 {
+		if loadErr.Mark.Column > 0 {
+			location = fmt.Sprintf("%s:%d:%d", path, loadErr.Mark.Line, loadErr.Mark.Column)
+		} else {
+			location = fmt.Sprintf("%s:%d", path, loadErr.Mark.Line)
+		}
+	}
+
+	context := loadErr.ContextMsg
+	if context != "" && loadErr.ContextMark.Line > 0 && loadErr.ContextMark != loadErr.Mark {
+		context = fmt.Sprintf("%s at %s", context, loadErr.ContextMark.ShortString())
+	}
+
+	stage := string(loadErr.Stage)
+	if context != "" {
+		if stage != "" {
+			stage = fmt.Sprintf("%s (%s)", stage, context)
+		} else {
+			stage = context
+		}
+	}
+
+	if stage != "" {
+		return fmt.Sprintf("%s: [%s] %s", location, stage, loadErr.Message)
+	}
+	return fmt.Sprintf("%s: %s", location, loadErr.Message)
 }
 
 // Get takes a resource name (like google_compute_instance) and returns
