@@ -14,11 +14,15 @@
 package provider
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/GoogleCloudPlatform/magic-modules/mmv1/api"
+	"github.com/GoogleCloudPlatform/magic-modules/mmv1/api/product"
 	"github.com/GoogleCloudPlatform/magic-modules/mmv1/api/resource"
 	"github.com/google/go-cmp/cmp"
 )
@@ -263,5 +267,185 @@ func TestAddTestsFromSamples(t *testing.T) {
 				t.Errorf("addTestsFromSamples(%s) mismatch (-want +got):\n%s", tc.version, diff)
 			}
 		})
+	}
+}
+
+func TestShouldGenerateProduct(t *testing.T) {
+	t.Parallel()
+
+	mockFS := fstest.MapFS{
+		"third_party/tgc_next/pkg/services/handwritten/resource.go": &fstest.MapFile{
+			Data: []byte("package handwritten\n"),
+		},
+	}
+
+	cases := []struct {
+		name               string
+		product            *api.Product
+		resourceToGenerate string
+		want               bool
+	}{
+		{
+			name: "empty product with no tgc_next resources or service files",
+			product: &api.Product{
+				Name:    "EmptySvc",
+				ApiName: "emptysvc",
+				Objects: []*api.Resource{
+					{Name: "Thing", TGCResource: api.TGCResource{IncludeInTGCNext: false}},
+				},
+			},
+			want: false,
+		},
+		{
+			name: "excluded tgc_next resource only and no service files",
+			product: &api.Product{
+				Name:    "ExcludedOnly",
+				ApiName: "excludedonly",
+				Objects: []*api.Resource{
+					{Name: "Thing", ExcludeResource: true, TGCResource: api.TGCResource{IncludeInTGCNext: true}},
+				},
+			},
+			want: false,
+		},
+		{
+			name: "product with active tgc_next resource",
+			product: &api.Product{
+				Name:    "ActiveSvc",
+				ApiName: "activesvc",
+				Objects: []*api.Resource{
+					{Name: "Thing", TGCResource: api.TGCResource{IncludeInTGCNext: true}},
+				},
+			},
+			want: true,
+		},
+		{
+			name: "resource filter excludes only tgc_next resource",
+			product: &api.Product{
+				Name:    "ActiveSvc",
+				ApiName: "activesvc",
+				Objects: []*api.Resource{
+					{Name: "Thing", TGCResource: api.TGCResource{IncludeInTGCNext: true}},
+				},
+			},
+			resourceToGenerate: "Other",
+			want:               false,
+		},
+		{
+			name: "product with handwritten third_party tgc_next service files",
+			product: &api.Product{
+				Name:    "Handwritten",
+				ApiName: "handwritten",
+			},
+			want: true,
+		},
+		{
+			name: "product with copied common service file (storage)",
+			product: &api.Product{
+				Name:    "Storage",
+				ApiName: "storage",
+			},
+			want: true,
+		},
+		{
+			name: "product with copied common service file (resourcemanagerv3)",
+			product: &api.Product{
+				Name:    "ResourceManagerV3",
+				ApiName: "resourcemanagerv3",
+			},
+			want: true,
+		},
+		{
+			name: "product with nested copied common service subpackage (resourcemanager)",
+			product: &api.Product{
+				Name:    "ResourceManager",
+				ApiName: "resourcemanager",
+			},
+			want: true,
+		},
+		{
+			name: "product prefix does not match another service name",
+			product: &api.Product{
+				Name:    "ResourceManagerV",
+				ApiName: "resourcemanagerv",
+			},
+			want: false,
+		},
+		{
+			name: "product with compiled common service file (container)",
+			product: &api.Product{
+				Name:    "Container",
+				ApiName: "container",
+			},
+			want: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tgc := TerraformGoogleConversionNext{
+				Product:    tc.product,
+				templateFS: mockFS,
+			}
+			if got := tgc.shouldGenerateProduct(tc.resourceToGenerate); got != tc.want {
+				t.Errorf("shouldGenerateProduct(%q) = %v, want %v", tc.resourceToGenerate, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestGenerateSkipsEmptyProductStubs(t *testing.T) {
+	t.Parallel()
+
+	mockFS := fstest.MapFS{
+		"templates/terraform/product.go.tmpl": &fstest.MapFile{
+			Data: []byte("package {{ lower $.Name }}\n"),
+		},
+		"third_party/tgc_next/pkg/services/handwritten/resource.go": &fstest.MapFile{
+			Data: []byte("package handwritten\n"),
+		},
+	}
+
+	outDir := t.TempDir()
+
+	gaVersion := &product.Version{Name: "ga"}
+	emptyProd := &api.Product{
+		Name:     "EmptySvc",
+		ApiName:  "emptysvc",
+		Version:  gaVersion,
+		Versions: []*product.Version{gaVersion},
+	}
+	emptyProd.Objects = []*api.Resource{
+		{
+			Name:            "Thing",
+			ProductMetadata: emptyProd,
+			TGCResource:     api.TGCResource{IncludeInTGCNext: false},
+		},
+	}
+	NewTerraformGoogleConversionNext(emptyProd, "ga", time.Now(), mockFS).Generate(outDir, "", true, false)
+	if _, err := os.Stat(filepath.Join(outDir, "pkg", "services", "emptysvc")); !os.IsNotExist(err) {
+		t.Errorf("expected no pkg/services/emptysvc directory for empty product, stat err = %v", err)
+	}
+
+	handwrittenProd := &api.Product{
+		Name:     "Handwritten",
+		ApiName:  "handwritten",
+		Version:  gaVersion,
+		Versions: []*product.Version{gaVersion},
+	}
+	NewTerraformGoogleConversionNext(handwrittenProd, "ga", time.Now(), mockFS).Generate(outDir, "", true, false)
+	if _, err := os.Stat(filepath.Join(outDir, "pkg", "services", "handwritten", "product.go")); err != nil {
+		t.Errorf("expected pkg/services/handwritten/product.go to be generated, stat err = %v", err)
+	}
+
+	storageProd := &api.Product{
+		Name:     "Storage",
+		ApiName:  "storage",
+		Version:  gaVersion,
+		Versions: []*product.Version{gaVersion},
+	}
+	NewTerraformGoogleConversionNext(storageProd, "ga", time.Now(), mockFS).Generate(outDir, "", true, false)
+	if _, err := os.Stat(filepath.Join(outDir, "pkg", "services", "storage", "product.go")); err != nil {
+		t.Errorf("expected pkg/services/storage/product.go to be generated, stat err = %v", err)
 	}
 }
