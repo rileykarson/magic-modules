@@ -122,7 +122,6 @@ clean-tgc:
 tgc: mm_binary
 	@cd mmv1;\
 		$(MM_BINARY) --version beta --provider tgc --output $(OUTPUT_PATH)/tfplan2cai $(mmv1_args)\
-		&& $(MM_BINARY) --version ga --provider tgc_cai2hcl --output $(OUTPUT_PATH)/cai2hcl $(mmv1_args)\
 		&& $(MM_BINARY) --version ga --provider tgc_next --output $(OUTPUT_PATH) $(mmv1_args);\
 
 tf-oics: mm_binary

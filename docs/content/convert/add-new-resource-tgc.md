@@ -37,7 +37,7 @@ Each of these is discussed in more detail below.
 ### 1. Adding a resource to TGC
 
 **Scope and invariants:**
-- Target TGC Next (`mmv1/third_party/tgc_next/`, `mmv1/templates/tgc_next/`), not legacy `mmv1/third_party/tgc/` or `mmv1/third_party/cai2hcl/`.
+- Target TGC Next (`mmv1/third_party/tgc_next/`, `mmv1/templates/tgc_next/`), not legacy `mmv1/third_party/tgc/`.
 - Do not weaken `google` or `google-beta` to fix TGC: never alter a resource's Terraform schema, add `ignore_read_extra` to a sample, or toggle `exclude_test` on a sample solely for TGC. Use `tgc_skip_test`, `tgc_tests`, or `{{- if not $.ProductMetadata.IsTgcCompiler }}` (or `$.IsTgcCompiler` / `$.ResourceMetadata.ProductMetadata.IsTgcCompiler`) when a shared template includes provider-only code.
 - All TGC YAML options are documented on `TGCResource` (`mmv1/api/resource.go`), `CustomCode` (`mmv1/api/resource/custom_code.go`), `Type` (`mmv1/api/type.go`), and `Sample` (`mmv1/api/resource/sample.go`).
 

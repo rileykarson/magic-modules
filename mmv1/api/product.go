@@ -221,8 +221,6 @@ func (p *Product) SetCompiler(t string) {
 		p.Compiler = "terraformgoogleconversion-codegen"
 	case "tgc_next":
 		p.Compiler = "terraformgoogleconversionnext-codegen"
-	case "tgc_cai2hcl":
-		p.Compiler = "caitoterraformconversion-codegen"
 	case "terraform", "oics", "bics":
 		p.Compiler = "terraform-codegen"
 	default:

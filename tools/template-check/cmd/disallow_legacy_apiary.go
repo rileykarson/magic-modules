@@ -21,7 +21,6 @@ var (
 		"mmv1/templates/terraform/**.tmpl",
 		"mmv1/third_party/terraform/**.go",
 		"mmv1/third_party/terraform/**.go.tmpl",
-		"mmv1/third_party/cai2hcl/**.go",
 		"mmv1/third_party/tgc*/**.go",
 		"mmv1/third_party/tgc*/**.go.tmpl",
 	}

@@ -105,7 +105,7 @@ func main() {
 	fsys := os.DirFS(filepath.Join(wd, "mmv1"))
 
 	switch *providerFlag {
-	case "tgc", "tgc_cai2hcl", "tgc_next", "oics":
+	case "tgc", "tgc_next", "oics":
 		log.Fatalf("--provider %q is not yet supported", *providerFlag)
 	case "tpg":
 	default:

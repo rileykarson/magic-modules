@@ -17,7 +17,7 @@ Diff-based checks compare your committed, staged, unstaged, and untracked change
 - **Template Validation (`tools/template-check`):**
   - `version-guard`: Checks modified and newly added (non-deleted, including untracked) `.tmpl` files for invalid version guards.
   - `unused-tmpl`: Checks newly added `.tmpl` files under `mmv1/` (committed, staged, or untracked) to ensure they are referenced by product YAMLs or generator code.
-  - `disallow-legacy-apiary`: Checks tracked diffs and untracked files under `mmv1/templates/terraform/` and `mmv1/third_party/{terraform,cai2hcl,tgc*}/` for forbidden legacy Apiary Compute client imports or invocations, mirroring CI.
+  - `disallow-legacy-apiary`: Checks tracked diffs and untracked files under `mmv1/templates/terraform/` and `mmv1/third_party/{terraform,tgc*}/` for forbidden legacy Apiary Compute client imports or invocations, mirroring CI.
   - `mmv1-lint`: Runs change-scoped lint rules on modified, added, and untracked files for Magic Modules conventions (`tools/template-check/mmv1lint`), mirroring CI.
   - `check-cloud-links`: Probes added or modified `cloud.google.com` and `docs.cloud.google.com` links in tracked diffs and untracked files over HTTP(S). Makes no network requests when no matching links are added, fails only on final HTTP 404 (other statuses and network errors warn), and runs locally only (not in CI).
 - **YAML Formatting Check:** Checks modified and newly added (non-deleted) product YAML files under `mmv1/products/` with `yamlfmt` against `.yamlfmt` (auto-fix with `make format-yaml`).

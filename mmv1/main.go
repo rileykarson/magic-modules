@@ -187,8 +187,6 @@ func newProvider(providerName, version string, productApi *api.Product, startTim
 	switch providerName {
 	case "tgc":
 		return provider.NewTerraformGoogleConversion(productApi, version, startTime, fsys)
-	case "tgc_cai2hcl":
-		return provider.NewCaiToTerraformConversion(productApi, version, startTime, fsys)
 	case "tgc_next":
 		return provider.NewTerraformGoogleConversionNext(productApi, version, startTime, fsys)
 	case "oics":
