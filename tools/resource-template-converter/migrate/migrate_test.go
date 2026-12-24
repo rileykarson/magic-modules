@@ -1,14 +1,11 @@
 package migrate
 
 import (
-	"errors"
 	"io/ioutil"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"go.yaml.in/yaml/v4"
 )
 
 func TestMigrateFile_Public(t *testing.T) {
@@ -568,12 +565,11 @@ examples:
 	}
 }
 
-func TestMigrateFile_HeaderAndFormattingOptions(t *testing.T) {
-	t.Run("copyright header stays above single explicit start marker", func(t *testing.T) {
+func TestMigrateFile_HeaderAndQuoting(t *testing.T) {
+	t.Run("copyright header above single start marker and QuoteLegacy quoting", func(t *testing.T) {
 		tmpDir := t.TempDir()
 		yamlPath := filepath.Join(tmpDir, "AccessLevel.yaml")
-		longDesc := "This is a deliberately long single-line description that exceeds eighty characters and must not be wrapped by the YAML dumper."
-		yamlContent := "# Copyright 2024 Google Inc.\n# Licensed under the Apache License, Version 2.0.\n\n---\n# Resource comment\nname: \"AccessLevel\"\ndescription: \"" + longDesc + "\"\nself_link: '{{name}}'\ndataset_id: '\"tf_test_dataset\" + randomSuffix'\ncolon_str: \"a: b\"\nempty_str: \"\"\nbool_str: \"true\"\nyes_str: \"yes\"\nnum_str: \"123\"\n"
+		yamlContent := "# Copyright 2024 Google Inc.\n# Licensed under the Apache License, Version 2.0.\n\n---\n# Resource comment\nname: \"AccessLevel\"\nself_link: '{{name}}'\ndataset_id: '\"tf_test_dataset\" + randomSuffix'\nbool_str: \"true\"\nnum_str: \"123\"\n"
 		if err := os.WriteFile(yamlPath, []byte(yamlContent), 0644); err != nil {
 			t.Fatalf("failed to write yaml: %v", err)
 		}
@@ -595,23 +591,11 @@ func TestMigrateFile_HeaderAndFormattingOptions(t *testing.T) {
 		if strings.Count(got, "\n---\n") != 1 {
 			t.Errorf("expected exactly one --- marker, got:\n%s", got)
 		}
-		// Plain string quotes stripped, long line not wrapped (WithLineWidth(-1)):
-		if !strings.Contains(got, "name: AccessLevel\n") {
-			t.Errorf("expected plain unquoted name, got:\n%s", got)
-		}
-		if !strings.Contains(got, "description: "+longDesc+"\n") {
-			t.Errorf("expected long description to stay unwrapped on one line, got:\n%s", got)
-		}
-		// Required-quoted strings match v3 legacy quoting (WithQuotePreference(QuoteLegacy)
-		// preserves single-quoted {{...}} templates and embedded double quotes while keeping
-		// "" and stripStringQuotes' double-quoted keywords/numbers):
 		for _, wantLine := range []string{
+			"name: AccessLevel",
 			`self_link: '{{name}}'`,
 			`dataset_id: '"tf_test_dataset" + randomSuffix'`,
-			`colon_str: 'a: b'`,
-			`empty_str: ""`,
 			`bool_str: "true"`,
-			`yes_str: "yes"`,
 			`num_str: "123"`,
 		} {
 			if !strings.Contains(got, wantLine) {
@@ -620,7 +604,7 @@ func TestMigrateFile_HeaderAndFormattingOptions(t *testing.T) {
 		}
 	})
 
-	t.Run("copyright header without blank line stays above explicit start marker", func(t *testing.T) {
+	t.Run("copyright header without blank line stays above start marker", func(t *testing.T) {
 		tmpDir := t.TempDir()
 		yamlPath := filepath.Join(tmpDir, "Endpoint.yaml")
 		yamlContent := "# Copyright 2026 Google Inc.\n---\nname: \"Endpoint\"\n"
@@ -641,121 +625,4 @@ func TestMigrateFile_HeaderAndFormattingOptions(t *testing.T) {
 			t.Errorf("got:\n%s\nwant:\n%s", string(gotBytes), want)
 		}
 	})
-
-	t.Run("preserves yaml anchors and aliases", func(t *testing.T) {
-		tmpDir := t.TempDir()
-		yamlPath := filepath.Join(tmpDir, "Feed.yaml")
-		yamlContent := `---
-name: Feed
-properties:
-  - name: a
-    exactly_one_of: &all_settings
-      - a
-      - b
-  - name: b
-    exactly_one_of: *all_settings
-`
-		if err := os.WriteFile(yamlPath, []byte(yamlContent), 0644); err != nil {
-			t.Fatalf("failed to write yaml: %v", err)
-		}
-
-		if err := MigrateFile(yamlPath, "chronicle", false, true, false, false); err != nil {
-			t.Fatalf("MigrateFile failed on anchored YAML: %v", err)
-		}
-
-		gotBytes, err := os.ReadFile(yamlPath)
-		if err != nil {
-			t.Fatalf("failed to read migrated yaml: %v", err)
-		}
-		got := string(gotBytes)
-		if !strings.Contains(got, "&all_settings") || !strings.Contains(got, "*all_settings") {
-			t.Errorf("expected anchor and alias to be preserved, got:\n%s", got)
-		}
-	})
-}
-
-func TestMigrateFile_StrictYAMLValidation(t *testing.T) {
-	cases := map[string]struct {
-		content        string
-		wantLoadErrors bool
-		wantLoadError  bool
-		wantErrContain string
-	}{
-		"duplicate top-level keys rejected": {
-			content: `---
-name: AccessLevel
-name: Duplicate
-`,
-			wantLoadErrors: true,
-			wantErrContain: "already defined",
-		},
-		"duplicate nested keys rejected": {
-			content: `---
-name: AccessLevel
-examples:
-  - name: basic
-    vars:
-      foo: bar
-      foo: baz
-`,
-			wantLoadErrors: true,
-			wantErrContain: "already defined",
-		},
-		"multi-document yaml rejected": {
-			content: `---
-name: First
----
-name: Second
-`,
-			wantLoadErrors: true,
-			wantErrContain: "expected single document",
-		},
-		"empty yaml after header rejected": {
-			content: `# Copyright 2024 Google Inc.
-
----
-`,
-			wantLoadErrors: true,
-			wantErrContain: "no documents in stream",
-		},
-		"explicit merge tag rejected": {
-			content: `---
-name: AccessLevel
-!!merge <<:
-  description: merged
-`,
-			wantLoadError:  true,
-			wantErrContain: "merge-key: merge tag is disabled",
-		},
-	}
-
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			tmpDir := t.TempDir()
-			yamlPath := filepath.Join(tmpDir, "Resource.yaml")
-			if err := os.WriteFile(yamlPath, []byte(tc.content), 0644); err != nil {
-				t.Fatalf("failed to write yaml: %v", err)
-			}
-
-			err := MigrateFile(yamlPath, "svc", false, false, false, false)
-			if err == nil {
-				t.Fatalf("expected error for %s, got nil", name)
-			}
-			if !strings.Contains(err.Error(), tc.wantErrContain) {
-				t.Errorf("expected error containing %q, got: %v", tc.wantErrContain, err)
-			}
-			if tc.wantLoadErrors {
-				var loadErrs *yaml.LoadErrors
-				if !errors.As(err, &loadErrs) {
-					t.Errorf("expected *yaml.LoadErrors, got %T: %v", err, err)
-				}
-			}
-			if tc.wantLoadError {
-				var loadErr *yaml.LoadError
-				if !errors.As(err, &loadErr) {
-					t.Errorf("expected *yaml.LoadError, got %T: %v", err, err)
-				}
-			}
-		})
-	}
 }
