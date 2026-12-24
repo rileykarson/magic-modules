@@ -16,7 +16,6 @@
 package openapi_generate
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"fmt"
@@ -43,6 +42,15 @@ import (
 
 //go:embed header.txt
 var header []byte
+
+// mmv1YAMLDumpOptions matches the repo's .yamlfmt conventions (2-space indent,
+// indented sequence items, no line wrapping). header.txt already supplies the
+// leading "---" document start marker.
+var mmv1YAMLDumpOptions = yaml.Options(
+	yaml.WithIndent(2),
+	yaml.WithCompactSeqIndent(false),
+	yaml.WithLineWidth(-1),
+)
 
 type Parser struct {
 	Folder string
@@ -114,13 +122,8 @@ func (parser Parser) WriteYaml(filePath string) {
 }
 
 func (parser Parser) writeResource(resource api.Resource, productPath string) {
-	// marshal method
-	var yamlContent bytes.Buffer
 	resourceOutPathMarshal := filepath.Join(productPath, fmt.Sprintf("%s.yaml", resource.Name))
-	encoder := yaml.NewEncoder(&yamlContent)
-	encoder.SetIndent(2)
-
-	err := encoder.Encode(&resource)
+	yamlContent, err := yaml.Dump(&resource, mmv1YAMLDumpOptions)
 	if err != nil {
 		log.Fatalf("Failed to encode: %v", err)
 	}
@@ -133,7 +136,7 @@ func (parser Parser) writeResource(resource api.Resource, productPath string) {
 	if err != nil {
 		log.Fatalf("error writing resource file header %v", err)
 	}
-	_, err = f.Write(yamlContent.Bytes())
+	_, err = f.Write(yamlContent)
 	if err != nil {
 		log.Fatalf("error writing resource file %v", err)
 	}
@@ -242,8 +245,7 @@ func buildProduct(filePath, output string, root *openapi3.T, header []byte) stri
 
 	productOutPathMarshal := filepath.Join(output, fmt.Sprintf("/%s/product.yaml", productName))
 
-	// Default yaml marshaller
-	bytes, err := yaml.Marshal(apiProduct)
+	yamlBytes, err := yaml.Dump(apiProduct, mmv1YAMLDumpOptions)
 	if err != nil {
 		log.Fatalf("error marshalling yaml %v: %v", productOutPathMarshal, err)
 	}
@@ -256,7 +258,7 @@ func buildProduct(filePath, output string, root *openapi3.T, header []byte) stri
 	if err != nil {
 		log.Fatalf("error writing product file header %v", err)
 	}
-	_, err = f.Write(bytes)
+	_, err = f.Write(yamlBytes)
 	if err != nil {
 		log.Fatalf("error writing product file %v", err)
 	}

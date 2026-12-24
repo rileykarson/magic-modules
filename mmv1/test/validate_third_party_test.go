@@ -11,6 +11,8 @@ import (
 
 	"github.com/GoogleCloudPlatform/magic-modules/mmv1/api"
 	"go.yaml.in/yaml/v4"
+	"go.yaml.in/yaml/v4/plugin/aliasdata"
+	"go.yaml.in/yaml/v4/plugin/mergekey"
 )
 
 func resolveMMv1Dir(t *testing.T) string {
@@ -105,8 +107,16 @@ func TestTemplatesStillNeedToBeTemplates(t *testing.T) {
 
 func TestWebsiteDocsFrontmatter(t *testing.T) {
 	docsDir := filepath.Join(resolveMMv1Dir(t), "third_party", "terraform", "website", "docs")
+	noAliases, err := aliasdata.New(aliasdata.WithDisable(true))
+	if err != nil {
+		t.Fatalf("failed to configure aliasdata plugin: %v", err)
+	}
+	frontmatterOpts := yaml.Options(
+		yaml.WithUniqueKeys(),
+		yaml.WithPlugin(noAliases, mergekey.New(mergekey.WithDisable(true))),
+	)
 
-	err := filepath.Walk(docsDir, func(path string, info os.FileInfo, err error) error {
+	err = filepath.Walk(docsDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			if os.IsNotExist(err) && path == docsDir {
 				t.Logf("Warning: third_party/terraform/website/docs directory not found at %s", docsDir)
@@ -146,7 +156,7 @@ func TestWebsiteDocsFrontmatter(t *testing.T) {
 
 		frontmatterRaw := rest[:endIdx]
 		var fm map[string]any
-		if err := yaml.Unmarshal([]byte(frontmatterRaw), &fm); err != nil {
+		if err := yaml.Load([]byte(frontmatterRaw), &fm, frontmatterOpts); err != nil {
 			t.Errorf("%s: invalid YAML frontmatter: %v", relPath, err)
 			return nil
 		}

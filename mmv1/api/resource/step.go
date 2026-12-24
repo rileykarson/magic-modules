@@ -32,6 +32,7 @@ import (
 	"github.com/GoogleCloudPlatform/magic-modules/mmv1/google"
 
 	"go.yaml.in/yaml/v4"
+	"go.yaml.in/yaml/v4/plugin/mergekey"
 )
 
 const nullVarSentinel = "\x00NULL\x00"
@@ -168,7 +169,10 @@ type StepVars map[string]string
 
 func (v *StepVars) UnmarshalYAML(value *yaml.Node) error {
 	var raw map[string]*string
-	if err := value.Decode(&raw); err != nil {
+	if err := value.Load(&raw,
+		yaml.WithUniqueKeys(),
+		yaml.WithPlugin(mergekey.New(mergekey.WithDisable(true))),
+	); err != nil {
 		return err
 	}
 	if raw == nil {

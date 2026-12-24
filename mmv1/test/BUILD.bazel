@@ -6,5 +6,7 @@ go_test(
     deps = [
         "//mmv1/api",
         "@in_yaml_go_yaml_v4//:yaml",
+        "@in_yaml_go_yaml_v4//plugin/aliasdata",
+        "@in_yaml_go_yaml_v4//plugin/mergekey",
     ],
 )

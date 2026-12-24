@@ -78,7 +78,9 @@ func (td *TemplateData) GenerateFWResourceFile(filePath string, resource api.Res
 
 func (td *TemplateData) GenerateMetadataFile(filePath string, resource api.Resource) {
 	metadata := metadata.FromResource(resource)
-	metadataBytes, err := yaml.Marshal(metadata)
+	// Preserve v3 formatting (4-space indent, non-compact sequences, no wrapping)
+	// so downstream *_generated_meta.yaml files remain byte-for-byte identical.
+	metadataBytes, err := yaml.Dump(metadata, yaml.WithV3Defaults(), yaml.WithLineWidth(-1))
 	if err != nil {
 		log.Fatalf("error marshalling yaml %v: %v", filePath, err)
 	}

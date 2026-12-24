@@ -410,9 +410,9 @@ func (t *Type) MarshalYAML() (interface{}, error) {
 	// Explicitly break the parent cycle in the clone to prevent deep recursion.
 	clonePtr.ParentMetadata = nil
 
-	// Encode the cleaned-up struct into a yaml.Node.
+	// Dump the cleaned-up struct into a yaml.Node.
 	var node yaml.Node
-	err = node.Encode((*typeAlias)(clonePtr)) // Use the alias to prevent recursion
+	err = node.Dump((*typeAlias)(clonePtr), yaml.WithLineWidth(-1)) // Use the alias to prevent recursion
 	if err != nil {
 		return nil, err
 	}

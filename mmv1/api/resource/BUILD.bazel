@@ -23,6 +23,7 @@ go_library(
         "//mmv1/api/utils",
         "//mmv1/google",
         "@in_yaml_go_yaml_v4//:yaml",
+        "@in_yaml_go_yaml_v4//plugin/mergekey",
     ],
 )
 

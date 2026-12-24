@@ -7,6 +7,7 @@ import (
 
 	"github.com/GoogleCloudPlatform/magic-modules/mmv1/api/product"
 	"github.com/GoogleCloudPlatform/magic-modules/mmv1/api/resource"
+	"go.yaml.in/yaml/v4"
 )
 
 func TestTypeMinVersionObj(t *testing.T) {
@@ -2836,6 +2837,69 @@ func TestTypeGetPrefix(t *testing.T) {
 			if got, want := tgcCustom.GetPrefix(), "CustomTgcNested_"; got != want {
 				t.Errorf("%s tgcCustom.GetPrefix() = %q, want %q", compiler, got, want)
 			}
+		}
+	})
+}
+
+func TestTypeMarshalYAML(t *testing.T) {
+	t.Parallel()
+
+	t.Run("preserves float64 default_value as float", func(t *testing.T) {
+		t.Parallel()
+		for _, val := range []float64{0.0, 1.5} {
+			prop := &Type{
+				Name:         "ratio",
+				Type:         "Double",
+				DefaultValue: val,
+			}
+			out, err := yaml.Dump(prop, yaml.WithIndent(2), yaml.WithCompactSeqIndent(false), yaml.WithLineWidth(-1))
+			if err != nil {
+				t.Fatalf("yaml.Dump(%v) failed: %v", val, err)
+			}
+			if val == 0.0 && !strings.Contains(string(out), "default_value: 0.0") {
+				t.Errorf("expected default_value: 0.0 in output, got:\n%s", out)
+			}
+			var decoded Type
+			if err := yaml.Load(out, &decoded, yaml.WithKnownFields()); err != nil {
+				t.Fatalf("yaml.Load failed: %v", err)
+			}
+			got, ok := decoded.DefaultValue.(float64)
+			if !ok || got != val {
+				t.Errorf("round-tripped DefaultValue = %#v (%T), want float64(%v)", decoded.DefaultValue, decoded.DefaultValue, val)
+			}
+		}
+	})
+
+	t.Run("preserves explicit empty properties slice and omits defaults", func(t *testing.T) {
+		t.Parallel()
+		longDesc := strings.Repeat("long description text ", 6) + "end."
+		prop := &Type{
+			Name:        "empty_obj",
+			ApiName:     "empty_obj",
+			Type:        "NestedObject",
+			Description: longDesc,
+			Properties:  []*Type{},
+		}
+		out, err := yaml.Dump(prop, yaml.WithIndent(2), yaml.WithCompactSeqIndent(false), yaml.WithLineWidth(-1))
+		if err != nil {
+			t.Fatalf("yaml.Dump failed: %v", err)
+		}
+		text := string(out)
+		if !strings.Contains(text, "properties: []") {
+			t.Errorf("expected explicit empty properties: [], got:\n%s", text)
+		}
+		if strings.Contains(text, "api_name:") {
+			t.Errorf("expected default api_name matching name to be omitted, got:\n%s", text)
+		}
+		var decoded Type
+		if err := yaml.Load(out, &decoded, yaml.WithKnownFields()); err != nil {
+			t.Fatalf("yaml.Load failed: %v", err)
+		}
+		if decoded.Description != longDesc {
+			t.Errorf("round-tripped Description = %q, want %q", decoded.Description, longDesc)
+		}
+		if decoded.Properties == nil || len(decoded.Properties) != 0 {
+			t.Errorf("round-tripped Properties = %#v, want non-nil empty slice", decoded.Properties)
 		}
 	})
 }

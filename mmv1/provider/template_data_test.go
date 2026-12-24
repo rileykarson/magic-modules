@@ -16,8 +16,12 @@ package provider
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/GoogleCloudPlatform/magic-modules/mmv1/api"
+	"github.com/GoogleCloudPlatform/magic-modules/mmv1/api/product"
 )
 
 func TestGenerateFile(t *testing.T) {
@@ -109,5 +113,46 @@ func TestGenerateFile(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestGenerateMetadataFile(t *testing.T) {
+	t.Parallel()
+
+	tempDir := t.TempDir()
+	td := NewTemplateData(tempDir, "ga", fstest.MapFS{})
+
+	p := &api.Product{
+		Name: "Example",
+		Version: &product.Version{
+			Name:    "ga",
+			BaseUrl: "https://example.googleapis.com/v1/",
+		},
+	}
+	res := api.Resource{
+		Name:            "Widget",
+		ProductMetadata: p,
+		SourceYamlFile:  "products/example/Widget.yaml",
+		BaseUrl:         "projects/{{project}}/locations/{{location}}/widgets",
+		Properties: []*api.Type{
+			{
+				Name:    "longFieldNameForNoWrapCheck",
+				ApiName: "longFieldNameForNoWrapCheck",
+				Type:    "String",
+			},
+		},
+	}
+	res.SetDefault(p)
+
+	outPath := filepath.Join(tempDir, "resource_example_widget_generated_meta.yaml")
+	td.GenerateMetadataFile(outPath, res)
+
+	raw, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatalf("failed to read generated metadata: %v", err)
+	}
+	content := string(raw)
+	if !strings.Contains(content, "fields:\n    - ") {
+		t.Errorf("expected v3-compatible 4-space non-compact sequence indentation in metadata YAML, got:\n%s", content)
 	}
 }

@@ -49,11 +49,11 @@ func TestTimeoutsValidate(t *testing.T) {
 
 func TestTimeoutsMergePartialOverridePreservesBase(t *testing.T) {
 	var base, override Timeouts
-	if err := yaml.Unmarshal([]byte("insert_minutes: 60\nupdate_minutes: 45\ndelete_minutes: 60\n"), &base); err != nil {
-		t.Fatalf("unmarshal base: %v", err)
+	if err := yaml.Load([]byte("insert_minutes: 60\nupdate_minutes: 45\ndelete_minutes: 60\n"), &base, yaml.WithKnownFields()); err != nil {
+		t.Fatalf("load base: %v", err)
 	}
-	if err := yaml.Unmarshal([]byte("insert_minutes: 90\n"), &override); err != nil {
-		t.Fatalf("unmarshal override: %v", err)
+	if err := yaml.Load([]byte("insert_minutes: 90\n"), &override, yaml.WithKnownFields()); err != nil {
+		t.Fatalf("load override: %v", err)
 	}
 
 	Merge(reflect.ValueOf(&base), reflect.ValueOf(override), "ga")

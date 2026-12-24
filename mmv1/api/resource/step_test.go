@@ -191,8 +191,8 @@ func TestStep_SetHCLText_NullVars(t *testing.T) {
 `
 
 	var steps []*resource.Step
-	if err := yaml.Unmarshal([]byte(rawYAML), &steps); err != nil {
-		t.Fatalf("yaml.Unmarshal failed: %v", err)
+	if err := yaml.Load([]byte(rawYAML), &steps, yaml.WithKnownFields()); err != nil {
+		t.Fatalf("yaml.Load failed: %v", err)
 	}
 	if len(steps) != 2 {
 		t.Fatalf("expected 2 steps, got %d", len(steps))
@@ -582,8 +582,8 @@ oics_vars_overrides:
   yaml_double_quoted: '"DELETE"'
 `
 		var st resource.Step
-		if err := yaml.Unmarshal([]byte(rawYAML), &st); err != nil {
-			t.Fatalf("yaml.Unmarshal failed: %v", err)
+		if err := yaml.Load([]byte(rawYAML), &st, yaml.WithKnownFields()); err != nil {
+			t.Fatalf("yaml.Load failed: %v", err)
 		}
 
 		errs := st.Validate("Instance", "sample_name")
@@ -801,4 +801,26 @@ func TestStep_ShouldGenerateDoc(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestStepVars_UnmarshalYAML_StrictPolicies(t *testing.T) {
+	t.Parallel()
+
+	t.Run("rejects duplicate keys in vars", func(t *testing.T) {
+		t.Parallel()
+		rawYAML := "name: sample\nvars:\n  env: dev\n  env: prod\n"
+		var st resource.Step
+		if err := yaml.Load([]byte(rawYAML), &st, yaml.WithKnownFields()); err == nil {
+			t.Fatal("expected error for duplicate key in vars, got nil")
+		}
+	})
+
+	t.Run("rejects merge key in vars", func(t *testing.T) {
+		t.Parallel()
+		rawYAML := "name: sample\nvars:\n  <<:\n    env: dev\n"
+		var st resource.Step
+		if err := yaml.Load([]byte(rawYAML), &st, yaml.WithKnownFields()); err == nil {
+			t.Fatal("expected error for merge key in vars, got nil")
+		}
+	})
 }

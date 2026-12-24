@@ -2,7 +2,9 @@ package openapi_generate
 
 import (
 	_ "embed"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/GoogleCloudPlatform/magic-modules/mmv1/api"
@@ -388,5 +390,60 @@ paths: {}
 				t.Errorf("Expected version.RepUrl to be %q, got %q", tc.expectedRepUrl, v.RepUrl)
 			}
 		})
+	}
+}
+
+func TestOpenAPIGeneratedYAMLFormatting(t *testing.T) {
+	ctx := t.Context()
+	loader := &openapi3.Loader{Context: ctx, IsExternalRefsAllowed: true}
+	doc, err := loader.LoadFromData(testData)
+	if err != nil {
+		t.Fatalf("Could not load data: %v", err)
+	}
+	if err := doc.Validate(ctx); err != nil {
+		t.Fatalf("Could not validate data: %v", err)
+	}
+
+	outDir := t.TempDir()
+	productPath := buildProduct("/fake/petstore_v1.json", outDir, doc, header)
+
+	productBytes, err := os.ReadFile(filepath.Join(productPath, "product.yaml"))
+	if err != nil {
+		t.Fatalf("failed to read product.yaml: %v", err)
+	}
+	productYAML := string(productBytes)
+	if strings.Count(productYAML, "\n---\n") != 1 {
+		t.Errorf("product.yaml should have exactly one document start marker from header, got:\n%s", productYAML)
+	}
+	if !strings.Contains(productYAML, "scopes:\n  - https://www.googleapis.com/auth/cloud-platform\n") {
+		t.Errorf("product.yaml should use 2-space non-compact sequence indentation matching .yamlfmt, got:\n%s", productYAML)
+	}
+
+	resources := findResources(doc)
+	pet := buildResource("Pet", resources["Pet"], doc)
+	pet.Description = strings.Repeat("a very long single-line description segment ", 4) + "end"
+	parser := Parser{Output: outDir}
+	parser.writeResource(pet, productPath)
+
+	resourcePath := filepath.Join(productPath, "Pet.yaml")
+	resourceBytes, err := os.ReadFile(resourcePath)
+	if err != nil {
+		t.Fatalf("failed to read Pet.yaml: %v", err)
+	}
+	resourceYAML := string(resourceBytes)
+	if strings.Count(resourceYAML, "\n---\n") != 1 {
+		t.Errorf("Pet.yaml should have exactly one document start marker from header, got:\n%s", resourceYAML)
+	}
+	if !strings.Contains(resourceYAML, "import_format:\n  - ") {
+		t.Errorf("Pet.yaml should use 2-space non-compact sequence indentation matching .yamlfmt, got:\n%s", resourceYAML)
+	}
+	if !strings.Contains(resourceYAML, "description: "+pet.Description+"\n") {
+		t.Errorf("Pet.yaml should not wrap long descriptions at 80 columns, got:\n%s", resourceYAML)
+	}
+
+	var roundTripped api.Resource
+	api.Compile(resourcePath, &roundTripped)
+	if roundTripped.Name != "Pet" || roundTripped.Description != pet.Description {
+		t.Errorf("round-tripped resource mismatch: Name=%q Description=%q", roundTripped.Name, roundTripped.Description)
 	}
 }
