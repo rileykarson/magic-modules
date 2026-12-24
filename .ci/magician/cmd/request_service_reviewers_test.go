@@ -1,9 +1,14 @@
 package cmd
 
 import (
-	"github.com/stretchr/testify/assert"
+	"errors"
 	"magician/github"
 	"testing"
+
+	"github.com/GoogleCloudPlatform/magic-modules/tools/issue-labeler/labeler"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v4"
 )
 
 var enrolledTeamsYaml = []byte(`
@@ -141,7 +146,8 @@ func TestExecRequestServiceReviewersMembershipChecker(t *testing.T) {
 				calledMethods:      make(map[string][][]any),
 			}
 
-			execRequestServiceReviewers("1", gh, enrolledTeamsYaml)
+			err := execRequestServiceReviewers("1", gh, enrolledTeamsYaml)
+			require.NoError(t, err)
 
 			actualReviewers := []string{}
 			for _, args := range gh.calledMethods["RequestPullRequestReviewers"] {
@@ -150,6 +156,123 @@ func TestExecRequestServiceReviewersMembershipChecker(t *testing.T) {
 
 			if tc.expectSpecificReviewers != nil {
 				assert.ElementsMatch(t, tc.expectSpecificReviewers, actualReviewers)
+			}
+		})
+	}
+}
+
+func TestExecRequestServiceReviewers_RealEnrolledTeamsYAML(t *testing.T) {
+	gh := &mockGithub{
+		pullRequest: github.PullRequest{
+			User:   github.User{Login: "googler_author"},
+			Labels: []github.Label{{Name: "service/bigquery"}},
+		},
+		teamMembers: map[string][]github.User{
+			"bq-terraform-eng": {{Login: "bq_reviewer"}},
+		},
+		calledMethods: make(map[string][][]any),
+	}
+
+	err := execRequestServiceReviewers("1", gh, labeler.EnrolledTeamsYaml)
+	require.NoError(t, err)
+
+	actualReviewers := []string{}
+	for _, args := range gh.calledMethods["RequestPullRequestReviewers"] {
+		actualReviewers = append(actualReviewers, args[1].([]string)...)
+	}
+	assert.ElementsMatch(t, []string{"bq_reviewer"}, actualReviewers)
+}
+
+func TestExecRequestServiceReviewers_StrictYAMLValidation(t *testing.T) {
+	cases := map[string]struct {
+		yaml           string
+		wantLoadErrors bool
+		wantErrContain string
+	}{
+		"unknown field rejected": {
+			yaml: `
+service/google-x:
+  teams: google-x
+  resources:
+  - google_x_resource
+`,
+			wantLoadErrors: true,
+			wantErrContain: "teams",
+		},
+		"duplicate service key rejected": {
+			yaml: `
+service/google-x:
+  team: google-x
+  resources:
+  - google_x_resource
+service/google-x:
+  team: google-y
+  resources:
+  - google_y_resource
+`,
+			wantLoadErrors: true,
+			wantErrContain: "already defined",
+		},
+		"multi-document yaml rejected": {
+			yaml: `
+service/google-x:
+  team: google-x
+  resources:
+  - google_x_resource
+---
+service/google-y:
+  team: google-y
+  resources:
+  - google_y_resource
+`,
+			wantLoadErrors: true,
+			wantErrContain: "expected single document",
+		},
+		"empty yaml rejected": {
+			yaml:           ``,
+			wantLoadErrors: true,
+			wantErrContain: "no documents in stream",
+		},
+		"yaml alias rejected": {
+			yaml: `
+service/google-x:
+  team: &team_ref google-x
+  resources:
+  - google_x_resource
+service/google-y:
+  team: *team_ref
+  resources:
+  - google_y_resource
+`,
+			wantErrContain: "go-yaml load error",
+		},
+		"yaml merge key rejected": {
+			yaml: `
+service/google-x:
+  <<:
+    team: google-x
+  resources:
+  - google_x_resource
+`,
+			wantLoadErrors: true,
+			wantErrContain: "<<",
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			gh := &mockGithub{
+				pullRequest: github.PullRequest{
+					User: github.User{Login: "googler_author"},
+				},
+				calledMethods: make(map[string][][]any),
+			}
+			err := execRequestServiceReviewers("1", gh, []byte(tc.yaml))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantErrContain)
+			if tc.wantLoadErrors {
+				var loadErrs *yaml.LoadErrors
+				assert.True(t, errors.As(err, &loadErrs), "expected *yaml.LoadErrors, got %T: %v", err, err)
 			}
 		})
 	}

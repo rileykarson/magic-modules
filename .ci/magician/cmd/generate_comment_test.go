@@ -1209,6 +1209,47 @@ subcategory: Example Subcategory
 random: Example Subcategory
 ---	
 `,
+		"fullfrontmatter.markdown": `
+---
+subcategory: "Compute Engine"
+layout: "google"
+page_title: "Google: google_compute_instance"
+sidebar_current: "docs-google-compute-instance"
+description: |-
+  Manages a VM instance resource within GCE.
+---
+`,
+		"emptyfrontmatter.markdown": `
+---
+---
+`,
+		"duplicatekeys.markdown": `
+---
+subcategory: First
+subcategory: Second
+---
+`,
+		"multidoc.markdown": `
+---
+subcategory: First
+...
+subcategory: Second
+---
+`,
+		"aliasfrontmatter.markdown": `
+---
+base: &base Example Subcategory
+subcategory: *base
+---
+`,
+		"mergekeyfrontmatter.markdown": `
+---
+defaults:
+  subcategory: Example Subcategory
+!!merge <<:
+  subcategory: Override
+---
+`,
 	}
 
 	folderPath := filepath.Join(tmpDir, "website", "docs", "r")
@@ -1229,9 +1270,10 @@ random: Example Subcategory
 	}
 
 	tests := []struct {
-		name         string
-		changedFiles []string
-		wantErr      bool
+		name           string
+		changedFiles   []string
+		wantErr        bool
+		wantErrContain string
 	}{
 		{
 			name:         "not in relevant doc folder",
@@ -1254,9 +1296,10 @@ random: Example Subcategory
 			wantErr:      true,
 		},
 		{
-			name:         "invalid yaml frontmatter",
-			changedFiles: []string{"website/docs/r/invalidyaml.markdown"},
-			wantErr:      true,
+			name:           "invalid yaml frontmatter",
+			changedFiles:   []string{"website/docs/r/invalidyaml.markdown"},
+			wantErr:        true,
+			wantErrContain: "go-yaml load error",
 		},
 		{
 			name:         "markdown not exist",
@@ -1273,6 +1316,46 @@ random: Example Subcategory
 			changedFiles: []string{"website/docs/r/crlf.markdown"},
 			wantErr:      false,
 		},
+		{
+			name:         "full registry frontmatter with extra keys allowed",
+			changedFiles: []string{"website/docs/r/fullfrontmatter.markdown"},
+			wantErr:      false,
+		},
+		{
+			name:         "missing subcategory with other valid yaml key allowed",
+			changedFiles: []string{"website/docs/r/missingsubcategory.markdown"},
+			wantErr:      false,
+		},
+		{
+			name:           "empty frontmatter rejected",
+			changedFiles:   []string{"website/docs/r/emptyfrontmatter.markdown"},
+			wantErr:        true,
+			wantErrContain: "no documents in stream",
+		},
+		{
+			name:           "duplicate keys in frontmatter rejected",
+			changedFiles:   []string{"website/docs/r/duplicatekeys.markdown"},
+			wantErr:        true,
+			wantErrContain: "already defined",
+		},
+		{
+			name:           "multi-document frontmatter rejected",
+			changedFiles:   []string{"website/docs/r/multidoc.markdown"},
+			wantErr:        true,
+			wantErrContain: "expected single document",
+		},
+		{
+			name:           "yaml alias in frontmatter rejected",
+			changedFiles:   []string{"website/docs/r/aliasfrontmatter.markdown"},
+			wantErr:        true,
+			wantErrContain: "go-yaml load error",
+		},
+		{
+			name:           "explicit yaml merge key in frontmatter rejected",
+			changedFiles:   []string{"website/docs/r/mergekeyfrontmatter.markdown"},
+			wantErr:        true,
+			wantErrContain: "go-yaml load error",
+		},
 	}
 
 	for _, tc := range tests {
@@ -1287,6 +1370,10 @@ random: Example Subcategory
 			}
 			if !tc.wantErr && len(got) > 0 {
 				t.Errorf("checkDocumentFrontmatter() = %v, want no error", got)
+			}
+			if tc.wantErrContain != "" && len(got) > 0 {
+				assert.Contains(t, got[0], tc.wantErrContain)
+				assert.NotContains(t, got[0], "\n")
 			}
 		})
 	}

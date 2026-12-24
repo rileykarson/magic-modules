@@ -24,6 +24,8 @@ import (
 	"github.com/GoogleCloudPlatform/magic-modules/tools/issue-labeler/labeler"
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v4"
+	"go.yaml.in/yaml/v4/plugin/aliasdata"
+	"go.yaml.in/yaml/v4/plugin/mergekey"
 )
 
 // requestServiceReviewersCmd represents the requestServiceReviewers command
@@ -48,20 +50,23 @@ var requestServiceReviewersCmd = &cobra.Command{
 	},
 }
 
-// TODO: Switch to labeler.LabelData after a soak period.
-type LabelData struct {
-	Team string `yaml:"team,omitempty"`
-}
-
 func execRequestServiceReviewers(prNumber string, gh GithubClient, enrolledTeamsYaml []byte) error {
 	pullRequest, err := gh.GetPullRequest(prNumber)
 	if err != nil {
 		return err
 	}
 
-	enrolledTeams := make(map[string]LabelData)
-	if err := yaml.Unmarshal(enrolledTeamsYaml, &enrolledTeams); err != nil {
-		return fmt.Errorf("error unmarshalling enrolled teams yaml: %w", err)
+	noAliases, err := aliasdata.New(aliasdata.WithDisable(true))
+	if err != nil {
+		return fmt.Errorf("error configuring enrolled teams yaml parser: %w", err)
+	}
+	enrolledTeams := make(map[string]labeler.LabelData)
+	if err := yaml.Load(enrolledTeamsYaml, &enrolledTeams,
+		yaml.WithKnownFields(),
+		yaml.WithUniqueKeys(),
+		yaml.WithPlugin(noAliases, mergekey.New(mergekey.WithDisable(true))),
+	); err != nil {
+		return fmt.Errorf("error loading enrolled teams yaml: %w", err)
 	}
 
 	requestedReviewers, err := gh.GetPullRequestRequestedReviewers(prNumber)

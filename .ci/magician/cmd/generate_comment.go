@@ -17,6 +17,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -37,6 +38,8 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v4"
+	"go.yaml.in/yaml/v4/plugin/aliasdata"
+	"go.yaml.in/yaml/v4/plugin/mergekey"
 
 	_ "embed"
 )
@@ -934,6 +937,15 @@ func init() {
 // checkDocumentFrontmatter checks changed markdown files' frontmatter
 // structure in the repo and returns error strings when applicable.
 func checkDocumentFrontmatter(repo source.Repo) []string {
+	noAliases, err := aliasdata.New(aliasdata.WithDisable(true))
+	if err != nil {
+		return []string{fmt.Sprintf("Failed to configure frontmatter YAML parser: %v", err)}
+	}
+	loadOpts := yaml.Options(
+		yaml.WithUniqueKeys(),
+		yaml.WithPlugin(noAliases, mergekey.New(mergekey.WithDisable(true))),
+	)
+
 	var errs []string
 	for _, f := range repo.ChangedFiles {
 		if !strings.HasPrefix(f, "website/docs/r/") && !strings.HasPrefix(f, "website/docs/d/") {
@@ -954,14 +966,29 @@ func checkDocumentFrontmatter(repo source.Repo) []string {
 			continue
 		}
 
+		// Intentionally omit yaml.WithKnownFields(): Terraform Registry doc
+		// frontmatter includes additional keys (such as page_title,
+		// description, layout, and sidebar_current) beyond subcategory.
 		var metadata struct {
 			Subcategory string
 		}
-		if err := yaml.Unmarshal([]byte(fm), &metadata); err != nil {
-			errs = append(errs, fmt.Sprintf("Failed to decode frontmatter in file %s. This is usually due to an incorrect structure in the frontmatter.", f))
+		if err := yaml.Load([]byte(fm), &metadata, loadOpts); err != nil {
+			errs = append(errs, fmt.Sprintf("Failed to decode frontmatter in file %s (%s). This is usually due to an incorrect structure in the frontmatter.", f, formatYAMLLoadError(err)))
 		}
 	}
 	return errs
+}
+
+func formatYAMLLoadError(err error) string {
+	var loadErrs *yaml.LoadErrors
+	if errors.As(err, &loadErrs) && len(loadErrs.Errors) > 0 {
+		parts := make([]string, 0, len(loadErrs.Errors))
+		for _, e := range loadErrs.Errors {
+			parts = append(parts, e.Error())
+		}
+		return strings.Join(parts, "; ")
+	}
+	return err.Error()
 }
 
 func extractFrontmatter(content string) (string, bool) {
