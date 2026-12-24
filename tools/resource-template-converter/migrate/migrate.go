@@ -1,7 +1,6 @@
 package migrate
 
 import (
-	"bytes"
 	"fmt"
 	"io/ioutil"
 	"path"
@@ -10,6 +9,7 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v4"
+	"go.yaml.in/yaml/v4/plugin/mergekey"
 )
 
 // PATCH-START: existing structs
@@ -22,7 +22,7 @@ func MigrateFile(filePath, serviceName string, onlyMigration, onlyFormat, explic
 	}
 	contentStr := string(originalBytes)
 
-	headerRegex := regexp.MustCompile(`^(#.*\n)*\n---\n`)
+	headerRegex := regexp.MustCompile(`^(#.*\n)*\n?---\n`)
 	headerMatch := headerRegex.FindString(contentStr)
 
 	yamlContent := contentStr
@@ -31,8 +31,17 @@ func MigrateFile(filePath, serviceName string, onlyMigration, onlyFormat, explic
 	}
 
 	var rootNode yaml.Node
-	if err := yaml.Unmarshal([]byte(yamlContent), &rootNode); err != nil {
-		return fmt.Errorf("failed to unmarshal YAML from %s: %w", filePath, err)
+	if err := yaml.Load([]byte(yamlContent), &rootNode); err != nil {
+		return fmt.Errorf("failed to load YAML from %s: %w", filePath, err)
+	}
+	// Loading into yaml.Node skips mapping construction, so validate unique keys
+	// and merge-key policy via v4 Node.Load without altering node comments/styles.
+	var validated any
+	if err := rootNode.Load(&validated,
+		yaml.WithUniqueKeys(),
+		yaml.WithPlugin(mergekey.New(mergekey.WithDisable(true))),
+	); err != nil {
+		return fmt.Errorf("failed to validate YAML from %s: %w", filePath, err)
 	}
 
 	if len(rootNode.Content) == 0 || rootNode.Content[0].Kind != yaml.MappingNode {
@@ -261,25 +270,19 @@ func MigrateFile(filePath, serviceName string, onlyMigration, onlyFormat, explic
 		stripStringQuotes(&rootNode)
 	}
 
-	var buf bytes.Buffer
-	yamlEncoder := yaml.NewEncoder(&buf)
-	yamlEncoder.SetIndent(2) // v3 supports SetIndent
-	if err := yamlEncoder.Encode(&rootNode); err != nil {
-		return fmt.Errorf("failed to marshal updated root node for %s: %w", filePath, err)
+	dumpedBytes, err := yaml.Dump(&rootNode,
+		yaml.WithIndent(2),
+		yaml.WithCompactSeqIndent(false),
+		yaml.WithLineWidth(-1),
+		yaml.WithExplicitStart(),
+		yaml.WithQuotePreference(yaml.QuoteLegacy),
+	)
+	if err != nil {
+		return fmt.Errorf("failed to dump updated root node for %s: %w", filePath, err)
 	}
 
-	newYAMLContent := buf.String()
-
-	var finalContent string
-	if headerMatch != "" {
-		if !strings.Contains(headerMatch, "---") {
-			finalContent = headerMatch + "---\n" + newYAMLContent
-		} else {
-			finalContent = headerMatch + newYAMLContent
-		}
-	} else {
-		finalContent = "---\n" + newYAMLContent
-	}
+	headerPrefix := strings.TrimSuffix(headerMatch, "---\n")
+	finalContent := headerPrefix + string(dumpedBytes)
 
 	newlineRegex := regexp.MustCompile(`\n{3,}`)
 	finalContent = newlineRegex.ReplaceAllString(finalContent, "\n\n")

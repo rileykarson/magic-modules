@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v4"
+	"go.yaml.in/yaml/v4/plugin/mergekey"
 )
 
 type Resource struct {
@@ -26,10 +27,16 @@ func ProcessResourceFile(filePath, serviceName, examplesSourceDir, samplesDestDi
 		return fmt.Errorf("failed to read YAML file: %w", err)
 	}
 
+	// Intentionally omit yaml.WithKnownFields() (MMv1 resource YAMLs have many
+	// fields beyond examples) and keep default document-scoped aliases enabled
+	// (some product YAMLs such as chronicle/Feed.yaml use anchors/aliases).
 	var resource Resource
-	err = yaml.Unmarshal(originalBytes, &resource)
+	err = yaml.Load(originalBytes, &resource,
+		yaml.WithUniqueKeys(),
+		yaml.WithPlugin(mergekey.New(mergekey.WithDisable(true))),
+	)
 	if err != nil {
-		return fmt.Errorf("failed to unmarshal YAML: %w", err)
+		return fmt.Errorf("failed to load YAML: %w", err)
 	}
 
 	if len(resource.Examples) == 0 {
