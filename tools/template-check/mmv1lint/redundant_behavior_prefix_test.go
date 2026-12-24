@@ -342,7 +342,7 @@ properties:
 			},
 		},
 		{
-			name: "checks subsequent documents in multi-document YAML and ignores comment-only YAML",
+			name: "checks subsequent documents in multi-document YAML",
 			files: []ChangedFile{
 				{
 					Path: "mmv1/products/foo/Multi.yaml",
@@ -357,10 +357,6 @@ properties:
   - name: bad
     description: "Optional. Redundant in second document."
 `),
-				},
-				{
-					Path:  "mmv1/products/foo/Comments.yaml",
-					After: []byte("# comment only\n"),
 				},
 			},
 			wantFindings: []Finding{

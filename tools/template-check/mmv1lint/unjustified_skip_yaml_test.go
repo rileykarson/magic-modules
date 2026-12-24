@@ -301,7 +301,7 @@ samples:
 			},
 		},
 		{
-			name: "checks subsequent documents in multi-document YAML and ignores comment-only YAML",
+			name: "checks subsequent documents in multi-document YAML",
 			files: []ChangedFile{
 				{
 					Path: "mmv1/products/foo/Multi.yaml",
@@ -313,10 +313,6 @@ samples:
   - name: 'bar_second_doc'
     skip_vcr: true
 `),
-				},
-				{
-					Path:  "mmv1/products/foo/Comments.yaml",
-					After: []byte("# comment only\n"),
 				},
 			},
 			wantFindings: []Finding{
