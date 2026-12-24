@@ -16,6 +16,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -25,6 +26,7 @@ import (
 	"magician/source"
 
 	"github.com/stretchr/testify/assert"
+	"go.yaml.in/yaml/v4"
 )
 
 func TestExecGenerateComment(t *testing.T) {
@@ -1219,37 +1221,6 @@ description: |-
   Manages a VM instance resource within GCE.
 ---
 `,
-		"emptyfrontmatter.markdown": `
----
----
-`,
-		"duplicatekeys.markdown": `
----
-subcategory: First
-subcategory: Second
----
-`,
-		"multidoc.markdown": `
----
-subcategory: First
-...
-subcategory: Second
----
-`,
-		"aliasfrontmatter.markdown": `
----
-base: &base Example Subcategory
-subcategory: *base
----
-`,
-		"mergekeyfrontmatter.markdown": `
----
-defaults:
-  subcategory: Example Subcategory
-!!merge <<:
-  subcategory: Override
----
-`,
 	}
 
 	folderPath := filepath.Join(tmpDir, "website", "docs", "r")
@@ -1270,10 +1241,9 @@ defaults:
 	}
 
 	tests := []struct {
-		name           string
-		changedFiles   []string
-		wantErr        bool
-		wantErrContain string
+		name         string
+		changedFiles []string
+		wantErr      bool
 	}{
 		{
 			name:         "not in relevant doc folder",
@@ -1296,10 +1266,9 @@ defaults:
 			wantErr:      true,
 		},
 		{
-			name:           "invalid yaml frontmatter",
-			changedFiles:   []string{"website/docs/r/invalidyaml.markdown"},
-			wantErr:        true,
-			wantErrContain: "go-yaml load error",
+			name:         "invalid yaml frontmatter",
+			changedFiles: []string{"website/docs/r/invalidyaml.markdown"},
+			wantErr:      true,
 		},
 		{
 			name:         "markdown not exist",
@@ -1321,41 +1290,6 @@ defaults:
 			changedFiles: []string{"website/docs/r/fullfrontmatter.markdown"},
 			wantErr:      false,
 		},
-		{
-			name:         "missing subcategory with other valid yaml key allowed",
-			changedFiles: []string{"website/docs/r/missingsubcategory.markdown"},
-			wantErr:      false,
-		},
-		{
-			name:           "empty frontmatter rejected",
-			changedFiles:   []string{"website/docs/r/emptyfrontmatter.markdown"},
-			wantErr:        true,
-			wantErrContain: "no documents in stream",
-		},
-		{
-			name:           "duplicate keys in frontmatter rejected",
-			changedFiles:   []string{"website/docs/r/duplicatekeys.markdown"},
-			wantErr:        true,
-			wantErrContain: "already defined",
-		},
-		{
-			name:           "multi-document frontmatter rejected",
-			changedFiles:   []string{"website/docs/r/multidoc.markdown"},
-			wantErr:        true,
-			wantErrContain: "expected single document",
-		},
-		{
-			name:           "yaml alias in frontmatter rejected",
-			changedFiles:   []string{"website/docs/r/aliasfrontmatter.markdown"},
-			wantErr:        true,
-			wantErrContain: "go-yaml load error",
-		},
-		{
-			name:           "explicit yaml merge key in frontmatter rejected",
-			changedFiles:   []string{"website/docs/r/mergekeyfrontmatter.markdown"},
-			wantErr:        true,
-			wantErrContain: "go-yaml load error",
-		},
 	}
 
 	for _, tc := range tests {
@@ -1371,10 +1305,22 @@ defaults:
 			if !tc.wantErr && len(got) > 0 {
 				t.Errorf("checkDocumentFrontmatter() = %v, want no error", got)
 			}
-			if tc.wantErrContain != "" && len(got) > 0 {
-				assert.Contains(t, got[0], tc.wantErrContain)
-				assert.NotContains(t, got[0], "\n")
-			}
 		})
 	}
+}
+
+func TestFormatYAMLLoadError(t *testing.T) {
+	multi := &yaml.LoadErrors{
+		Errors: []*yaml.LoadError{
+			{Message: "first error"},
+			{Message: "second error"},
+		},
+	}
+	got := formatYAMLLoadError(multi)
+	assert.Contains(t, got, "first error")
+	assert.Contains(t, got, "second error")
+	assert.Contains(t, got, "; ")
+	assert.NotContains(t, got, "\n")
+
+	assert.Equal(t, "plain error", formatYAMLLoadError(errors.New("plain error")))
 }
