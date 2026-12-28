@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"maps"
 	"reflect"
+	"slices"
 	"sort"
 	"time"
 
@@ -332,13 +334,15 @@ func createIamAuditConfigsMap(auditConfigs []*cloudresourcemanager.AuditConfig) 
 func listFromIamAuditConfigMap(acMap map[string]map[string]map[string]struct{}) []*cloudresourcemanager.AuditConfig {
 	ac := make([]*cloudresourcemanager.AuditConfig, 0, len(acMap))
 
-	for service, logConfigMap := range acMap {
+	for _, service := range slices.Sorted(maps.Keys(acMap)) {
+		logConfigMap := acMap[service]
 		if len(logConfigMap) == 0 {
 			continue
 		}
 
 		logConfigs := make([]*cloudresourcemanager.AuditLogConfig, 0, len(logConfigMap))
-		for logType, memberSet := range logConfigMap {
+		for _, logType := range slices.Sorted(maps.Keys(logConfigMap)) {
+			memberSet := logConfigMap[logType]
 			alc := &cloudresourcemanager.AuditLogConfig{
 				LogType:         logType,
 				ForceSendFields: []string{"exemptedMembers"},

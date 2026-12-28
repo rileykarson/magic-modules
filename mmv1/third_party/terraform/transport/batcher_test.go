@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -290,5 +291,263 @@ func testBasicCountBatches(t *testing.T, testName string, numBatches int) {
 				t.Errorf("expected response %s, got %s", expected, resp)
 			}
 		}(i)
+	}
+}
+
+func TestRequestBatcher_deterministicOrder(t *testing.T) {
+	cases := []struct {
+		name  string
+		order []string
+	}{
+		{name: "sorted", order: []string{"a", "b", "c"}},
+		{name: "reverse", order: []string{"c", "b", "a"}},
+		{name: "interleaved", order: []string{"b", "c", "a"}},
+	}
+
+	combine := func(currV, toAddV interface{}) (interface{}, error) {
+		return slices.Concat(currV.([]string), toAddV.([]string)), nil
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			testBatcher := NewRequestBatcher(
+				"testBatcher",
+				ctx,
+				&BatchingConfig{
+					SendAfter:      100 * time.Millisecond,
+					EnableBatching: true,
+				})
+
+			var got []string
+			send := func(_ string, body interface{}) (interface{}, error) {
+				got = slices.Clone(body.([]string))
+				return got, nil
+			}
+
+			var reqs []*BatchRequest
+			var chs []<-chan batchResponse
+			for _, id := range tc.order {
+				req := &BatchRequest{
+					DebugId:      "req-" + id,
+					ResourceName: "res",
+					Body:         []string{id},
+					CombineF:     combine,
+					SendF:        send,
+				}
+				reqs = append(reqs, req)
+				ch, err := testBatcher.registerBatchRequest("k", req)
+				if err != nil {
+					t.Fatalf("registerBatchRequest(%q) failed: %v", id, err)
+				}
+				chs = append(chs, ch)
+			}
+
+			for i, ch := range chs {
+				resp := <-ch
+				if resp.err != nil {
+					t.Fatalf("subscriber %d got unexpected error: %v", i, resp.err)
+				}
+			}
+
+			want := []string{"a", "b", "c"}
+			if !slices.Equal(got, want) {
+				t.Fatalf("combined batch body = %v, want %v", got, want)
+			}
+			for i, req := range reqs {
+				if !slices.Equal(req.Body.([]string), []string{tc.order[i]}) {
+					t.Errorf("request %d Body was mutated: got %v, want [%s]", i, req.Body, tc.order[i])
+				}
+			}
+		})
+	}
+}
+
+func TestRequestBatcher_deterministicOrderEqualDebugIdPreservesArrival(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	testBatcher := NewRequestBatcher(
+		"testBatcher",
+		ctx,
+		&BatchingConfig{
+			SendAfter:      100 * time.Millisecond,
+			EnableBatching: true,
+		})
+
+	combine := func(currV, toAddV interface{}) (interface{}, error) {
+		return slices.Concat(currV.([]string), toAddV.([]string)), nil
+	}
+
+	var got []string
+	send := func(_ string, body interface{}) (interface{}, error) {
+		got = slices.Clone(body.([]string))
+		return got, nil
+	}
+
+	inputs := []struct {
+		debugId string
+		val     string
+	}{
+		{debugId: "same", val: "first"},
+		{debugId: "same", val: "second"},
+		{debugId: "earlier", val: "zero"},
+	}
+
+	var chs []<-chan batchResponse
+	for _, in := range inputs {
+		ch, err := testBatcher.registerBatchRequest("k", &BatchRequest{
+			DebugId:      in.debugId,
+			ResourceName: "res",
+			Body:         []string{in.val},
+			CombineF:     combine,
+			SendF:        send,
+		})
+		if err != nil {
+			t.Fatalf("registerBatchRequest(%q) failed: %v", in.val, err)
+		}
+		chs = append(chs, ch)
+	}
+
+	for _, ch := range chs {
+		if resp := <-ch; resp.err != nil {
+			t.Fatalf("unexpected error: %v", resp.err)
+		}
+	}
+
+	want := []string{"zero", "first", "second"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("combined batch body = %v, want %v", got, want)
+	}
+}
+
+func TestRequestBatcher_deterministicSingleRetryOrder(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	testBatcher := NewRequestBatcher(
+		"testBatcher",
+		ctx,
+		&BatchingConfig{
+			SendAfter:      100 * time.Millisecond,
+			EnableBatching: true,
+		})
+
+	combine := func(currV, toAddV interface{}) (interface{}, error) {
+		return slices.Concat(currV.([]string), toAddV.([]string)), nil
+	}
+
+	var retryOrder []string
+	send := func(_ string, body interface{}) (interface{}, error) {
+		items := body.([]string)
+		if len(items) > 1 {
+			return nil, errors.New("simulated batch failure")
+		}
+		retryOrder = append(retryOrder, items[0])
+		return items[0], nil
+	}
+
+	var chs []<-chan batchResponse
+	for _, id := range []string{"c", "a", "b"} {
+		ch, err := testBatcher.registerBatchRequest("k", &BatchRequest{
+			DebugId:      "req-" + id,
+			ResourceName: "res",
+			Body:         []string{id},
+			CombineF:     combine,
+			SendF:        send,
+		})
+		if err != nil {
+			t.Fatalf("registerBatchRequest(%q) failed: %v", id, err)
+		}
+		chs = append(chs, ch)
+	}
+
+	for _, ch := range chs {
+		if resp := <-ch; resp.err != nil {
+			t.Fatalf("unexpected retry error: %v", resp.err)
+		}
+	}
+
+	want := []string{"a", "b", "c"}
+	if !slices.Equal(retryOrder, want) {
+		t.Fatalf("single retry order = %v, want %v", retryOrder, want)
+	}
+}
+
+func TestRequestBatcher_errInCombinePreservesExistingBatch(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	testBatcher := NewRequestBatcher(
+		"testBatcher",
+		ctx,
+		&BatchingConfig{
+			SendAfter:      100 * time.Millisecond,
+			EnableBatching: true,
+		})
+
+	combine := func(currV, toAddV interface{}) (interface{}, error) {
+		curr, ok := currV.([]string)
+		if !ok {
+			return nil, errors.New("bad curr type")
+		}
+		toAdd, ok := toAddV.([]string)
+		if !ok {
+			return nil, errors.New("bad toAdd type")
+		}
+		return slices.Concat(curr, toAdd), nil
+	}
+
+	var got []string
+	send := func(_ string, body interface{}) (interface{}, error) {
+		got = slices.Clone(body.([]string))
+		return got, nil
+	}
+
+	chC, err := testBatcher.registerBatchRequest("k", &BatchRequest{
+		DebugId:      "req-c",
+		ResourceName: "res",
+		Body:         []string{"c"},
+		CombineF:     combine,
+		SendF:        send,
+	})
+	if err != nil {
+		t.Fatalf("registerBatchRequest(c) failed: %v", err)
+	}
+
+	chA, err := testBatcher.registerBatchRequest("k", &BatchRequest{
+		DebugId:      "req-a",
+		ResourceName: "res",
+		Body:         []string{"a"},
+		CombineF:     combine,
+		SendF:        send,
+	})
+	if err != nil {
+		t.Fatalf("registerBatchRequest(a) failed: %v", err)
+	}
+
+	_, err = testBatcher.registerBatchRequest("k", &BatchRequest{
+		DebugId:      "req-b",
+		ResourceName: "res",
+		Body:         123, // wrong type triggers CombineF error
+		CombineF:     combine,
+		SendF:        send,
+	})
+	if err == nil || !strings.Contains(err.Error(), "bad toAdd type") {
+		t.Fatalf("expected combine error, got: %v", err)
+	}
+
+	if resp := <-chC; resp.err != nil {
+		t.Fatalf("subscriber c got unexpected error: %v", resp.err)
+	}
+	if resp := <-chA; resp.err != nil {
+		t.Fatalf("subscriber a got unexpected error: %v", resp.err)
+	}
+
+	want := []string{"a", "c"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("combined batch body after failed add = %v, want %v", got, want)
 	}
 }

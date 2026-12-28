@@ -319,8 +319,11 @@ func resourceIamMemberCreate(newUpdaterFunc NewResourceIamUpdaterFunc, enableBat
 			return nil
 		}
 		if enableBatching {
-			err = BatchRequestModifyIamPolicy(updater, modifyF, config,
-				fmt.Sprintf("Create IAM Members %s %+v for %s", memberBind.Role, memberBind.Members[0], updater.DescribeResource()), maxBackoffTimeout)
+			desc := fmt.Sprintf("Create IAM Members %s %+v for %s", memberBind.Role, memberBind.Members[0], updater.DescribeResource())
+			if k := conditionKeyFromCondition(memberBind.Condition); !k.Empty() {
+				desc = fmt.Sprintf("%s (condition %q)", desc, k.String())
+			}
+			err = BatchRequestModifyIamPolicy(updater, modifyF, config, desc, maxBackoffTimeout)
 		} else {
 			err = iamPolicyReadModifyWrite(updater, config, modifyF, maxBackoffTimeout)
 		}
@@ -438,8 +441,11 @@ func resourceIamMemberDelete(newUpdaterFunc NewResourceIamUpdaterFunc, enableBat
 			return nil
 		}
 		if enableBatching {
-			err = BatchRequestModifyIamPolicy(updater, modifyF, config,
-				fmt.Sprintf("Delete IAM Members %s %s for %q", memberBind.Role, memberBind.Members[0], updater.DescribeResource()), maxBackoffTimeout)
+			desc := fmt.Sprintf("Delete IAM Members %s %s for %q", memberBind.Role, memberBind.Members[0], updater.DescribeResource())
+			if k := conditionKeyFromCondition(memberBind.Condition); !k.Empty() {
+				desc = fmt.Sprintf("%s (condition %q)", desc, k.String())
+			}
+			err = BatchRequestModifyIamPolicy(updater, modifyF, config, desc, maxBackoffTimeout)
 		} else {
 			err = iamPolicyReadModifyWrite(updater, config, modifyF, maxBackoffTimeout)
 		}

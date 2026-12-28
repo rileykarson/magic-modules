@@ -181,8 +181,11 @@ func resourceIamBindingCreateUpdate(newUpdaterFunc NewResourceIamUpdaterFunc, en
 		}
 
 		if enableBatching {
-			err = BatchRequestModifyIamPolicy(updater, modifyF, config, fmt.Sprintf(
-				"Set IAM Binding for role %q on %q", binding.Role, updater.DescribeResource()), maxBackoffTimeout)
+			desc := fmt.Sprintf("Set IAM Binding for role %q on %q", binding.Role, updater.DescribeResource())
+			if k := conditionKeyFromCondition(binding.Condition); !k.Empty() {
+				desc = fmt.Sprintf("%s (condition %q)", desc, k.String())
+			}
+			err = BatchRequestModifyIamPolicy(updater, modifyF, config, desc, maxBackoffTimeout)
 		} else {
 			err = iamPolicyReadModifyWrite(updater, config, modifyF, maxBackoffTimeout)
 		}
@@ -387,8 +390,11 @@ func resourceIamBindingDelete(newUpdaterFunc NewResourceIamUpdaterFunc, enableBa
 		}
 
 		if enableBatching {
-			err = BatchRequestModifyIamPolicy(updater, modifyF, config, fmt.Sprintf(
-				"Delete IAM Binding for role %q on %q", binding.Role, updater.DescribeResource()), maxBackoffTimeout)
+			desc := fmt.Sprintf("Delete IAM Binding for role %q on %q", binding.Role, updater.DescribeResource())
+			if k := conditionKeyFromCondition(binding.Condition); !k.Empty() {
+				desc = fmt.Sprintf("%s (condition %q)", desc, k.String())
+			}
+			err = BatchRequestModifyIamPolicy(updater, modifyF, config, desc, maxBackoffTimeout)
 		} else {
 			err = iamPolicyReadModifyWrite(updater, config, modifyF, maxBackoffTimeout)
 		}

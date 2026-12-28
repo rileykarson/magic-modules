@@ -3,6 +3,7 @@ package resourcemanager
 import (
 	"fmt"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/hashicorp/terraform-provider-google/google/tpgresource"
@@ -115,7 +116,7 @@ func combineServiceUsageServicesBatches(srvsRaw interface{}, toAddRaw interface{
 		return nil, fmt.Errorf("Expected new request body type to be []string, got %v. This is a provider error.", toAdd)
 	}
 
-	return append(srvs, toAdd...), nil
+	return slices.Concat(srvs, toAdd), nil
 }
 
 func sendBatchFuncEnableServices(config *transport_tpg.Config, userAgent, billingProject string, timeout time.Duration) transport_tpg.BatcherSendFunc {

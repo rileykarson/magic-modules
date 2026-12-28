@@ -1342,6 +1342,19 @@ func TestIamListFromIamAuditConfigsMap(t *testing.T) {
 			t.Errorf("Unexpected value for listFromIamAuditConfigMap(%+v).\nActual: %s\nExpected: %s\n",
 				tc.input, DebugPrintAuditConfigs(got), DebugPrintAuditConfigs(tc.expect))
 		}
+		for i := 1; i < len(got); i++ {
+			if got[i-1].Service >= got[i].Service {
+				t.Errorf("listFromIamAuditConfigMap services not sorted: %q before %q", got[i-1].Service, got[i].Service)
+			}
+		}
+		for _, ac := range got {
+			for j := 1; j < len(ac.AuditLogConfigs); j++ {
+				if ac.AuditLogConfigs[j-1].LogType >= ac.AuditLogConfigs[j].LogType {
+					t.Errorf("listFromIamAuditConfigMap log types for %q not sorted: %q before %q",
+						ac.Service, ac.AuditLogConfigs[j-1].LogType, ac.AuditLogConfigs[j].LogType)
+				}
+			}
+		}
 	}
 }
 

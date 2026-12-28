@@ -40,6 +40,8 @@ type (
 		Body interface{}
 
 		// CombineF function determines how to combine bodies from two batches.
+		// CombineF is called in DebugId order as requests are added to a batch
+		// and should not mutate its input arguments.
 		CombineF BatcherCombineFunc
 
 		// SendF function determines how to actually send a batched request to a
@@ -49,7 +51,8 @@ type (
 		SendF BatcherSendFunc
 
 		// ID for debugging request. This should be specific to a single request
-		// (i.e. per Terraform resource)
+		// (i.e. per Terraform resource) and is used to deterministically order
+		// batched requests before combining and retrying.
 		DebugId string
 	}
 
@@ -302,20 +305,42 @@ func (batch *startedBatch) addRequest(newRequest *BatchRequest) (<-chan batchRes
 	if batch.CombineF == nil {
 		return nil, fmt.Errorf("Provider Error: unable to add request %q to batch %q with no CombineF", newRequest.DebugId, batch.batchKey)
 	}
-	newBody, err := batch.CombineF(batch.Body, newRequest.Body)
-	if err != nil {
-		return nil, fmt.Errorf("Provider Error: Unable to combine request %q data into existing batch %q: %v", newRequest.DebugId, batch.batchKey, err)
-	}
-	batch.Body = newBody
-
-	log.Printf("[DEBUG] Added batch request %q to batch. New batch body: %v", newRequest.DebugId, batch.Body)
 
 	respCh := make(chan batchResponse, 1)
 	sub := batchSubscriber{
 		singleRequest: newRequest,
 		respCh:        respCh,
 	}
-	batch.subscribers = append(batch.subscribers, sub)
+
+	// Keep subscribers sorted by DebugId (preserving arrival order on ties) so
+	// combined payloads and single-request retries are deterministic regardless
+	// of goroutine scheduling.
+	insertIdx := len(batch.subscribers)
+	for i, existing := range batch.subscribers {
+		if newRequest.DebugId < existing.singleRequest.DebugId {
+			insertIdx = i
+			break
+		}
+	}
+
+	nextSubscribers := make([]batchSubscriber, 0, len(batch.subscribers)+1)
+	nextSubscribers = append(nextSubscribers, batch.subscribers[:insertIdx]...)
+	nextSubscribers = append(nextSubscribers, sub)
+	nextSubscribers = append(nextSubscribers, batch.subscribers[insertIdx:]...)
+
+	newBody := nextSubscribers[0].singleRequest.Body
+	for _, s := range nextSubscribers[1:] {
+		var err error
+		newBody, err = batch.CombineF(newBody, s.singleRequest.Body)
+		if err != nil {
+			return nil, fmt.Errorf("Provider Error: Unable to combine request %q data into existing batch %q: %v", newRequest.DebugId, batch.batchKey, err)
+		}
+	}
+
+	batch.Body = newBody
+	batch.subscribers = nextSubscribers
+
+	log.Printf("[DEBUG] Added batch request %q to batch. New batch body: %v", newRequest.DebugId, batch.Body)
 	return respCh, nil
 }
 

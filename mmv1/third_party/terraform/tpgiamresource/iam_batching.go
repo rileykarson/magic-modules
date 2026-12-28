@@ -2,6 +2,7 @@ package tpgiamresource
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	transport_tpg "github.com/hashicorp/terraform-provider-google/google/transport"
@@ -38,7 +39,7 @@ func combineBatchIamPolicyModifiers(currV interface{}, toAddV interface{}) (inte
 		return nil, fmt.Errorf("provider error in batch combiner: expected data to be type []iamPolicyModifyFunc, got %v with type %T", currV, currV)
 	}
 
-	return append(currModifiers, newModifiers...), nil
+	return slices.Concat(currModifiers, newModifiers), nil
 }
 
 func sendBatchModifyIamPolicy(updater ResourceIamUpdater, config *transport_tpg.Config, timeout ...time.Duration) transport_tpg.BatcherSendFunc {
