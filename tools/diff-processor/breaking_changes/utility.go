@@ -20,6 +20,10 @@ func getValueType(valueType schema.ValueType) string {
 		return "TypeMap"
 	case schema.TypeSet:
 		return "TypeSet"
+	case schema.TypeBoolWithPresence:
+		return "TypeBoolWithPresence"
+	case schema.TypeIntWithPresence:
+		return "TypeIntWithPresence"
 	}
 	return "TypeUndefined"
 }

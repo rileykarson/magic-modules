@@ -15,7 +15,7 @@ const (
 )
 
 func isBoolField(field *schema.Schema) bool {
-	return field != nil && field.Type == schema.TypeBool
+	return field != nil && (field.Type == schema.TypeBool || field.Type == schema.TypeBoolWithPresence)
 }
 
 func initialSetStatus(field *schema.Schema) TransitionResult {

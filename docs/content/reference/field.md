@@ -247,6 +247,34 @@ Example:
 send_empty_value: true
 ```
 
+### `with_presence`
+Supported on `Boolean` and `Integer` properties. If true, generates the
+presence-tracked SDKv2 schema type (`schema.TypeBoolWithPresence` or
+`schema.TypeIntWithPresence`) so Terraform and the provider distinguish an
+unset (`null`) attribute from an explicitly configured zero value (`false` or
+`0`).
+
+When enabled, the generated expander sends explicit `false`/`0` values in API
+requests while omitting unset fields, and the generated flattener returns
+`schema.BoolWithPresence` / `schema.IntWithPresence`. This is useful for
+optional or `default_from_api: true` boolean and integer fields where `false`
+or `0` has distinct semantics from omitting the field (for example, overriding
+an API-side default of `true` or a non-zero TTL) without writing a
+`GetRawConfigAt` custom expander.
+
+Cannot be combined with `required: true`, `default_value`, `send_empty_value`,
+primitive `Array` `item_type` / `Map` `value_type`, or resource identity
+fields.
+
+Example:
+
+```yaml
+- name: 'defaultTtl'
+  type: Integer
+  default_from_api: true
+  with_presence: true
+```
+
 ### `conflicts`
 Specifies a list of fields (excluding the current field) that cannot be
 specified at the same time as the current field. Must be set separately on

@@ -1307,3 +1307,52 @@ func TestRetry_VcrReplaying(t *testing.T) {
 		t.Fatalf("Expected tpgresource.Retry to poll at 1ms in REPLAYING mode, took %v", elapsed)
 	}
 }
+
+func TestIsEmptyValue_WithPresence(t *testing.T) {
+	absentBool := schema.BoolWithPresence{}
+	falseBool := schema.NewBoolWithPresence(false)
+	trueBool := schema.NewBoolWithPresence(true)
+	var nilBoolPtr *schema.BoolWithPresence
+
+	absentInt := schema.IntWithPresence{}
+	zeroInt := schema.NewIntWithPresence(0)
+	nonZeroInt := schema.NewIntWithPresence(42)
+	var nilIntPtr *schema.IntWithPresence
+
+	rawFalse := false
+	rawZero := 0
+
+	cases := []struct {
+		name string
+		val  interface{}
+		want bool
+	}{
+		{name: "absent BoolWithPresence", val: absentBool, want: true},
+		{name: "present false BoolWithPresence", val: falseBool, want: false},
+		{name: "present true BoolWithPresence", val: trueBool, want: false},
+		{name: "nil *BoolWithPresence", val: nilBoolPtr, want: true},
+		{name: "absent *BoolWithPresence", val: &absentBool, want: true},
+		{name: "present false *BoolWithPresence", val: &falseBool, want: false},
+		{name: "present true *BoolWithPresence", val: &trueBool, want: false},
+		{name: "absent IntWithPresence", val: absentInt, want: true},
+		{name: "present zero IntWithPresence", val: zeroInt, want: false},
+		{name: "present non-zero IntWithPresence", val: nonZeroInt, want: false},
+		{name: "nil *IntWithPresence", val: nilIntPtr, want: true},
+		{name: "absent *IntWithPresence", val: &absentInt, want: true},
+		{name: "present zero *IntWithPresence", val: &zeroInt, want: false},
+		{name: "present non-zero *IntWithPresence", val: &nonZeroInt, want: false},
+		{name: "plain false remains empty", val: false, want: true},
+		{name: "plain zero remains empty", val: 0, want: true},
+		{name: "non-nil *bool(false) is non-empty", val: &rawFalse, want: false},
+		{name: "non-nil *int(0) is non-empty", val: &rawZero, want: false},
+		{name: "untyped nil is empty", val: nil, want: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tpgresource.IsEmptyValue(reflect.ValueOf(tc.val)); got != tc.want {
+				t.Errorf("IsEmptyValue(%#v) = %v, want %v", tc.val, got, tc.want)
+			}
+		})
+	}
+}

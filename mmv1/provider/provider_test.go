@@ -1038,3 +1038,156 @@ func TestGenerateResourceWithCustomPropertyPrefix(t *testing.T) {
 		)
 	})
 }
+
+func TestGenerateResourceWithPresence(t *testing.T) {
+	fsys := templateRootFS(t)
+
+	makeProps := func() []*api.Type {
+		return []*api.Type{
+			{
+				Name:        "name",
+				Type:        "String",
+				Required:    true,
+				Description: "Resource name.",
+			},
+			{
+				Name:           "topFlag",
+				Type:           "Boolean",
+				DefaultFromApi: true,
+				WithPresence:   true,
+				Description:    "Top-level presence boolean.",
+			},
+			{
+				Name:           "topTtl",
+				Type:           "Integer",
+				DefaultFromApi: true,
+				WithPresence:   true,
+				Description:    "Top-level presence integer.",
+			},
+			{
+				Name:        "plainFlag",
+				Type:        "Boolean",
+				Description: "Regular boolean.",
+			},
+			{
+				Name:        "config",
+				Type:        "NestedObject",
+				Description: "Nested config.",
+				Properties: []*api.Type{
+					{
+						Name:           "nestedFlag",
+						Type:           "Boolean",
+						DefaultFromApi: true,
+						WithPresence:   true,
+						Description:    "Nested presence boolean.",
+					},
+					{
+						Name:           "nestedTtl",
+						Type:           "Integer",
+						DefaultFromApi: true,
+						WithPresence:   true,
+						Description:    "Nested presence integer.",
+					},
+					{
+						Name:        "plainCount",
+						Type:        "Integer",
+						Description: "Regular integer.",
+					},
+				},
+			},
+		}
+	}
+
+	t.Run("terraform_resource", func(t *testing.T) {
+		res := &api.Resource{
+			Name:        "PresenceDemo",
+			Description: "Presence demo resource.",
+			BaseUrl:     "projects/{{project}}/locations/{{location}}/presenceDemos",
+			SelfLink:    "projects/{{project}}/locations/{{location}}/presenceDemos/{{name}}",
+			IdFormat:    "projects/{{project}}/locations/{{location}}/presenceDemos/{{name}}",
+			Properties:  makeProps(),
+		}
+		p := makeCustomPrefixProduct("terraform-codegen", res)
+		if errs := res.Validate(); len(errs) > 0 {
+			t.Fatalf("res.Validate() unexpected errors: %v", errs)
+		}
+
+		outFile := filepath.Join(t.TempDir(), "resource_compute_presence_demo.go")
+		providerObj := NewTerraform(p, "ga", time.Now(), fsys)
+		providerObj.GenerateResourceFile(*res, outFile)
+
+		srcBytes, err := os.ReadFile(outFile)
+		if err != nil {
+			t.Fatalf("reading generated file: %v", err)
+		}
+		src := string(srcBytes)
+
+		fset := token.NewFileSet()
+		if _, err := parser.ParseFile(fset, outFile, srcBytes, 0); err != nil {
+			t.Fatalf("generated file is not valid Go: %v\n%s", err, src)
+		}
+
+		for _, want := range []string{
+			"schema.TypeBoolWithPresence,",
+			"schema.TypeIntWithPresence,",
+			"schema.TypeBool,",
+			"schema.TypeInt,",
+			"case schema.BoolWithPresence:",
+			"return bv.Ptr(), nil",
+			"case schema.IntWithPresence:",
+			"return iv.Ptr(), nil",
+			"return schema.BoolWithPresence{}",
+			"return schema.NewBoolWithPresence(bv)",
+			"return schema.IntWithPresence{}",
+			"return schema.NewIntWithPresence(int(iv))",
+		} {
+			if !strings.Contains(src, want) {
+				t.Errorf("generated terraform resource missing %q", want)
+			}
+		}
+	})
+
+	t.Run("tgc_next_tfplan2cai_resource_converter", func(t *testing.T) {
+		res := &api.Resource{
+			Name:        "PresenceDemo",
+			Description: "Presence demo resource.",
+			BaseUrl:     "projects/{{project}}/locations/{{location}}/presenceDemos",
+			SelfLink:    "projects/{{project}}/locations/{{location}}/presenceDemos/{{name}}",
+			IdFormat:    "projects/{{project}}/locations/{{location}}/presenceDemos/{{name}}",
+			Properties:  makeProps(),
+		}
+		res.IncludeInTGCNext = true
+		makeCustomPrefixProduct("terraformgoogleconversionnext-codegen", res)
+
+		outFile := filepath.Join(t.TempDir(), "compute_presence_demo_tfplan2cai.go")
+		NewTemplateData("", "ga", fsys).GenerateTGCResourceFile(
+			"templates/tgc_next/tfplan2cai/resource_converter.go.tmpl",
+			outFile,
+			*res,
+		)
+
+		srcBytes, err := os.ReadFile(outFile)
+		if err != nil {
+			t.Fatalf("reading generated TGC file: %v", err)
+		}
+		src := string(srcBytes)
+
+		fset := token.NewFileSet()
+		if _, err := parser.ParseFile(fset, outFile, srcBytes, 0); err != nil {
+			t.Fatalf("generated TGC file is not valid Go: %v\n%s", err, src)
+		}
+
+		for _, want := range []string{
+			"case schema.BoolWithPresence:",
+			"return bv.Ptr(), nil",
+			"case schema.IntWithPresence:",
+			"return iv.Ptr(), nil",
+			`val := reflect.ValueOf(transformedNestedFlag); val.IsValid() && !tpgresource.IsEmptyValue(val)`,
+			`val := reflect.ValueOf(transformedNestedTtl); val.IsValid() && !tpgresource.IsEmptyValue(val)`,
+		} {
+			if !strings.Contains(src, want) {
+				t.Errorf("generated TGC converter missing %q", want)
+			}
+		}
+	})
+}

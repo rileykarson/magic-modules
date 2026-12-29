@@ -183,6 +183,12 @@ type Type struct {
 	// SetDefault can clear it if the field sits under an output-only ancestor.
 	autoSendEmptyValue bool `yaml:"-"`
 
+	// If true, generates a presence-tracked SDKv2 schema type
+	// (schema.TypeBoolWithPresence or schema.TypeIntWithPresence) so absent
+	// (unset/null) values are distinct from explicit zero values (false or 0).
+	// Only supported on Boolean and Integer properties.
+	WithPresence bool `yaml:"with_presence,omitempty"`
+
 	// [Optional] If true, empty nested objects are sent to / read from the
 	// API instead of flattened to null.
 	// The difference between this and send_empty_value is that send_empty_value
@@ -654,6 +660,36 @@ func (t *Type) Validate(rName string) (es []error) {
 
 	if !t.isExcluded() && t.SendEmptyValue && t.Output && !slices.Contains(sendEmptyValueOutputAllowlist, t.allowlistKey(rName, fullFieldPath)) {
 		es = append(es, fmt.Errorf("property %s cannot set both send_empty_value and output in resource %s", fullFieldPath, rName))
+	}
+
+	if t.WithPresence {
+		if !t.IsA("Boolean") && !t.IsA("Integer") {
+			es = append(es, fmt.Errorf("property %s with_presence can only be set on Boolean or Integer fields (got %s) in resource %s", fullFieldPath, t.Type, rName))
+		}
+		if t.Required {
+			es = append(es, fmt.Errorf("property %s cannot set both with_presence and required in resource %s", fullFieldPath, rName))
+		}
+		if t.DefaultValue != nil {
+			es = append(es, fmt.Errorf("property %s cannot set both with_presence and default_value in resource %s", fullFieldPath, rName))
+		}
+		if t.SendEmptyValue {
+			es = append(es, fmt.Errorf("property %s cannot set both with_presence and send_empty_value in resource %s", fullFieldPath, rName))
+		}
+		if kind := t.containerElementKind(); kind != "" {
+			es = append(es, fmt.Errorf("property %s cannot set with_presence on %s in resource %s", fullFieldPath, kind, rName))
+		}
+		if t.ParentMetadata == nil && t.ResourceMetadata != nil {
+			isIdentity := slices.Contains(t.ResourceMetadata.Identity, t.Name) ||
+				slices.Contains(t.ResourceMetadata.CustomCode.CustomIdentity, t.Name)
+			if !isIdentity && !t.ResourceMetadata.Exclude && !t.ResourceMetadata.ExcludeIdentityGeneration && (len(t.ResourceMetadata.ImportFormat) > 0 || t.ResourceMetadata.BaseUrl != "") {
+				isIdentity = slices.ContainsFunc(t.ResourceMetadata.IdentityProperties(), func(p *Type) bool {
+					return p.Name == t.Name
+				})
+			}
+			if isIdentity {
+				es = append(es, fmt.Errorf("property %s cannot set with_presence on an identity field in resource %s", fullFieldPath, rName))
+			}
+		}
 	}
 
 	if t.DefaultFromApi && t.Required {
@@ -1439,6 +1475,18 @@ func (t Type) ItemTypeClass() string {
 	return t.ItemType.Type
 }
 
+func (t Type) SchemaType() string {
+	if t.WithPresence {
+		switch t.Type {
+		case "Boolean":
+			return "schema.TypeBoolWithPresence"
+		case "Integer":
+			return "schema.TypeIntWithPresence"
+		}
+	}
+	return t.TFType(t.Type)
+}
+
 func (t Type) TFType(s string) string {
 	switch s {
 	case "Boolean":
@@ -2069,6 +2117,10 @@ func (t Type) IsJsonField() bool {
 
 // Checks if the empty value should be set in CAI assets during tfplan2cai conversion
 func (t Type) TGCSendEmptyValue() bool {
+	if t.WithPresence {
+		return false
+	}
+
 	if t.IncludeEmptyValueInCai {
 		return true
 	}

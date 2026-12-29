@@ -44,6 +44,9 @@ func FieldChangingTypeMessages(resource, field string, fieldDiff diff.FieldDiff,
 	}
 	tmpl := "Field `%s` changed from %s to %s on `%s`"
 	if fieldDiff.Old.Type != fieldDiff.New.Type {
+		if isBackwardsCompatiblePresenceTypeChange(fieldDiff.Old, fieldDiff.New) {
+			return nil
+		}
 		oldType := getValueType(fieldDiff.Old.Type)
 		newType := getValueType(fieldDiff.New.Type)
 		return []string{fmt.Sprintf(tmpl, field, oldType, newType, resource)}
@@ -58,6 +61,24 @@ func FieldChangingTypeMessages(resource, field string, fieldDiff diff.FieldDiff,
 	}
 
 	return nil
+}
+
+// isBackwardsCompatiblePresenceTypeChange reports whether a schema type change
+// upgrades a legacy primitive (TypeBool/TypeInt) to its presence-aware
+// counterpart (TypeBoolWithPresence/TypeIntWithPresence) on an
+// Optional+Computed field with no schema Default/DefaultFunc. In that
+// configuration, existing configs omitting the field retain prior state
+// (including legacy false/0 values) without a plan diff on upgrade.
+func isBackwardsCompatiblePresenceTypeChange(oldField, newField *schema.Schema) bool {
+	isPresenceUpgrade := (oldField.Type == schema.TypeBool && newField.Type == schema.TypeBoolWithPresence) ||
+		(oldField.Type == schema.TypeInt && newField.Type == schema.TypeIntWithPresence)
+	if !isPresenceUpgrade {
+		return false
+	}
+	return oldField.Optional && oldField.Computed && !oldField.Required &&
+		newField.Optional && newField.Computed && !newField.Required &&
+		oldField.Default == nil && oldField.DefaultFunc == nil &&
+		newField.Default == nil && newField.DefaultFunc == nil
 }
 
 var FieldBecomingRequired = FieldDiffRule{

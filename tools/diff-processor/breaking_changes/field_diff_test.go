@@ -402,6 +402,351 @@ var FieldChangingTypeTestCases = []fieldTestCase{
 		},
 		expectedViolation: true,
 	},
+	{
+		name: "control - TypeBoolWithPresence unchanged",
+		oldField: &schema.Schema{
+			Type:     schema.TypeBoolWithPresence,
+			Optional: true,
+			Computed: true,
+		},
+		newField: &schema.Schema{
+			Type:     schema.TypeBoolWithPresence,
+			Optional: true,
+			Computed: true,
+		},
+		expectedViolation: false,
+	},
+	{
+		name: "control - TypeIntWithPresence unchanged",
+		oldField: &schema.Schema{
+			Type:     schema.TypeIntWithPresence,
+			Optional: true,
+			Computed: true,
+		},
+		newField: &schema.Schema{
+			Type:     schema.TypeIntWithPresence,
+			Optional: true,
+			Computed: true,
+		},
+		expectedViolation: false,
+	},
+	{
+		name: "TypeBool -> TypeBoolWithPresence on Optional+Computed without default is not breaking",
+		oldField: &schema.Schema{
+			Type:     schema.TypeBool,
+			Optional: true,
+			Computed: true,
+		},
+		newField: &schema.Schema{
+			Type:     schema.TypeBoolWithPresence,
+			Optional: true,
+			Computed: true,
+		},
+		expectedViolation: false,
+	},
+	{
+		name: "TypeBool -> TypeBoolWithPresence on Optional-only is breaking",
+		oldField: &schema.Schema{
+			Type:     schema.TypeBool,
+			Optional: true,
+		},
+		newField: &schema.Schema{
+			Type:     schema.TypeBoolWithPresence,
+			Optional: true,
+		},
+		expectedViolation: true,
+		messageRegex:      "Field `field` changed from TypeBool to TypeBoolWithPresence on `resource`",
+	},
+	{
+		name: "TypeBool -> TypeBoolWithPresence from Optional-only to Optional+Computed is breaking",
+		oldField: &schema.Schema{
+			Type:     schema.TypeBool,
+			Optional: true,
+		},
+		newField: &schema.Schema{
+			Type:     schema.TypeBoolWithPresence,
+			Optional: true,
+			Computed: true,
+		},
+		expectedViolation: true,
+		messageRegex:      "Field `field` changed from TypeBool to TypeBoolWithPresence on `resource`",
+	},
+	{
+		name: "TypeBool -> TypeBoolWithPresence from Optional+Computed to Optional-only is breaking",
+		oldField: &schema.Schema{
+			Type:     schema.TypeBool,
+			Optional: true,
+			Computed: true,
+		},
+		newField: &schema.Schema{
+			Type:     schema.TypeBoolWithPresence,
+			Optional: true,
+		},
+		expectedViolation: true,
+		messageRegex:      "Field `field` changed from TypeBool to TypeBoolWithPresence on `resource`",
+	},
+	{
+		name: "TypeBool -> TypeBoolWithPresence on Computed-only is breaking",
+		oldField: &schema.Schema{
+			Type:     schema.TypeBool,
+			Computed: true,
+		},
+		newField: &schema.Schema{
+			Type:     schema.TypeBoolWithPresence,
+			Computed: true,
+		},
+		expectedViolation: true,
+		messageRegex:      "Field `field` changed from TypeBool to TypeBoolWithPresence on `resource`",
+	},
+	{
+		name: "TypeBool -> TypeBoolWithPresence with Old.Default != nil is breaking",
+		oldField: &schema.Schema{
+			Type:     schema.TypeBool,
+			Optional: true,
+			Computed: true,
+			Default:  false,
+		},
+		newField: &schema.Schema{
+			Type:     schema.TypeBoolWithPresence,
+			Optional: true,
+			Computed: true,
+		},
+		expectedViolation: true,
+		messageRegex:      "Field `field` changed from TypeBool to TypeBoolWithPresence on `resource`",
+	},
+	{
+		name: "TypeBool -> TypeBoolWithPresence with New.Default != nil is breaking",
+		oldField: &schema.Schema{
+			Type:     schema.TypeBool,
+			Optional: true,
+			Computed: true,
+		},
+		newField: &schema.Schema{
+			Type:     schema.TypeBoolWithPresence,
+			Optional: true,
+			Computed: true,
+			Default:  false,
+		},
+		expectedViolation: true,
+		messageRegex:      "Field `field` changed from TypeBool to TypeBoolWithPresence on `resource`",
+	},
+	{
+		name: "TypeBool -> TypeBoolWithPresence with Old.DefaultFunc != nil is breaking",
+		oldField: &schema.Schema{
+			Type:     schema.TypeBool,
+			Optional: true,
+			Computed: true,
+			DefaultFunc: func() (interface{}, error) {
+				return false, nil
+			},
+		},
+		newField: &schema.Schema{
+			Type:     schema.TypeBoolWithPresence,
+			Optional: true,
+			Computed: true,
+		},
+		expectedViolation: true,
+		messageRegex:      "Field `field` changed from TypeBool to TypeBoolWithPresence on `resource`",
+	},
+	{
+		name: "TypeBool -> TypeBoolWithPresence with New.DefaultFunc != nil is breaking",
+		oldField: &schema.Schema{
+			Type:     schema.TypeBool,
+			Optional: true,
+			Computed: true,
+		},
+		newField: &schema.Schema{
+			Type:     schema.TypeBoolWithPresence,
+			Optional: true,
+			Computed: true,
+			DefaultFunc: func() (interface{}, error) {
+				return false, nil
+			},
+		},
+		expectedViolation: true,
+		messageRegex:      "Field `field` changed from TypeBool to TypeBoolWithPresence on `resource`",
+	},
+	{
+		name: "TypeInt -> TypeIntWithPresence on Optional+Computed without default is not breaking",
+		oldField: &schema.Schema{
+			Type:     schema.TypeInt,
+			Optional: true,
+			Computed: true,
+		},
+		newField: &schema.Schema{
+			Type:     schema.TypeIntWithPresence,
+			Optional: true,
+			Computed: true,
+		},
+		expectedViolation: false,
+	},
+	{
+		name: "TypeInt -> TypeIntWithPresence on Optional-only is breaking",
+		oldField: &schema.Schema{
+			Type:     schema.TypeInt,
+			Optional: true,
+		},
+		newField: &schema.Schema{
+			Type:     schema.TypeIntWithPresence,
+			Optional: true,
+		},
+		expectedViolation: true,
+		messageRegex:      "Field `field` changed from TypeInt to TypeIntWithPresence on `resource`",
+	},
+	{
+		name: "TypeInt -> TypeIntWithPresence from Optional-only to Optional+Computed is breaking",
+		oldField: &schema.Schema{
+			Type:     schema.TypeInt,
+			Optional: true,
+		},
+		newField: &schema.Schema{
+			Type:     schema.TypeIntWithPresence,
+			Optional: true,
+			Computed: true,
+		},
+		expectedViolation: true,
+		messageRegex:      "Field `field` changed from TypeInt to TypeIntWithPresence on `resource`",
+	},
+	{
+		name: "TypeInt -> TypeIntWithPresence on Computed-only is breaking",
+		oldField: &schema.Schema{
+			Type:     schema.TypeInt,
+			Computed: true,
+		},
+		newField: &schema.Schema{
+			Type:     schema.TypeIntWithPresence,
+			Computed: true,
+		},
+		expectedViolation: true,
+		messageRegex:      "Field `field` changed from TypeInt to TypeIntWithPresence on `resource`",
+	},
+	{
+		name: "TypeInt -> TypeIntWithPresence with Old.Default != nil is breaking",
+		oldField: &schema.Schema{
+			Type:     schema.TypeInt,
+			Optional: true,
+			Computed: true,
+			Default:  0,
+		},
+		newField: &schema.Schema{
+			Type:     schema.TypeIntWithPresence,
+			Optional: true,
+			Computed: true,
+		},
+		expectedViolation: true,
+		messageRegex:      "Field `field` changed from TypeInt to TypeIntWithPresence on `resource`",
+	},
+	{
+		name: "TypeInt -> TypeIntWithPresence with New.Default != nil is breaking",
+		oldField: &schema.Schema{
+			Type:     schema.TypeInt,
+			Optional: true,
+			Computed: true,
+		},
+		newField: &schema.Schema{
+			Type:     schema.TypeIntWithPresence,
+			Optional: true,
+			Computed: true,
+			Default:  0,
+		},
+		expectedViolation: true,
+		messageRegex:      "Field `field` changed from TypeInt to TypeIntWithPresence on `resource`",
+	},
+	{
+		name: "TypeInt -> TypeIntWithPresence with Old.DefaultFunc != nil is breaking",
+		oldField: &schema.Schema{
+			Type:     schema.TypeInt,
+			Optional: true,
+			Computed: true,
+			DefaultFunc: func() (interface{}, error) {
+				return 0, nil
+			},
+		},
+		newField: &schema.Schema{
+			Type:     schema.TypeIntWithPresence,
+			Optional: true,
+			Computed: true,
+		},
+		expectedViolation: true,
+		messageRegex:      "Field `field` changed from TypeInt to TypeIntWithPresence on `resource`",
+	},
+	{
+		name: "reverse TypeBoolWithPresence -> TypeBool is breaking",
+		oldField: &schema.Schema{
+			Type:     schema.TypeBoolWithPresence,
+			Optional: true,
+			Computed: true,
+		},
+		newField: &schema.Schema{
+			Type:     schema.TypeBool,
+			Optional: true,
+			Computed: true,
+		},
+		expectedViolation: true,
+		messageRegex:      "Field `field` changed from TypeBoolWithPresence to TypeBool on `resource`",
+	},
+	{
+		name: "reverse TypeIntWithPresence -> TypeInt is breaking",
+		oldField: &schema.Schema{
+			Type:     schema.TypeIntWithPresence,
+			Optional: true,
+			Computed: true,
+		},
+		newField: &schema.Schema{
+			Type:     schema.TypeInt,
+			Optional: true,
+			Computed: true,
+		},
+		expectedViolation: true,
+		messageRegex:      "Field `field` changed from TypeIntWithPresence to TypeInt on `resource`",
+	},
+	{
+		name: "cross-type TypeBool -> TypeIntWithPresence is breaking",
+		oldField: &schema.Schema{
+			Type:     schema.TypeBool,
+			Optional: true,
+			Computed: true,
+		},
+		newField: &schema.Schema{
+			Type:     schema.TypeIntWithPresence,
+			Optional: true,
+			Computed: true,
+		},
+		expectedViolation: true,
+		messageRegex:      "Field `field` changed from TypeBool to TypeIntWithPresence on `resource`",
+	},
+	{
+		name: "cross-type TypeInt -> TypeBoolWithPresence is breaking",
+		oldField: &schema.Schema{
+			Type:     schema.TypeInt,
+			Optional: true,
+			Computed: true,
+		},
+		newField: &schema.Schema{
+			Type:     schema.TypeBoolWithPresence,
+			Optional: true,
+			Computed: true,
+		},
+		expectedViolation: true,
+		messageRegex:      "Field `field` changed from TypeInt to TypeBoolWithPresence on `resource`",
+	},
+	{
+		name: "sub-element TypeBool -> TypeBoolWithPresence is breaking",
+		oldField: &schema.Schema{
+			Type:     schema.TypeList,
+			Optional: true,
+			Computed: true,
+			Elem:     &schema.Schema{Type: schema.TypeBool},
+		},
+		newField: &schema.Schema{
+			Type:     schema.TypeList,
+			Optional: true,
+			Computed: true,
+			Elem:     &schema.Schema{Type: schema.TypeBoolWithPresence},
+		},
+		expectedViolation: true,
+		messageRegex:      "Field `field` changed from TypeList.TypeBool to TypeList.TypeBoolWithPresence on `resource`",
+	},
 }
 
 func TestFieldDefaultModification(t *testing.T) {

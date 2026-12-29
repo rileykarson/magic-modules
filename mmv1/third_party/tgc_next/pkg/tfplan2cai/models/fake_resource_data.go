@@ -167,7 +167,7 @@ func addrToSchema(addr []string, schemaMap map[string]*schema.Schema) []*schema.
 		}
 
 		switch t := current.Type; t {
-		case schema.TypeBool, schema.TypeInt, schema.TypeFloat, schema.TypeString:
+		case schema.TypeBool, schema.TypeInt, schema.TypeFloat, schema.TypeString, schema.TypeBoolWithPresence, schema.TypeIntWithPresence:
 			if len(addr) > 0 {
 				return nil
 			}
@@ -287,6 +287,56 @@ func attributes(value interface{}, address []string, state map[string]string, sc
 	}
 	sch := schemaArr[len(schemaArr)-1]
 	addr := strings.Join(address, ".")
+	if sch.Type == schema.TypeIntWithPresence {
+		if value == nil {
+			return
+		}
+		switch v := value.(type) {
+		case schema.IntWithPresence:
+			if v.IsPresent() {
+				state[addr] = strconv.Itoa(v.Value())
+			}
+		case *schema.IntWithPresence:
+			if v != nil && v.IsPresent() {
+				state[addr] = strconv.Itoa(v.Value())
+			}
+		case *int:
+			if v != nil {
+				state[addr] = strconv.Itoa(*v)
+			}
+		case int:
+			state[addr] = strconv.Itoa(v)
+		case int64:
+			state[addr] = strconv.FormatInt(v, 10)
+		case float64:
+			state[addr] = strconv.Itoa(int(v))
+		case float32:
+			state[addr] = strconv.Itoa(int(v))
+		}
+		return
+	}
+	if sch.Type == schema.TypeBoolWithPresence {
+		if value == nil {
+			return
+		}
+		switch v := value.(type) {
+		case schema.BoolWithPresence:
+			if v.IsPresent() {
+				state[addr] = strconv.FormatBool(v.Value())
+			}
+		case *schema.BoolWithPresence:
+			if v != nil && v.IsPresent() {
+				state[addr] = strconv.FormatBool(v.Value())
+			}
+		case *bool:
+			if v != nil {
+				state[addr] = strconv.FormatBool(*v)
+			}
+		case bool:
+			state[addr] = strconv.FormatBool(v)
+		}
+		return
+	}
 	// int is special case, can't use handle it in main switch because number will be always parsed from JSON as float
 	// need to identify it by schema.TypeInt and convert to int from int or float
 	if sch.Type == schema.TypeInt && value != nil {

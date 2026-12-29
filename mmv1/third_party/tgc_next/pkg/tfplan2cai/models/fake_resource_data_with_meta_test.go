@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	provider "github.com/GoogleCloudPlatform/terraform-google-conversion/v7/pkg/provider"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -290,4 +291,73 @@ func TestFakeResourceDataWithMeta_getOknsetTypeObject(t *testing.T) {
 		"source":                          "",
 	}, res)
 	assert.False(t, ok)
+}
+
+func TestFakeResourceDataWithMeta_withPresence(t *testing.T) {
+	testSchema := map[string]*schema.Schema{
+		"flag_absent": {Type: schema.TypeBoolWithPresence, Optional: true, Computed: true},
+		"flag_false":  {Type: schema.TypeBoolWithPresence, Optional: true, Computed: true},
+		"flag_true":   {Type: schema.TypeBoolWithPresence, Optional: true, Computed: true},
+		"num_absent":  {Type: schema.TypeIntWithPresence, Optional: true, Computed: true},
+		"num_zero":    {Type: schema.TypeIntWithPresence, Optional: true, Computed: true},
+		"num_val":     {Type: schema.TypeIntWithPresence, Optional: true, Computed: true},
+		"nested": {
+			Type:     schema.TypeList,
+			Optional: true,
+			MaxItems: 1,
+			Elem: &schema.Resource{
+				Schema: map[string]*schema.Schema{
+					"enabled": {Type: schema.TypeBoolWithPresence, Optional: true, Computed: true},
+					"ttl":     {Type: schema.TypeIntWithPresence, Optional: true, Computed: true},
+				},
+			},
+		},
+	}
+
+	d := NewFakeResourceDataWithMeta("test_resource", testSchema, map[string]interface{}{
+		"flag_absent": nil,
+		"flag_false":  false,
+		"flag_true":   schema.NewBoolWithPresence(true),
+		"num_absent":  nil,
+		"num_zero":    float64(0),
+		"num_val":     schema.NewIntWithPresence(42),
+		"nested": []interface{}{
+			map[string]interface{}{
+				"enabled": nil,
+				"ttl":     float64(0),
+			},
+		},
+	}, false, "test_resource.example")
+
+	v, ok := d.GetOk("flag_absent")
+	assert.False(t, ok)
+	assert.Equal(t, schema.BoolWithPresence{}, v)
+
+	v, ok = d.GetOk("flag_false")
+	assert.True(t, ok)
+	assert.Equal(t, schema.NewBoolWithPresence(false), v)
+
+	v, ok = d.GetOk("flag_true")
+	assert.True(t, ok)
+	assert.Equal(t, schema.NewBoolWithPresence(true), v)
+
+	v, ok = d.GetOk("num_absent")
+	assert.False(t, ok)
+	assert.Equal(t, schema.IntWithPresence{}, v)
+
+	v, ok = d.GetOk("num_zero")
+	assert.True(t, ok)
+	assert.Equal(t, schema.NewIntWithPresence(0), v)
+
+	v, ok = d.GetOk("num_val")
+	assert.True(t, ok)
+	assert.Equal(t, schema.NewIntWithPresence(42), v)
+
+	v, ok = d.GetOk("nested.0.enabled")
+	assert.False(t, ok)
+	assert.Equal(t, schema.BoolWithPresence{}, v)
+
+	v, ok = d.GetOk("nested.0.ttl")
+	assert.True(t, ok)
+	assert.Equal(t, schema.NewIntWithPresence(0), v)
 }

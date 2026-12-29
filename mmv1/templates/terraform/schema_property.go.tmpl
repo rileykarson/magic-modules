@@ -22,7 +22,7 @@
 {{ if .IsSet -}}
   Type: schema.TypeSet,
   {{- else -}}
-  Type: {{ $.TFType .Type }},
+  Type: {{ .SchemaType }},
   {{- end }}
 {{ if .DefaultFromApi -}}
 	Computed: true,

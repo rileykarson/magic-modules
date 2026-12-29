@@ -2195,3 +2195,158 @@ func TestDetectExhaustiveMissingTests_BoolRepeatedBlocksEndToEnd(t *testing.T) {
 		})
 	}
 }
+
+func TestDetectExhaustiveMissingTests_PresenceTypes(t *testing.T) {
+	t.Run("isBoolField classification", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			field *schema.Schema
+			want  bool
+		}{
+			{name: "nil", field: nil, want: false},
+			{name: "TypeBool", field: &schema.Schema{Type: schema.TypeBool}, want: true},
+			{name: "TypeBoolWithPresence", field: &schema.Schema{Type: schema.TypeBoolWithPresence}, want: true},
+			{name: "TypeInt", field: &schema.Schema{Type: schema.TypeInt}, want: false},
+			{name: "TypeIntWithPresence", field: &schema.Schema{Type: schema.TypeIntWithPresence}, want: false},
+			{name: "TypeString", field: &schema.Schema{Type: schema.TypeString}, want: false},
+		} {
+			if got := isBoolField(tc.field); got != tc.want {
+				t.Errorf("isBoolField(%s) = %v, want %v", tc.name, got, tc.want)
+			}
+		}
+	})
+
+	t.Run("TypeBoolWithPresence Optional+Computed enforces both bool states and directions", func(t *testing.T) {
+		const res = "google_presence_bool_oc"
+		sd := diff.SchemaDiff{res: {Fields: map[string]diff.FieldDiff{
+			"flag": {New: &schema.Schema{Type: schema.TypeBoolWithPresence, Optional: true, Computed: true}},
+		}}}
+
+		// true + null only: null does not cover false, and both MODIFY directions remain missing.
+		partial := []*reader.Test{boolTest("T", res, reader.Block{"flag": "true"}, reader.Block{"flag": "null"})}
+		got, err := DetectExhaustiveTests(sd, nil, partial, ExhaustiveOptions{IncludeCovered: true})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		st := got[res].Fields["flag"]
+		if d := cmp.Diff(TransitionResult{Status: StatusMissing, CoveredBy: "true: T (step 1)", MissingDetail: "missing false"}, st.Set); d != "" {
+			t.Errorf("partial Set mismatch (-want +got):\n%s", d)
+		}
+		if d := cmp.Diff(TransitionResult{Status: StatusMissing, MissingDetail: "missing true -> false, false -> true"}, st.Modify); d != "" {
+			t.Errorf("partial Modify mismatch (-want +got):\n%s", d)
+		}
+		if d := cmp.Diff(TransitionResult{Status: StatusExempt, ExemptCode: "optional_computed"}, st.Unset); d != "" {
+			t.Errorf("partial Unset mismatch (-want +got):\n%s", d)
+		}
+
+		// true -> false -> true satisfies SET and MODIFY; UNSET is exempt (optional_computed).
+		complete := []*reader.Test{boolTest("T", res, reader.Block{"flag": "true"}, reader.Block{"flag": "false"}, reader.Block{"flag": "true"})}
+		got, err = DetectExhaustiveMissingTests(sd, nil, complete, false)
+		if err != nil || len(got) != 0 {
+			t.Fatalf("expected complete coverage, err=%v, incomplete=%s", err, FormatExhaustiveMarkdown(got))
+		}
+	})
+
+	t.Run("TypeBoolWithPresence Optional-only requires SET, MODIFY, and UNSET", func(t *testing.T) {
+		const res = "google_presence_bool_opt"
+		sd := diff.SchemaDiff{res: {Fields: map[string]diff.FieldDiff{
+			"flag": {New: &schema.Schema{Type: schema.TypeBoolWithPresence, Optional: true}},
+		}}}
+
+		noUnset := []*reader.Test{boolTest("T", res, reader.Block{"flag": "true"}, reader.Block{"flag": "false"}, reader.Block{"flag": "true"})}
+		got, err := DetectExhaustiveMissingTests(sd, nil, noUnset, false)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		st := got[res].Fields["flag"]
+		if st.Set.Status != StatusCovered || st.Modify.Status != StatusCovered || st.Unset.Status != StatusMissing {
+			t.Errorf("without unset: got %+v, want SET/MODIFY covered and UNSET missing", st)
+		}
+
+		withNullUnset := []*reader.Test{boolTest("T", res, reader.Block{"flag": "true"}, reader.Block{"flag": "false"}, reader.Block{"flag": "true"}, reader.Block{"flag": "null"})}
+		got, err = DetectExhaustiveTests(sd, nil, withNullUnset, ExhaustiveOptions{IncludeCovered: true})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(got[res].IncompleteFields) != 0 {
+			t.Errorf("expected complete coverage, got incomplete=%v", got[res].IncompleteFields)
+		}
+		if st := got[res].Fields["flag"].Unset; st.Status != StatusCovered || st.UnsetMode != UnsetModeNull {
+			t.Errorf("Unset = %+v, want COVERED (null)", st)
+		}
+	})
+
+	t.Run("TypeBoolWithPresence ForceNew exempts MODIFY but still requires true and false SET", func(t *testing.T) {
+		const res = "google_presence_bool_fn"
+		sd := diff.SchemaDiff{res: {Fields: map[string]diff.FieldDiff{
+			"flag": {New: &schema.Schema{Type: schema.TypeBoolWithPresence, Optional: true, ForceNew: true}},
+		}}}
+
+		tests := []*reader.Test{
+			boolTest("T_omit", res, reader.Block{}),
+			boolTest("T_true", res, reader.Block{"flag": "true"}),
+		}
+		got, err := DetectExhaustiveMissingTests(sd, nil, tests, false)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		st := got[res].Fields["flag"]
+		if st.Set.Status != StatusMissing || st.Set.MissingDetail != "missing false" ||
+			st.Modify.ExemptCode != "force_new" || st.Unset.Status != StatusCovered {
+			t.Errorf("flag = %+v, want SET(missing false), MODIFY exempt(force_new), UNSET covered", st)
+		}
+
+		tests = append(tests, boolTest("T_false", res, reader.Block{"flag": "false"}))
+		got, err = DetectExhaustiveMissingTests(sd, nil, tests, false)
+		if err != nil || len(got) != 0 {
+			t.Fatalf("with false added: err=%v, incomplete=%s", err, FormatExhaustiveMarkdown(got))
+		}
+	})
+
+	t.Run("TypeIntWithPresence treats explicit 0 as present and null as unset", func(t *testing.T) {
+		const res = "google_presence_int"
+		sd := diff.SchemaDiff{res: {Fields: map[string]diff.FieldDiff{
+			"oc_ttl":  {New: &schema.Schema{Type: schema.TypeIntWithPresence, Optional: true, Computed: true}},
+			"opt_ttl": {New: &schema.Schema{Type: schema.TypeIntWithPresence, Optional: true}},
+		}}}
+
+		// null does not satisfy SET for either field.
+		nullOnly := []*reader.Test{boolTest("T_null", res, reader.Block{"oc_ttl": "null", "opt_ttl": "null"})}
+		got, err := DetectExhaustiveTests(sd, nil, nullOnly, ExhaustiveOptions{IncludeCovered: true})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		for _, field := range []string{"oc_ttl", "opt_ttl"} {
+			st := got[res].Fields[field]
+			if st.Set.Status != StatusMissing || st.Set.MissingDetail != "" {
+				t.Errorf("%s.Set = %+v, want MISSING without bool MissingDetail", field, st.Set)
+			}
+			if st.Modify.Status != StatusMissing || st.Modify.MissingDetail != "" {
+				t.Errorf("%s.Modify = %+v, want MISSING without bool MissingDetail", field, st.Modify)
+			}
+		}
+		if got[res].Fields["oc_ttl"].Unset.ExemptCode != "optional_computed" {
+			t.Errorf("oc_ttl.Unset = %+v, want exempt optional_computed", got[res].Fields["oc_ttl"].Unset)
+		}
+		if got[res].Fields["opt_ttl"].Unset.Status != StatusMissing {
+			t.Errorf("opt_ttl.Unset = %+v, want MISSING", got[res].Fields["opt_ttl"].Unset)
+		}
+
+		// Explicit 0 -> 3600 covers SET and MODIFY; unsetting opt_ttl via null covers UNSET.
+		complete := []*reader.Test{boolTest("T_full", res,
+			reader.Block{"oc_ttl": "0", "opt_ttl": "0"},
+			reader.Block{"oc_ttl": "3600", "opt_ttl": "3600"},
+			reader.Block{"oc_ttl": "3600", "opt_ttl": "null"},
+		)}
+		got, err = DetectExhaustiveTests(sd, nil, complete, ExhaustiveOptions{IncludeCovered: true})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(got[res].IncompleteFields) != 0 {
+			t.Errorf("expected complete coverage, got incomplete=%v:\n%s", got[res].IncompleteFields, FormatExhaustiveMarkdown(got))
+		}
+		if st := got[res].Fields["opt_ttl"].Unset; st.Status != StatusCovered || st.UnsetMode != UnsetModeNull {
+			t.Errorf("opt_ttl.Unset = %+v, want COVERED (null)", st)
+		}
+	})
+}

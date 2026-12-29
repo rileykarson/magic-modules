@@ -222,6 +222,32 @@ func TestFieldChanged(t *testing.T) {
 			},
 			expectChanged: true,
 		},
+		"Type changed from TypeBool to TypeBoolWithPresence": {
+			oldField: &schema.Schema{
+				Type:     schema.TypeBool,
+				Optional: true,
+				Computed: true,
+			},
+			newField: &schema.Schema{
+				Type:     schema.TypeBoolWithPresence,
+				Optional: true,
+				Computed: true,
+			},
+			expectChanged: true,
+		},
+		"Type changed from TypeInt to TypeIntWithPresence": {
+			oldField: &schema.Schema{
+				Type:     schema.TypeInt,
+				Optional: true,
+				Computed: true,
+			},
+			newField: &schema.Schema{
+				Type:     schema.TypeIntWithPresence,
+				Optional: true,
+				Computed: true,
+			},
+			expectChanged: true,
+		},
 		"ConfigMode changed": {
 			oldField: &schema.Schema{
 				ConfigMode: schema.SchemaConfigModeAttr,

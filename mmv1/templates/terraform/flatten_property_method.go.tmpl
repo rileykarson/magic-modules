@@ -112,6 +112,56 @@ func flatten{{$.GetPrefix}}{{$.TitlelizeProperty}}(v interface{}, d *schema.Reso
   }
 
   return transformed
+  {{- else if and $.WithPresence ($.IsA "Boolean") }}
+	if v == nil {
+		return schema.BoolWithPresence{}
+	}
+	switch bv := v.(type) {
+	case schema.BoolWithPresence:
+		return bv
+	case *schema.BoolWithPresence:
+		if bv == nil {
+			return schema.BoolWithPresence{}
+		}
+		return *bv
+	case bool:
+		return schema.NewBoolWithPresence(bv)
+	case *bool:
+		return schema.BoolWithPresenceFromPtr(bv)
+	}
+	return v
+  {{- else if and $.WithPresence ($.IsA "Integer") }}
+	if v == nil {
+		return schema.IntWithPresence{}
+	}
+	switch iv := v.(type) {
+	case schema.IntWithPresence:
+		return iv
+	case *schema.IntWithPresence:
+		if iv == nil {
+			return schema.IntWithPresence{}
+		}
+		return *iv
+	case string:
+		// Handles the string fixed64 format
+		if intVal, err := tpgresource.StringToFixed64(iv); err == nil {
+			return schema.NewIntWithPresence(int(intVal))
+		}
+	case json.Number:
+		if intVal, err := iv.Int64(); err == nil {
+			return schema.NewIntWithPresence(int(intVal))
+		}
+	case float64:
+		// number values are represented as float64
+		return schema.NewIntWithPresence(int(iv))
+	case int:
+		return schema.NewIntWithPresence(iv)
+	case int64:
+		return schema.NewIntWithPresence(int(iv))
+	case *int:
+		return schema.IntWithPresenceFromPtr(iv)
+	}
+	return v // let terraform core handle it otherwise
   {{- else if $.IsA "Integer" }}
 	// Handles the string fixed64 format
 	if strVal, ok := v.(string); ok {

@@ -614,6 +614,54 @@ func TestComputeBreakingChanges(t *testing.T) {
 				},
 			},
 		},
+		{
+			name: "migrating Optional+Computed bool and int to presence types without default is not breaking",
+			oldResourceMap: map[string]*schema.Resource{
+				"google-x": {
+					Schema: map[string]*schema.Schema{
+						"flag": {Type: schema.TypeBool, Optional: true, Computed: true},
+						"ttl":  {Type: schema.TypeInt, Optional: true, Computed: true},
+					},
+				},
+			},
+			newResourceMap: map[string]*schema.Resource{
+				"google-x": {
+					Schema: map[string]*schema.Schema{
+						"flag": {Type: schema.TypeBoolWithPresence, Optional: true, Computed: true},
+						"ttl":  {Type: schema.TypeIntWithPresence, Optional: true, Computed: true},
+					},
+				},
+			},
+		},
+		{
+			name: "migrating Optional-only bool and int to presence types is breaking",
+			oldResourceMap: map[string]*schema.Resource{
+				"google-x": {
+					Schema: map[string]*schema.Schema{
+						"flag": {Type: schema.TypeBool, Optional: true},
+						"ttl":  {Type: schema.TypeInt, Optional: true},
+					},
+				},
+			},
+			newResourceMap: map[string]*schema.Resource{
+				"google-x": {
+					Schema: map[string]*schema.Schema{
+						"flag": {Type: schema.TypeBoolWithPresence, Optional: true},
+						"ttl":  {Type: schema.TypeIntWithPresence, Optional: true},
+					},
+				},
+			},
+			wantViolations: []BreakingChange{
+				{
+					Message:                "Field `flag` changed from TypeBool to TypeBoolWithPresence on `google-x`",
+					DocumentationReference: "https://googlecloudplatform.github.io/magic-modules/breaking-changes/breaking-changes#field-changing-type",
+				},
+				{
+					Message:                "Field `ttl` changed from TypeInt to TypeIntWithPresence on `google-x`",
+					DocumentationReference: "https://googlecloudplatform.github.io/magic-modules/breaking-changes/breaking-changes#field-changing-type",
+				},
+			},
+		},
 	}
 
 	for _, tc := range cases {

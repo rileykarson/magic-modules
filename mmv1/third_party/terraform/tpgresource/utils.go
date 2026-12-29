@@ -740,6 +740,19 @@ func IsEmptyValue(v reflect.Value) bool {
 		return true
 	}
 
+	if v.CanInterface() {
+		switch val := v.Interface().(type) {
+		case schema.BoolWithPresence:
+			return !val.IsPresent()
+		case *schema.BoolWithPresence:
+			return val == nil || !val.IsPresent()
+		case schema.IntWithPresence:
+			return !val.IsPresent()
+		case *schema.IntWithPresence:
+			return val == nil || !val.IsPresent()
+		}
+	}
+
 	switch v.Kind() {
 	case reflect.Array, reflect.Map, reflect.Slice, reflect.String:
 		return v.Len() == 0

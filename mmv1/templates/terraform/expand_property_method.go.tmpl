@@ -185,6 +185,61 @@ func expand{{$.GetPrefix}}{{$.TitlelizeProperty}}(v interface{}, d tpgresource.T
   }
   return req, nil
 }
+      {{- else if and $.WithPresence ($.IsA "Boolean") }}
+  switch bv := v.(type) {
+  case schema.BoolWithPresence:
+    if !bv.IsPresent() {
+      return nil, nil
+    }
+    return bv.Ptr(), nil
+  case *schema.BoolWithPresence:
+    if bv == nil || !bv.IsPresent() {
+      return nil, nil
+    }
+    return bv.Ptr(), nil
+  case bool:
+    return &bv, nil
+  case *bool:
+    if bv == nil {
+      return nil, nil
+    }
+    return bv, nil
+  default:
+    return nil, nil
+  }
+}
+      {{- else if and $.WithPresence ($.IsA "Integer") }}
+  switch iv := v.(type) {
+  case schema.IntWithPresence:
+    if !iv.IsPresent() {
+      return nil, nil
+    }
+    return iv.Ptr(), nil
+  case *schema.IntWithPresence:
+    if iv == nil || !iv.IsPresent() {
+      return nil, nil
+    }
+    return iv.Ptr(), nil
+  case int:
+    return &iv, nil
+  case *int:
+    if iv == nil {
+      return nil, nil
+    }
+    return iv, nil
+  case int64:
+    val := int(iv)
+    return &val, nil
+  case *int64:
+    if iv == nil {
+      return nil, nil
+    }
+    val := int(*iv)
+    return &val, nil
+  default:
+    return nil, nil
+  }
+}
       {{- else }}
   return v, nil
 }

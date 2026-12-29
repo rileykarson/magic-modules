@@ -3127,3 +3127,140 @@ func TestTypeValidateEmptyAndNestedObject(t *testing.T) {
 		})
 	}
 }
+
+func TestTypeWithPresence(t *testing.T) {
+	t.Parallel()
+
+	t.Run("SchemaType and TGCSendEmptyValue", func(t *testing.T) {
+		t.Parallel()
+		boolProp := &Type{Name: "flag", Type: "Boolean", DefaultFromApi: true, WithPresence: true}
+		if got := boolProp.SchemaType(); got != "schema.TypeBoolWithPresence" {
+			t.Errorf("Boolean with_presence SchemaType() = %q, want schema.TypeBoolWithPresence", got)
+		}
+		if boolProp.TGCSendEmptyValue() {
+			t.Errorf("Boolean with_presence TGCSendEmptyValue() = true, want false")
+		}
+
+		intProp := &Type{Name: "ttl", Type: "Integer", DefaultFromApi: true, WithPresence: true}
+		if got := intProp.SchemaType(); got != "schema.TypeIntWithPresence" {
+			t.Errorf("Integer with_presence SchemaType() = %q, want schema.TypeIntWithPresence", got)
+		}
+		if intProp.TGCSendEmptyValue() {
+			t.Errorf("Integer with_presence TGCSendEmptyValue() = true, want false")
+		}
+
+		plainBool := &Type{Name: "plain", Type: "Boolean"}
+		if got := plainBool.SchemaType(); got != "schema.TypeBool" {
+			t.Errorf("plain Boolean SchemaType() = %q, want schema.TypeBool", got)
+		}
+
+		plainInt := &Type{Name: "plainInt", Type: "Integer"}
+		if got := plainInt.SchemaType(); got != "schema.TypeInt" {
+			t.Errorf("plain Integer SchemaType() = %q, want schema.TypeInt", got)
+		}
+	})
+
+	cases := []struct {
+		name      string
+		prop      *Type
+		identity  []string
+		wantError string
+	}{
+		{
+			name: "optional Boolean with_presence succeeds",
+			prop: &Type{Name: "flag", Type: "Boolean", WithPresence: true},
+		},
+		{
+			name: "optional+computed Boolean with_presence succeeds",
+			prop: &Type{Name: "flag", Type: "Boolean", DefaultFromApi: true, WithPresence: true},
+		},
+		{
+			name: "optional+computed Integer with_presence succeeds",
+			prop: &Type{Name: "ttl", Type: "Integer", DefaultFromApi: true, WithPresence: true},
+		},
+		{
+			name: "output-only Integer with_presence succeeds",
+			prop: &Type{Name: "count", Type: "Integer", Output: true, WithPresence: true},
+		},
+		{
+			name:      "String with_presence fails",
+			prop:      &Type{Name: "label", Type: "String", WithPresence: true},
+			wantError: "property label with_presence can only be set on Boolean or Integer fields (got String)",
+		},
+		{
+			name:      "Double with_presence fails",
+			prop:      &Type{Name: "ratio", Type: "Double", WithPresence: true},
+			wantError: "property ratio with_presence can only be set on Boolean or Integer fields (got Double)",
+		},
+		{
+			name:      "required Boolean with_presence fails",
+			prop:      &Type{Name: "flag", Type: "Boolean", Required: true, WithPresence: true},
+			wantError: "property flag cannot set both with_presence and required",
+		},
+		{
+			name:      "default_value Boolean with_presence fails",
+			prop:      &Type{Name: "flag", Type: "Boolean", DefaultValue: false, WithPresence: true},
+			wantError: "property flag cannot set both with_presence and default_value",
+		},
+		{
+			name:      "default_value Integer 0 with_presence fails",
+			prop:      &Type{Name: "ttl", Type: "Integer", DefaultValue: 0, WithPresence: true},
+			wantError: "property ttl cannot set both with_presence and default_value",
+		},
+		{
+			name:      "send_empty_value with_presence fails",
+			prop:      &Type{Name: "flag", Type: "Boolean", SendEmptyValue: true, WithPresence: true},
+			wantError: "property flag cannot set both with_presence and send_empty_value",
+		},
+		{
+			name: "Array item_type with_presence fails",
+			prop: &Type{
+				Name:     "flags",
+				Type:     "Array",
+				ItemType: &Type{Name: "item", Type: "Boolean", WithPresence: true},
+			},
+			wantError: "cannot set with_presence on item_type",
+		},
+		{
+			name:      "identity field with_presence fails",
+			prop:      &Type{Name: "shardId", Type: "Integer", WithPresence: true},
+			identity:  []string{"shardId"},
+			wantError: "property shard_id cannot set with_presence on an identity field",
+		},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			prod := &Product{
+				Name:     "TestProduct",
+				Versions: []*product.Version{{Name: "ga", BaseUrl: "ga_url"}},
+			}
+			res := &Resource{
+				Name:       "TestResource",
+				Identity:   tc.identity,
+				Properties: []*Type{tc.prop},
+			}
+			res.SetDefault(prod)
+
+			errs := tc.prop.Validate(res.Name)
+			if tc.wantError == "" {
+				if len(errs) != 0 {
+					t.Fatalf("Validate() = %v, want no errors", errs)
+				}
+				return
+			}
+			found := false
+			for _, err := range errs {
+				if strings.Contains(err.Error(), tc.wantError) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("Validate() = %v, want error containing %q", errs, tc.wantError)
+			}
+		})
+	}
+}
