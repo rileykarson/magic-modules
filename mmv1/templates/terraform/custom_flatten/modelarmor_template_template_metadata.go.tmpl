@@ -17,8 +17,29 @@ func flatten{{$.GetPrefix}}{{$.TitlelizeProperty}}(v interface{}, d *schema.Reso
     transformed["modalities"] = original["modalities"]
     transformed["filter_version_selector"] =
         flatten{{$.GetPrefix}}{{$.TitlelizeProperty}}FilterVersionSelector(original["filterVersionSelector"], d, config)
-    transformed["data_residency_compliant"] = original["dataResidencyCompliant"]
+    transformed["data_residency_compliant"] =
+        flatten{{$.GetPrefix}}{{$.TitlelizeProperty}}DataResidencyCompliant(original["dataResidencyCompliant"], d, config)
     return []interface{}{transformed}
+}
+
+func flatten{{$.GetPrefix}}{{$.TitlelizeProperty}}DataResidencyCompliant(v interface{}, d *schema.ResourceData, config *transport_tpg.Config) interface{} {
+    if v == nil {
+        return schema.BoolWithPresence{}
+    }
+    switch bv := v.(type) {
+    case schema.BoolWithPresence:
+        return bv
+    case *schema.BoolWithPresence:
+        if bv == nil {
+            return schema.BoolWithPresence{}
+        }
+        return *bv
+    case bool:
+        return schema.NewBoolWithPresence(bv)
+    case *bool:
+        return schema.BoolWithPresenceFromPtr(bv)
+    }
+    return v
 }
 
 func flatten{{$.GetPrefix}}{{$.TitlelizeProperty}}FilterVersionSelector(v interface{}, d *schema.ResourceData, config *transport_tpg.Config) interface{} {

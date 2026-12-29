@@ -444,4 +444,4 @@ properties:
           checks. If unset, the value is determined by the API; templates created
           before data residency enforcement may report false.
         default_from_api: true
-        custom_expand: templates/terraform/custom_expand/modelarmor_template_data_residency_compliant.go.tmpl
+        with_presence: true
