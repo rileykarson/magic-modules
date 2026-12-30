@@ -16,6 +16,7 @@
 package cmd
 
 import (
+	"encoding/json"
 	"fmt"
 	"magician/github"
 	"net/http"
@@ -33,9 +34,29 @@ func TestExecLabelMergedPR_HighConfidenceSuccess(t *testing.T) {
 		if r.Header.Get("Authorization") != "Bearer test-gcp-token" {
 			t.Errorf("unexpected Authorization header: %s", r.Header.Get("Authorization"))
 		}
+		var reqBody decisionsRequest
+		if err := json.NewDecoder(r.Body).Decode(&reqBody); err != nil {
+			t.Errorf("failed to decode decisions request: %v", err)
+		}
+		if reqBody.Model != defaultClassifierModel {
+			t.Errorf("request model = %q, want %q", reqBody.Model, defaultClassifierModel)
+		}
+		q, ok := reqBody.Questions[classifierQuestionKey]
+		if !ok {
+			t.Errorf("missing %q question in request", classifierQuestionKey)
+		} else {
+			if q.Type != "choice" {
+				t.Errorf("question type = %q, want %q", q.Type, "choice")
+			}
+			for _, wantLabel := range []string{"type/dependencies", "type/metadata", "type/bugfix"} {
+				if _, exists := q.Criteria[wantLabel]; !exists {
+					t.Errorf("expected label %q in criteria map", wantLabel)
+				}
+			}
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		fmt.Fprint(w, `{"candidates":[{"content":{"parts":[{"text":"{\"label\":\"type/bugfix\",\"confidence\":0.92}"}]}}]}`)
+		fmt.Fprint(w, `{"answers":{"pr_type":{"type":"choice","choice":"type/bugfix","confidence":0.92}}}`)
 	}))
 	defer ts.Close()
 
@@ -144,12 +165,32 @@ func TestExecLabelMergedPR_SoftFailsOnHTTP500OrMalformedResponse(t *testing.T) {
 		{
 			name:       "malformed JSON response",
 			statusCode: http.StatusOK,
-			body:       `{"candidates":[{"content":{"parts":[{"text":"not-json"}]}}]}`,
+			body:       `not-json`,
+		},
+		{
+			name:       "missing pr_type answer",
+			statusCode: http.StatusOK,
+			body:       `{"answers":{}}`,
+		},
+		{
+			name:       "safety blocked response",
+			statusCode: http.StatusOK,
+			body:       `{"prompt_feedback":{"block_reason":"SAFETY","block_reason_message":"blocked"}}`,
 		},
 		{
 			name:       "low confidence response",
 			statusCode: http.StatusOK,
-			body:       `{"candidates":[{"content":{"parts":[{"text":"{\"label\":\"type/bugfix\",\"confidence\":0.30}"}]}}]}`,
+			body:       `{"answers":{"pr_type":{"type":"choice","choice":"type/bugfix","confidence":0.49}}}`,
+		},
+		{
+			name:       "unknown choice response",
+			statusCode: http.StatusOK,
+			body:       `{"answers":{"pr_type":{"type":"choice","choice":"type/unknown","confidence":0.90}}}`,
+		},
+		{
+			name:       "unrecognized choice response",
+			statusCode: http.StatusOK,
+			body:       `{"answers":{"pr_type":{"type":"choice","choice":"type/not-a-label","confidence":0.95}}}`,
 		},
 	}
 
@@ -223,7 +264,7 @@ func TestExecLabelMergedPR_PostsFailureStatusWhenAddLabelsFails(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		fmt.Fprint(w, `{"candidates":[{"content":{"parts":[{"text":"{\"label\":\"type/bugfix\",\"confidence\":0.95}"}]}}]}`)
+		fmt.Fprint(w, `{"answers":{"pr_type":{"type":"choice","choice":"type/bugfix","confidence":0.95}}}`)
 	}))
 	defer ts.Close()
 
